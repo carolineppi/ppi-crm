@@ -16,6 +16,7 @@ import {
   Briefcase,
 } from 'lucide-react';
 import AIAG702PrintModal from '@/components/AIAG702PrintModal';
+import AccountingQueueView from '@/components/hr/AccountingQueueView';
 import {
   ACCOUNTANT_NAMES,
   G703Line,
@@ -31,6 +32,7 @@ function fmt(n: number | null | undefined) {
 }
 
 export default function AccountingPage() {
+  const [activeView, setActiveView] = useState<'aia' | 'payroll'>('aia');
   const [queue, setQueue] = useState<any[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
   const [openCoAlerts, setOpenCoAlerts] = useState<any[]>([]);
@@ -466,6 +468,35 @@ export default function AccountingPage() {
       </header>
 
       <main className="max-w-7xl mx-auto p-4 sm:p-6 space-y-5">
+        <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl p-1.5 w-fit shadow-sm">
+          <button
+            type="button"
+            onClick={() => setActiveView('aia')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition ${
+              activeView === 'aia'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            AIA Billing &amp; Pay Apps
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView('payroll')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition ${
+              activeView === 'payroll'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            Payroll &amp; ConnectPay Queue
+          </button>
+        </div>
+
+        {activeView === 'payroll' ? (
+          <AccountingQueueView />
+        ) : (
+          <>
         {statusMsg && (
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between">
             <span className="flex items-center gap-1.5">
@@ -1329,6 +1360,8 @@ export default function AccountingPage() {
             )}
           </div>
         </div>
+          </>
+        )}
       </main>
 
       <AIAG702PrintModal

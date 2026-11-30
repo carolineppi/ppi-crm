@@ -353,6 +353,12 @@ export default function InstallDepartmentDashboardPage() {
           >
             <span>📦 Warehouse</span>
           </Link>
+          <Link
+            href="/hr/installer-approvals"
+            className="px-3 py-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 text-xs font-bold transition flex items-center gap-1.5 border border-indigo-400/30"
+          >
+            <span>Subcontractor Invoice Approvals</span>
+          </Link>
           <button
             type="button"
             onClick={loadData}

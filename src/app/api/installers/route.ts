@@ -9,6 +9,7 @@ export async function GET() {
     'install_coordinator',
     'pm',
     'installer',
+    'hr',
   ]);
   if (errorResponse) return errorResponse;
   try {
@@ -103,7 +104,7 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
-  const { errorResponse } = await requireApiAuth(['admin', 'install_coordinator']);
+  const { errorResponse } = await requireApiAuth(['admin', 'install_coordinator', 'hr']);
   if (errorResponse) return errorResponse;
   try {
     const supabase = createServerSupabaseClient();

@@ -123,6 +123,21 @@ export default function JobViewerPage() {
     }
   };
 
+  const handleUpdateCpStatus = async (cpStatus: string) => {
+    const res = await fetch(`/api/jobs/${jobId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        cpStatus,
+        isCertified: cpStatus === 'cp_required',
+      }),
+    });
+    const data = await res.json();
+    if (res.ok && data.job) {
+      setJob(data.job);
+    }
+  };
+
   const loadJob = async () => {
     if (!jobId) return;
     setIsLoading(true);
@@ -770,6 +785,22 @@ export default function JobViewerPage() {
           >
             {getWarehouseStatusMeta(job.warehouse_status).label}
             {job.warehouse_location ? ` (${job.warehouse_location})` : ''}
+          </Link>
+          <select
+            value={job.cp_status || (job.is_certified ? 'cp_required' : 'not_cp')}
+            onChange={(e) => handleUpdateCpStatus(e.target.value)}
+            className="px-3 py-1.5 rounded-xl text-xs font-bold border border-white/20 bg-slate-800 text-white"
+            title="Certified Payroll Status"
+          >
+            <option value="not_cp">CP: Not Required</option>
+            <option value="needs_review">CP: Needs Review</option>
+            <option value="cp_required">CP: Certified Payroll Required</option>
+          </select>
+          <Link
+            href="/hr/certified-payroll"
+            className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold"
+          >
+            HR CP Hub
           </Link>
         </div>
       </div>

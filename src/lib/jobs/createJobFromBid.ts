@@ -40,11 +40,26 @@ export async function createOrSyncJobFromBid(
   overrides: JobOverrides = {}
 ) {
   // Check if a job already exists for this bid
-  const { data: existingJob } = await supabase
+  let { data: existingJob } = await supabase
     .from('jobs')
     .select('*')
     .eq('bid_request_id', bid.id)
     .maybeSingle();
+
+  // If no bid-linked job exists, check if a historical job matches the job_number so we promote it rather than duplicating
+  const candidateNum = String(overrides.jobNumber ?? bid.job_code ?? '').trim();
+  if (!existingJob && candidateNum) {
+    const { data: histMatch } = await supabase
+      .from('jobs')
+      .select('*')
+      .ilike('job_number', candidateNum)
+      .eq('is_historical_import', true)
+      .limit(1)
+      .maybeSingle();
+    if (histMatch) {
+      existingJob = histMatch;
+    }
+  }
 
   // Try to compute quote amount from the latest linked quote cart if not overridden
   let computedQuoteAmount: number | null =
@@ -216,6 +231,7 @@ export async function createOrSyncJobFromBid(
           ]
         : [],
     won_confirmed_at: existingJob?.won_confirmed_at ?? now,
+    is_historical_import: false,
     updated_at: now,
   };
 

@@ -13,7 +13,8 @@ export async function GET() {
     roles.includes('pm') ||
     roles.includes('accounting') ||
     roles.includes('warehouse') ||
-    roles.includes('install_coordinator');
+    roles.includes('install_coordinator') ||
+    roles.includes('hr');
 
   const widgets =
     Array.isArray(profile.dashboard_config?.widgets) &&
@@ -22,9 +23,10 @@ export async function GET() {
       : getDefaultWidgetsForRoles(roles);
 
   const today = new Date().toISOString().slice(0, 10);
+  const canSeeHr = roles.includes('admin') || roles.includes('hr');
 
   // Query via user-scoped SSR client so Postgres RLS also enforces row visibility
-  const [bidsRes, jobsRes, payAppsRes, posRes, ticketsRes, coAlertsRes] = await Promise.all([
+  const [bidsRes, jobsRes, payAppsRes, posRes, ticketsRes, coAlertsRes, hrInvoicesRes, hrCpJobsRes, hrRoundsRes, hrWorkersRes] = await Promise.all([
     roles.includes('admin') || roles.includes('calendar_manager') || roles.includes('estimator')
       ? ssr
           .from('bid_requests')
@@ -34,7 +36,8 @@ export async function GET() {
       : Promise.resolve({ data: [] as any[] }),
     ssr
       .from('jobs')
-      .select('id, job_number, project_name, client_company, project_manager, estimator_name, assigned_accountant, status, warehouse_status, warehouse_location, quote_amount')
+      .select('id, job_number, project_name, client_company, project_manager, estimator_name, assigned_accountant, status, warehouse_status, warehouse_location, quote_amount, is_certified, cp_status')
+      .eq('is_historical_import', false)
       .neq('status', 'cancelled')
       .order('created_at', { ascending: false })
       .limit(30),
@@ -72,6 +75,36 @@ export async function GET() {
           .order('created_at', { ascending: false })
           .limit(10)
       : Promise.resolve({ data: [] as any[] }),
+    canSeeHr
+      ? ssr
+          .from('hr_subcontractor_invoices')
+          .select('id, invoice_number, contractor_name, job_id, job_number, job_name, amount, status, settlement_status, uploaded_at')
+          .order('uploaded_at', { ascending: false })
+          .limit(40)
+      : Promise.resolve({ data: [] as any[] }),
+    canSeeHr
+      ? ssr
+          .from('jobs')
+          .select('id, job_number, project_name, client_company, estimator_name, project_manager, address_state, is_certified, cp_status, is_historical_import')
+          .or('is_certified.eq.true,cp_status.eq.needs_review')
+          .eq('is_historical_import', false)
+          .order('created_at', { ascending: false })
+          .limit(40)
+      : Promise.resolve({ data: [] as any[] }),
+    canSeeHr
+      ? ssr
+          .from('hr_payroll_rounds')
+          .select('id, round_name, period_start, period_end, due_date, workflow_stage, status')
+          .in('workflow_stage', ['draft', 'hr_reviewed', 'submitted_to_accounting'])
+          .order('period_end', { ascending: false })
+          .limit(5)
+      : Promise.resolve({ data: [] as any[] }),
+    canSeeHr
+      ? ssr
+          .from('hr_worker_profiles')
+          .select('id', { count: 'exact', head: true })
+          .eq('is_payroll_enabled', true)
+      : Promise.resolve({ count: 0 }),
   ]);
 
   return NextResponse.json({
@@ -85,6 +118,14 @@ export async function GET() {
       incomingPOs: posRes.data || [],
       upcomingInstalls: ticketsRes.data || [],
       openCoAlerts: coAlertsRes.data || [],
+      hr: canSeeHr
+        ? {
+            invoices: hrInvoicesRes.data || [],
+            cpJobs: hrCpJobsRes.data || [],
+            activeRound: (hrRoundsRes.data || [])[0] || null,
+            workersCount: hrWorkersRes.count || 0,
+          }
+        : null,
     },
   });
 }

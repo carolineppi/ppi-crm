@@ -87,11 +87,13 @@ export default function JobsPage() {
   const [customPmDraft, setCustomPmDraft] = useState<Record<string, string>>({});
   const [showCustomPmInput, setShowCustomPmInput] = useState<Record<string, boolean>>({});
   const [employeePms, setEmployeePms] = useState<string[]>([]);
+  const [showHistorical, setShowHistorical] = useState(false);
 
-  const fetchJobs = async () => {
+  const fetchJobs = async (includeHistorical = showHistorical) => {
     setIsLoading(true);
     try {
-      const res = await fetch('/api/jobs');
+      const url = includeHistorical ? '/api/jobs?includeHistorical=true' : '/api/jobs';
+      const res = await fetch(url);
       const data = await res.json();
       if (res.ok && Array.isArray(data.jobs)) {
         setJobs(data.jobs);
@@ -257,7 +259,7 @@ export default function JobsPage() {
           </Link>
           <button
             type="button"
-            onClick={fetchJobs}
+            onClick={() => fetchJobs()}
             disabled={isLoading}
             className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/10"
             title="Refresh Jobs"
@@ -319,7 +321,23 @@ export default function JobsPage() {
             )}
           </div>
 
-          <div className="relative w-full sm:w-72">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showHistorical;
+                setShowHistorical(next);
+                fetchJobs(next);
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                showHistorical
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              {showHistorical ? 'Showing Historical Archive' : 'Show Historical Archive'}
+            </button>
+            <div className="relative w-full sm:w-72">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -328,6 +346,7 @@ export default function JobsPage() {
               placeholder="Search job #, contractor, PM, address..."
               className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs"
             />
+          </div>
           </div>
         </div>
 

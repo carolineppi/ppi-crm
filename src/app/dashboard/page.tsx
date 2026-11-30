@@ -212,12 +212,28 @@ function DashboardContent() {
                   <strong>{unassignedPayApps.length}</strong> unassigned bill
                   {unassignedPayApps.length === 1 ? '' : 's'} waiting in queue.
                 </div>
+              ) : profile?.roles?.includes('hr') &&
+                (data.hr?.invoices || []).filter((i: any) => i.status === 'pending').length > 0 ? (
+                <div className="text-xs text-slate-700 mt-1 truncate">
+                  <strong>
+                    {(data.hr?.invoices || []).filter((i: any) => i.status === 'pending').length}
+                  </strong>{' '}
+                  subcontractor invoice(s) awaiting field approval.
+                </div>
               ) : (
                 <div className="text-xs text-slate-500 mt-1">
                   All clear — no urgent alerts right now.
                 </div>
               )}
             </div>
+            {profile?.roles?.includes('hr') && (
+              <Link
+                href="/hr"
+                className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-xs font-bold shrink-0"
+              >
+                Open HR Hub →
+              </Link>
+            )}
             {profile?.roles?.includes('accounting') && (
               <Link
                 href="/accounting"
@@ -369,6 +385,183 @@ function DashboardContent() {
                 );
               }
 
+              if (w.id === 'hr_pay_period') {
+                const ar = data.hr?.activeRound;
+                return (
+                  <div
+                    key={w.id}
+                    className={`${spanClass} bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between`}
+                  >
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">
+                      Active Payroll Round
+                    </div>
+                    <div className="text-sm font-black text-rose-700 mt-1 truncate">
+                      {ar?.period_start ? `${ar.period_start} → ${ar.period_end}` : 'Bi-Weekly Cycle'}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (w.id === 'hr_pending_invoices') {
+                const pendingCnt = (data.hr?.invoices || []).filter((i: any) => i.status === 'pending').length;
+                return (
+                  <div
+                    key={w.id}
+                    className={`${spanClass} bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between`}
+                  >
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">
+                      Pending Sub Invoices
+                    </div>
+                    <div className="text-2xl font-black text-amber-700 mt-1">{pendingCnt}</div>
+                  </div>
+                );
+              }
+
+              if (w.id === 'hr_cp_jobs_count') {
+                const cpCnt = (data.hr?.cpJobs || []).length;
+                return (
+                  <div
+                    key={w.id}
+                    className={`${spanClass} bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between`}
+                  >
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">
+                      Active CP Jobs
+                    </div>
+                    <div className="text-2xl font-black text-emerald-700 mt-1">{cpCnt}</div>
+                  </div>
+                );
+              }
+
+              if (w.id === 'hr_unreconciled_count') {
+                const unrecCnt = (data.hr?.invoices || []).filter(
+                  (i: any) => i.status === 'approved' && i.settlement_status === 'unsettled'
+                ).length;
+                return (
+                  <div
+                    key={w.id}
+                    className={`${spanClass} bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between`}
+                  >
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">
+                      Approved To Calculate
+                    </div>
+                    <div className="text-2xl font-black text-blue-700 mt-1">{unrecCnt}</div>
+                  </div>
+                );
+              }
+
+              if (w.id === 'hr_workers_count') {
+                return (
+                  <div
+                    key={w.id}
+                    className={`${spanClass} bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between`}
+                  >
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">
+                      Payroll Personnel
+                    </div>
+                    <div className="text-2xl font-black text-slate-900 mt-1">
+                      {data.hr?.workersCount || 0}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (w.id === 'hr_invoice_queue') {
+                const invs = data.hr?.invoices || [];
+                return (
+                  <div
+                    key={w.id}
+                    className={`${spanClass} bg-white rounded-xl border border-slate-200 p-4 flex flex-col space-y-3 min-h-[280px]`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-xs font-extrabold uppercase text-slate-600">
+                        {w.title} ({invs.length})
+                      </h2>
+                      <Link href="/hr/invoices" className="text-xs font-bold text-blue-700 hover:underline">
+                        Open Invoices →
+                      </Link>
+                    </div>
+                    <div className="divide-y divide-slate-100 text-xs flex-1 overflow-y-auto max-h-72">
+                      {invs.slice(0, 8).map((inv: any) => (
+                        <Link
+                          key={inv.id}
+                          href="/hr/invoices"
+                          className="py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50 px-1.5 -mx-1.5 rounded-lg"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 truncate">
+                              {inv.job_number ? `[${inv.job_number}] ` : ''}
+                              {inv.contractor_name}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {inv.invoice_number} • {inv.job_name || 'Subcontractor Scope'}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="font-mono font-bold text-slate-900">
+                              ${Number(inv.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            </div>
+                            <div className="text-[10px] font-bold uppercase text-amber-700">
+                              {inv.status}
+                            </div>
+                          </div>
+                        </Link>
+                      ))}
+                      {invs.length === 0 && (
+                        <div className="py-8 text-slate-400 text-center">
+                          No subcontractor invoices logged yet.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (w.id === 'hr_cp_jobs_queue') {
+                const cpJobs = data.hr?.cpJobs || [];
+                return (
+                  <div
+                    key={w.id}
+                    className={`${spanClass} bg-white rounded-xl border border-slate-200 p-4 flex flex-col space-y-3 min-h-[280px]`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-xs font-extrabold uppercase text-slate-600">
+                        {w.title} ({cpJobs.length})
+                      </h2>
+                      <Link href="/hr/certified-payroll" className="text-xs font-bold text-blue-700 hover:underline">
+                        Open CP Hub →
+                      </Link>
+                    </div>
+                    <div className="divide-y divide-slate-100 text-xs flex-1 overflow-y-auto max-h-72">
+                      {cpJobs.slice(0, 8).map((j: any) => (
+                        <Link
+                          key={j.id}
+                          href={`/jobs/${j.id}`}
+                          className="py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50 px-1.5 -mx-1.5 rounded-lg"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 truncate">
+                              {j.job_number ? `[${j.job_number}] ` : ''}
+                              {j.project_name}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              Est: {j.estimator_name || '—'} • PM: {j.project_manager || 'Unassigned'}
+                            </div>
+                          </div>
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold uppercase shrink-0">
+                            {j.cp_status || (j.is_certified ? 'CP Required' : 'Review')}
+                          </span>
+                        </Link>
+                      ))}
+                      {cpJobs.length === 0 && (
+                        <div className="py-8 text-slate-400 text-center">
+                          No active CRM jobs currently flagged for Certified Payroll review.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
               if (w.id === 'kpis') {
                 return (
                   <div
@@ -422,6 +615,11 @@ function DashboardContent() {
                       {can('accounting') && (
                         <Link href="/accounting" className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
                           Accounting &amp; AIA Billing
+                        </Link>
+                      )}
+                      {can('hr') && (
+                        <Link href="/hr" className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-800 font-bold border border-rose-200">
+                          HR &amp; Certified Payroll Hub
                         </Link>
                       )}
                       {can('warehouse') && (

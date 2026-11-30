@@ -6,7 +6,8 @@ export type UserRole =
   | 'accounting'
   | 'warehouse'
   | 'install_coordinator'
-  | 'installer';
+  | 'installer'
+  | 'hr';
 
 export interface RoleMeta {
   key: UserRole;
@@ -43,7 +44,7 @@ export const ROLE_DEFINITIONS: Record<UserRole, RoleMeta> = {
     label: 'Project Manager',
     scope: 'full',
     description: 'Full access to won jobs, POs, change orders, customers, and install requests.',
-    allowedRoutes: ['/dashboard', '/pm', '/jobs', '/customers', '/suppliers', '/install', '/warehouse', '/accounting'],
+    allowedRoutes: ['/dashboard', '/pm', '/jobs', '/customers', '/suppliers', '/install', '/warehouse', '/accounting', '/hr/installer-approvals'],
   },
   accounting: {
     key: 'accounting',
@@ -51,6 +52,13 @@ export const ROLE_DEFINITIONS: Record<UserRole, RoleMeta> = {
     scope: 'full',
     description: 'SOV, AIA G702/G703 pay apps, billing queue, and read-only job reference.',
     allowedRoutes: ['/dashboard', '/accounting', '/settings'],
+  },
+  hr: {
+    key: 'hr',
+    label: 'HR / Certified Payroll',
+    scope: 'full',
+    description: 'Payroll personnel, TSheets sync, subcontractor invoice matching, prevailing wage schedules, and WH-347 certified payroll.',
+    allowedRoutes: ['/dashboard', '/hr', '/jobs', '/installers', '/settings'],
   },
   warehouse: {
     key: 'warehouse',
@@ -64,14 +72,14 @@ export const ROLE_DEFINITIONS: Record<UserRole, RoleMeta> = {
     label: 'Install Coordinator',
     scope: 'full',
     description: 'Install scheduling, installer availability calendar, and warehouse readiness.',
-    allowedRoutes: ['/dashboard', '/install', '/installers', '/jobs', '/pm', '/warehouse'],
+    allowedRoutes: ['/dashboard', '/install', '/installers', '/jobs', '/pm', '/warehouse', '/hr/installer-approvals'],
   },
   installer: {
     key: 'installer',
     label: 'Field Installer',
     scope: 'assigned',
     description: 'View assigned install tickets and submit field completion reports.',
-    allowedRoutes: ['/dashboard', '/install'],
+    allowedRoutes: ['/dashboard', '/install', '/hr/installer-approvals'],
   },
 };
 
@@ -111,7 +119,8 @@ export function getDefaultWidgetsForRoles(roles: string[]): DashboardWidgetConfi
     !roles.includes('estimator') &&
     !roles.includes('calendar_manager') &&
     !roles.includes('warehouse') &&
-    !roles.includes('install_coordinator');
+    !roles.includes('install_coordinator') &&
+    !roles.includes('hr');
 
   if (isPureAccounting) {
     return [
@@ -122,6 +131,28 @@ export function getDefaultWidgetsForRoles(roles: string[]): DashboardWidgetConfi
       { id: 'acct_my_queue', title: 'My Billing Queue', enabled: true, span: 'half', cols: 5, rows: 4, scope: 'mine' },
       { id: 'acct_unassigned_queue', title: 'Unassigned Billing Queue', enabled: true, span: 'half', cols: 5, rows: 4, scope: 'all' },
       { id: 'acct_all_uncompleted', title: 'All Uncompleted Apps', enabled: false, span: 'half', cols: 5, rows: 4, scope: 'all' },
+    ];
+  }
+
+  const isPureHr =
+    roles.includes('hr') &&
+    !roles.includes('admin') &&
+    !roles.includes('pm') &&
+    !roles.includes('estimator') &&
+    !roles.includes('calendar_manager') &&
+    !roles.includes('warehouse') &&
+    !roles.includes('install_coordinator') &&
+    !roles.includes('accounting');
+
+  if (isPureHr) {
+    return [
+      { id: 'hr_pay_period', title: 'Active Bi-Weekly Payroll Round', enabled: true, span: 'half', cols: 2, rows: 1 },
+      { id: 'hr_pending_invoices', title: 'Pending Subcontractor Invoices', enabled: true, span: 'half', cols: 2, rows: 1 },
+      { id: 'hr_cp_jobs_count', title: 'Active CP Jobs', enabled: true, span: 'half', cols: 2, rows: 1 },
+      { id: 'hr_unreconciled_count', title: 'Approved Invoices To Calculate', enabled: true, span: 'half', cols: 2, rows: 1 },
+      { id: 'hr_workers_count', title: 'Payroll Personnel', enabled: true, span: 'half', cols: 2, rows: 1 },
+      { id: 'hr_invoice_queue', title: 'Recent Subcontractor Invoices', enabled: true, span: 'half', cols: 5, rows: 4 },
+      { id: 'hr_cp_jobs_queue', title: 'Active Certified Payroll & Review Queue', enabled: true, span: 'half', cols: 5, rows: 4 },
     ];
   }
 
@@ -225,6 +256,7 @@ export function getAllowedNavLinks(profile: UserProfile | null) {
     { href: '/installers', label: 'Installers', key: 'installers' },
     { href: '/warehouse', label: 'Warehouse', key: 'warehouse' },
     { href: '/accounting', label: 'Accounting', key: 'accounting' },
+    { href: '/hr', label: 'HR & Payroll', key: 'hr' },
     { href: '/customers', label: 'Customers', key: 'customers' },
     { href: '/suppliers', label: 'Suppliers', key: 'suppliers' },
     { href: '/pricing', label: 'Price Book', key: 'pricing' },

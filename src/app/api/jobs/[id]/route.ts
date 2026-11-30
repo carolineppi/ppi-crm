@@ -14,6 +14,7 @@ export async function GET(
     'accounting',
     'warehouse',
     'install_coordinator',
+    'hr',
   ]);
   if (errorResponse) return errorResponse;
   try {
@@ -68,6 +69,7 @@ export async function PATCH(
     'pm',
     'warehouse',
     'install_coordinator',
+    'hr',
   ]);
   if (errorResponse) return errorResponse;
   try {
@@ -84,6 +86,7 @@ export async function PATCH(
       clientEmail: 'client_email',
       addressStreet: 'address_street',
       addressCity: 'address_city',
+      addressCounty: 'address_county',
       addressState: 'address_state',
       addressZip: 'address_zip',
       scopeOfWork: 'scope_of_work',
@@ -108,6 +111,9 @@ export async function PATCH(
       contacts: 'contacts',
       pmNotesLog: 'pm_notes_log',
       submittals: 'submittals',
+      isCertified: 'is_certified',
+      cpStatus: 'cp_status',
+      determinationNotes: 'determination_notes',
     };
 
     const updates: Record<string, any> = {
@@ -118,6 +124,13 @@ export async function PATCH(
       if (body[camel] !== undefined) {
         updates[snake] = body[camel];
       }
+    }
+
+    if (updates.cp_status !== undefined && updates.is_certified === undefined) {
+      updates.is_certified = updates.cp_status === 'cp_required';
+    }
+    if (updates.is_certified !== undefined && updates.cp_status === undefined) {
+      updates.cp_status = updates.is_certified ? 'cp_required' : 'not_cp';
     }
 
     if (body.projectManager !== undefined) {

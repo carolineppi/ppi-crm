@@ -23,6 +23,7 @@ export async function GET(
     'accounting',
     'warehouse',
     'install_coordinator',
+    'hr',
   ]);
   if (errorResponse) return errorResponse;
 
@@ -74,6 +75,7 @@ export async function POST(
     'estimator',
     'pm',
     'install_coordinator',
+    'hr',
   ]);
   if (errorResponse) return errorResponse;
 

@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
         .select(
           'id, job_number, project_name, client_company, client_name, project_manager, status, quote_amount, contract_status, assigned_accountant, completed_retainage_percent, stored_retainage_percent, customer_id'
         )
+        .eq('is_historical_import', false)
         .order('created_at', { ascending: false }),
       supabase
         .from('job_pay_applications')
