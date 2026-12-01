@@ -1,9 +1,58 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { X, PlusCircle, Loader2, AlertCircle, AlertTriangle } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  X,
+  Search,
+  Loader2,
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  UserPlus,
+  MapPin,
+} from 'lucide-react';
 import { AssignmentRule, matchAssignmentRules } from '@/lib/assignment-rules';
 import AssignmentRuleOverlay from './AssignmentRuleOverlay';
+
+interface CustomerContactOption {
+  id: string;
+  full_name: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  email: string | null;
+  phone: string | null;
+  role?: string | null;
+  is_primary?: boolean;
+}
+
+interface CustomerOption {
+  id: string;
+  name: string;
+  address_city?: string | null;
+  address_state?: string | null;
+  contacts: CustomerContactOption[];
+}
+
+interface AddressPrediction {
+  placeId: string;
+  description: string;
+  mainText: string;
+  secondaryText: string;
+}
+
+interface ContactFormState {
+  selectedContactId: string;
+  name: string;
+  phone: string;
+  email: string;
+}
+
+const EMPTY_CONTACT: ContactFormState = {
+  selectedContactId: 'custom',
+  name: '',
+  phone: '',
+  email: '',
+};
 
 interface CalendarAddBidModalProps {
   isOpen: boolean;
@@ -23,6 +72,30 @@ interface CalendarAddBidModalProps {
   onCreated: (bidNumber: string | null) => void;
 }
 
+function parseFreeformAddress(raw: string): {
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+} {
+  const parts = raw
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return { street: '', city: '', state: '', zip: '' };
+  if (parts.length === 1) return { street: parts[0], city: '', state: '', zip: '' };
+  if (parts.length === 2) return { street: parts[0], city: parts[1], state: '', zip: '' };
+
+  const street = parts[0];
+  const city = parts[1];
+  const stateZipRaw = parts[2];
+  const szMatch = stateZipRaw.match(/^([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/);
+  if (szMatch) {
+    return { street, city, state: szMatch[1].toUpperCase(), zip: szMatch[2] };
+  }
+  return { street, city, state: stateZipRaw, zip: '' };
+}
+
 export default function CalendarAddBidModal({
   isOpen,
   estimators,
@@ -34,36 +107,136 @@ export default function CalendarAddBidModal({
 }: CalendarAddBidModalProps) {
   const [inviteSource, setInviteSource] = useState('Phone Call');
   const [projectName, setProjectName] = useState('');
-  const [clientCompany, setClientCompany] = useState('');
-  const [clientName, setClientName] = useState('');
-  const [clientPhone, setClientPhone] = useState('');
-  const [clientEmail, setClientEmail] = useState('');
+  const [bidDueDate, setBidDueDate] = useState(defaultDueDate || '');
+  const [bidDueTime, setBidDueTime] = useState('2:00 PM');
+
+  // Customer search & selection
+  const [customers, setCustomers] = useState<CustomerOption[]>([]);
+  const [customersLoaded, setCustomersLoaded] = useState(false);
+  const [customerQuery, setCustomerQuery] = useState('');
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerOption | null>(null);
+  const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
+  const customerBoxRef = useRef<HTMLDivElement>(null);
+
+  // Contacts 1 & 2
+  const [contact1, setContact1] = useState<ContactFormState>(EMPTY_CONTACT);
+  const [contact2, setContact2] = useState<ContactFormState>(EMPTY_CONTACT);
+
+  // Google Places Address autocomplete
+  const [addressQuery, setAddressQuery] = useState('');
   const [street, setStreet] = useState('');
   const [city, setCity] = useState('');
   const [stateCode, setStateCode] = useState('');
   const [zip, setZip] = useState('');
-  const [bidDueDate, setBidDueDate] = useState(defaultDueDate || '');
-  const [bidDueTime, setBidDueTime] = useState('2:00 PM');
-  const [assignedEstimator, setAssignedEstimator] = useState('');
+  const [predictions, setPredictions] = useState<AddressPrediction[]>([]);
+  const [showAddressDropdown, setShowAddressDropdown] = useState(false);
+  const [loadingAddress, setLoadingAddress] = useState(false);
+  const [placesConfigured, setPlacesConfigured] = useState(true);
+  const [showManualAddressParts, setShowManualAddressParts] = useState(false);
+  const addressBoxRef = useRef<HTMLDivElement>(null);
+
+  // Other fields
   const [googleDriveFolderUrl, setGoogleDriveFolderUrl] = useState('');
   const [scopeSummary, setScopeSummary] = useState('');
   const [notes, setNotes] = useState('');
+  const [assignedEstimator, setAssignedEstimator] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (defaultDueDate) {
+      setBidDueDate(defaultDueDate);
+    }
+  }, [defaultDueDate]);
+
+  // Fetch customers once when modal opens
+  useEffect(() => {
+    if (!isOpen || customersLoaded) return;
+    let cancelled = false;
+    fetch('/api/customers')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.customers)) {
+          setCustomers(data.customers);
+          setCustomersLoaded(true);
+        }
+      })
+      .catch(() => {
+        // Non-blocking
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, customersLoaded]);
+
+  // Close dropdowns on outside click
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (customerBoxRef.current && !customerBoxRef.current.contains(e.target as Node)) {
+        setShowCustomerDropdown(false);
+      }
+      if (addressBoxRef.current && !addressBoxRef.current.contains(e.target as Node)) {
+        setShowAddressDropdown(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Debounced Google Places autocomplete
+  useEffect(() => {
+    const q = addressQuery.trim();
+    if (!showAddressDropdown || q.length < 3) {
+      setPredictions([]);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setLoadingAddress(true);
+      try {
+        const res = await fetch(`/api/places/autocomplete?input=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (data.configured === false) {
+          setPlacesConfigured(false);
+          setPredictions([]);
+        } else {
+          setPlacesConfigured(true);
+          setPredictions(Array.isArray(data.predictions) ? data.predictions : []);
+        }
+      } catch {
+        setPredictions([]);
+      } finally {
+        setLoadingAddress(false);
+      }
+    }, 280);
+
+    return () => clearTimeout(timer);
+  }, [addressQuery, showAddressDropdown]);
+
+  const filteredCustomers = useMemo(() => {
+    const q = customerQuery.trim().toLowerCase();
+    if (!q) return customers.slice(0, 12);
+    return customers
+      .filter((c) => {
+        const hay = `${c.name || ''} ${c.address_city || ''} ${c.address_state || ''}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .slice(0, 15);
+  }, [customers, customerQuery]);
 
   const matchingRules = useMemo(
     () =>
       matchAssignmentRules(assignmentRules, {
         estimatorName: assignedEstimator,
-        contractorName: clientCompany,
+        contractorName: customerQuery,
         projectName,
       }),
-    [assignmentRules, assignedEstimator, clientCompany, projectName]
+    [assignmentRules, assignedEstimator, customerQuery, projectName]
   );
 
   const potentialDuplicates = useMemo(() => {
     const proj = projectName.trim().toLowerCase();
-    const client = clientCompany.trim().toLowerCase();
+    const client = customerQuery.trim().toLowerCase();
     if (!bidDueDate || (!proj && !client) || (proj.length < 4 && client.length < 4)) return [];
     return existingBids.filter((b) => {
       const bDate = b.bidDueDate || b.normalizedAiDueDate;
@@ -74,15 +247,127 @@ export default function CalendarAddBidModal({
       const clientMatch = client.length >= 4 && bClient.includes(client);
       return projMatch || (clientMatch && (!proj || bProj.includes(proj)));
     });
-  }, [existingBids, bidDueDate, projectName, clientCompany]);
+  }, [existingBids, bidDueDate, projectName, customerQuery]);
 
   if (!isOpen) return null;
+
+  const handleSelectCustomer = (c: CustomerOption) => {
+    setSelectedCustomer(c);
+    setCustomerQuery(c.name);
+    setShowCustomerDropdown(false);
+
+    const primary = c.contacts?.find((p) => p.is_primary) || c.contacts?.[0] || null;
+    if (primary) {
+      setContact1({
+        selectedContactId: primary.id,
+        name: primary.full_name || [primary.first_name, primary.last_name].filter(Boolean).join(' ') || '',
+        phone: primary.phone || '',
+        email: primary.email || '',
+      });
+    } else {
+      setContact1(EMPTY_CONTACT);
+    }
+
+    const secondary = c.contacts?.find((p) => primary && p.id !== primary.id) || null;
+    if (secondary) {
+      setContact2({
+        selectedContactId: secondary.id,
+        name: secondary.full_name || [secondary.first_name, secondary.last_name].filter(Boolean).join(' ') || '',
+        phone: secondary.phone || '',
+        email: secondary.email || '',
+      });
+    } else {
+      setContact2(EMPTY_CONTACT);
+    }
+  };
+
+  const handlePickSavedContact = (
+    slot: 1 | 2,
+    contactId: string
+  ) => {
+    const setter = slot === 1 ? setContact1 : setContact2;
+    if (contactId === 'custom') {
+      setter({ selectedContactId: 'custom', name: '', phone: '', email: '' });
+      return;
+    }
+    const found = selectedCustomer?.contacts?.find((c) => c.id === contactId);
+    if (!found) return;
+    setter({
+      selectedContactId: found.id,
+      name: found.full_name || [found.first_name, found.last_name].filter(Boolean).join(' ') || '',
+      phone: found.phone || '',
+      email: found.email || '',
+    });
+  };
+
+  const handleSelectPrediction = async (pred: AddressPrediction) => {
+    setAddressQuery(pred.description);
+    setShowAddressDropdown(false);
+    setLoadingAddress(true);
+    try {
+      const res = await fetch(`/api/places/details?placeId=${encodeURIComponent(pred.placeId)}`);
+      if (res.ok) {
+        const parsed = await res.json();
+        setStreet(parsed.street || pred.mainText || '');
+        setCity(parsed.city || '');
+        setStateCode(parsed.state || '');
+        setZip(parsed.zip || '');
+        if (parsed.formattedAddress) {
+          setAddressQuery(parsed.formattedAddress);
+        }
+      }
+    } catch {
+      const fallback = parseFreeformAddress(pred.description);
+      setStreet(fallback.street);
+      setCity(fallback.city);
+      setStateCode(fallback.state);
+      setZip(fallback.zip);
+    } finally {
+      setLoadingAddress(false);
+    }
+  };
+
+  const resetForm = () => {
+    setInviteSource('Phone Call');
+    setProjectName('');
+    setBidDueDate('');
+    setBidDueTime('2:00 PM');
+    setCustomerQuery('');
+    setSelectedCustomer(null);
+    setContact1(EMPTY_CONTACT);
+    setContact2(EMPTY_CONTACT);
+    setAddressQuery('');
+    setStreet('');
+    setCity('');
+    setStateCode('');
+    setZip('');
+    setPredictions([]);
+    setShowManualAddressParts(false);
+    setGoogleDriveFolderUrl('');
+    setScopeSummary('');
+    setNotes('');
+    setAssignedEstimator('');
+    setError(null);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!projectName.trim()) {
-      setError('Project Name is required.');
+      setError('Project / Bid Name is required.');
       return;
+    }
+
+    // If user typed an address manually without picking from Google dropdown, parse it
+    let finalStreet = street.trim();
+    let finalCity = city.trim();
+    let finalState = stateCode.trim();
+    let finalZip = zip.trim();
+    if (!finalStreet && addressQuery.trim()) {
+      const parsed = parseFreeformAddress(addressQuery.trim());
+      finalStreet = parsed.street;
+      finalCity = finalCity || parsed.city;
+      finalState = finalState || parsed.state;
+      finalZip = finalZip || parsed.zip;
     }
 
     setIsSubmitting(true);
@@ -94,14 +379,23 @@ export default function CalendarAddBidModal({
         body: JSON.stringify({
           inviteSource,
           projectName: projectName.trim(),
-          clientCompany: clientCompany.trim() || null,
-          clientName: clientName.trim() || null,
-          clientPhone: clientPhone.trim() || null,
-          clientEmail: clientEmail.trim() || null,
-          projectAddressStreet: street.trim() || null,
-          projectAddressCity: city.trim() || null,
-          projectAddressState: stateCode.trim() || null,
-          projectAddressZip: zip.trim() || null,
+          customerId: selectedCustomer?.id || null,
+          clientCompany: customerQuery.trim() || null,
+          clientName: contact1.name.trim() || null,
+          clientPhone: contact1.phone.trim() || null,
+          clientEmail: contact1.email.trim() || null,
+          secondaryContact:
+            contact2.name.trim() || contact2.phone.trim() || contact2.email.trim()
+              ? {
+                  name: contact2.name.trim() || null,
+                  phone: contact2.phone.trim() || null,
+                  email: contact2.email.trim() || null,
+                }
+              : null,
+          projectAddressStreet: finalStreet || null,
+          projectAddressCity: finalCity || null,
+          projectAddressState: finalState || null,
+          projectAddressZip: finalZip || null,
           bidDueDate: bidDueDate || null,
           bidDueTime: bidDueTime.trim() || null,
           assignedEstimator: assignedEstimator || null,
@@ -117,24 +411,9 @@ export default function CalendarAddBidModal({
         return;
       }
 
-      // Reset form
-      setInviteSource('Phone Call');
-      setProjectName('');
-      setClientCompany('');
-      setClientName('');
-      setClientPhone('');
-      setClientEmail('');
-      setStreet('');
-      setCity('');
-      setStateCode('');
-      setZip('');
-      setBidDueDate('');
-      setBidDueTime('2:00 PM');
-      setAssignedEstimator('');
-      setGoogleDriveFolderUrl('');
-      setScopeSummary('');
-      setNotes('');
-
+      // Force reload of customers next time so newly saved contacts appear immediately
+      setCustomersLoaded(false);
+      resetForm();
       onCreated(data.bidRequest?.bid_number || null);
       onClose();
     } catch (err: any) {
@@ -144,32 +423,94 @@ export default function CalendarAddBidModal({
     }
   };
 
+  const renderContactCard = (
+    slot: 1 | 2,
+    state: ContactFormState,
+    setter: React.Dispatch<React.SetStateAction<ContactFormState>>
+  ) => {
+    const savedContacts = selectedCustomer?.contacts || [];
+    return (
+      <div className="rounded-lg bg-slate-100/90 border border-slate-200 p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-800">Contact Info {slot}</span>
+          {selectedCustomer && savedContacts.length > 0 && (
+            <select
+              value={state.selectedContactId}
+              onChange={(e) => handlePickSavedContact(slot, e.target.value)}
+              className="max-w-[165px] text-[11px] px-2 py-1 rounded-md border border-slate-300 bg-white text-slate-700 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+              title="Select a saved contact or enter a new one"
+            >
+              {savedContacts.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.full_name || c.email || c.phone || 'Unnamed Contact'}
+                </option>
+              ))}
+              <option value="custom">+ Type New Contact</option>
+            </select>
+          )}
+        </div>
+
+        <input
+          type="text"
+          value={state.name}
+          onChange={(e) =>
+            setter((prev) => ({ ...prev, selectedContactId: 'custom', name: e.target.value }))
+          }
+          placeholder="Contact Name"
+          className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+        />
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <input
+            type="tel"
+            value={state.phone}
+            onChange={(e) =>
+              setter((prev) => ({ ...prev, selectedContactId: 'custom', phone: e.target.value }))
+            }
+            placeholder="Phone"
+            className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          <input
+            type="email"
+            value={state.email}
+            onChange={(e) =>
+              setter((prev) => ({ ...prev, selectedContactId: 'custom', email: e.target.value }))
+            }
+            placeholder="Email"
+            className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden">
-        <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <PlusCircle className="w-5 h-5 text-emerald-400" />
-            <div>
-              <h3 className="text-base font-bold">New Invitation to Bid (Manual / Phone / Outside)</h3>
-              <p className="text-[11px] text-slate-300">
-                Log a bid received over the phone, walk-in, or outside platform.
-              </p>
-            </div>
-          </div>
-          <button onClick={onClose} className="p-1 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white">
-            <X className="w-5 h-5" />
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white rounded-xl border border-slate-300 shadow-2xl w-full max-w-4xl overflow-hidden">
+        {/* Minimal clean header */}
+        <div className="px-6 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
+          <h3 className="text-sm font-bold text-slate-900">New Invitation to Bid</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-lg hover:bg-slate-200/70 text-slate-500 hover:text-slate-800 transition"
+            aria-label="Close modal"
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-3 text-xs max-h-[80vh] overflow-y-auto">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">Invitation Source</label>
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs max-h-[85vh] overflow-y-auto">
+          {/* Row 1: Invitation Source | Project / Bid Name | Due Date / Time */}
+          <div className="grid grid-cols-12 gap-4 items-end">
+            <div className="col-span-12 sm:col-span-3 md:col-span-2">
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Invitation Source:
+              </label>
               <select
                 value={inviteSource}
                 onChange={(e) => setInviteSource(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                className="w-full h-9 px-2.5 rounded-md border border-slate-300 bg-slate-100 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
                 <option value="Phone Call">Phone Call</option>
                 <option value="Outside Platform">Outside Platform</option>
@@ -177,120 +518,248 @@ export default function CalendarAddBidModal({
                 <option value="Other">Other</option>
               </select>
             </div>
-            <div className="sm:col-span-2">
-              <label className="font-bold text-slate-700 block mb-1">Project / Bid Name *</label>
+
+            <div className="col-span-12 sm:col-span-5 md:col-span-7">
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Project / Bid Name *
+              </label>
               <input
                 type="text"
                 required
                 value={projectName}
                 onChange={(e) => setProjectName(e.target.value)}
                 placeholder="e.g. Lincoln Elementary School Additions"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full h-9 px-3 rounded-md border border-slate-300 bg-slate-100 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
+            </div>
+
+            <div className="col-span-12 sm:col-span-4 md:col-span-3">
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Due Date / Time
+              </label>
+              <div className="flex items-center h-9 rounded-md border border-slate-300 bg-slate-100 overflow-hidden focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500">
+                <input
+                  type="date"
+                  value={bidDueDate}
+                  onChange={(e) => setBidDueDate(e.target.value)}
+                  className="w-[58%] h-full px-2 bg-transparent text-xs text-slate-800 focus:outline-none"
+                />
+                <div className="w-px h-5 bg-slate-300" />
+                <input
+                  type="text"
+                  value={bidDueTime}
+                  onChange={(e) => setBidDueTime(e.target.value)}
+                  placeholder="2:00pm"
+                  className="w-[42%] h-full px-2 bg-transparent text-xs text-slate-800 text-center focus:outline-none"
+                />
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">Customer / GC</label>
-              <input
-                type="text"
-                value={clientCompany}
-                onChange={(e) => setClientCompany(e.target.value)}
-                placeholder="e.g. Nabholz Construction"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
+          {/* Row 2: Customer (searchable dropdown) | Address (Google Places Autocomplete) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div ref={customerBoxRef} className="relative">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-medium text-slate-700">Customer</label>
+                {selectedCustomer && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                    <Check className="w-3 h-3" /> Matched ({selectedCustomer.contacts?.length || 0} contacts)
+                  </span>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={customerQuery}
+                  onFocus={() => setShowCustomerDropdown(true)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomerQuery(val);
+                    setShowCustomerDropdown(true);
+                    if (selectedCustomer && val !== selectedCustomer.name) {
+                      setSelectedCustomer(null);
+                    }
+                  }}
+                  placeholder="Search or enter customer..."
+                  className="w-full h-9 pl-3 pr-9 rounded-md border border-slate-300 bg-slate-100 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <Search className="w-4 h-4 text-slate-600 absolute right-2.5 top-2.5 pointer-events-none" />
+              </div>
+
+              {showCustomerDropdown && filteredCustomers.length > 0 && (
+                <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-slate-300 rounded-lg shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100">
+                  {filteredCustomers.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => handleSelectCustomer(c)}
+                      className="w-full text-left px-3 py-2 hover:bg-blue-50 flex items-center justify-between gap-2 transition"
+                    >
+                      <div>
+                        <p className="font-semibold text-slate-800 text-xs">{c.name}</p>
+                        {(c.address_city || c.address_state) && (
+                          <p className="text-[11px] text-slate-500">
+                            {[c.address_city, c.address_state].filter(Boolean).join(', ')}
+                          </p>
+                        )}
+                      </div>
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                        {c.contacts?.length || 0} contacts
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">Contact Name (POC)</label>
-              <input
-                type="text"
-                value={clientName}
-                onChange={(e) => setClientName(e.target.value)}
-                placeholder="e.g. Jane Doe"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300"
-              />
-            </div>
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">Contact Phone</label>
-              <input
-                type="tel"
-                value={clientPhone}
-                onChange={(e) => setClientPhone(e.target.value)}
-                placeholder="(555) 123-4567"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300"
-              />
-            </div>
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">Contact Email</label>
-              <input
-                type="email"
-                value={clientEmail}
-                onChange={(e) => setClientEmail(e.target.value)}
-                placeholder="contact@gc.com"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300"
-              />
+
+            <div ref={addressBoxRef} className="relative">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-medium text-slate-700">Address</label>
+                <button
+                  type="button"
+                  onClick={() => setShowManualAddressParts((v) => !v)}
+                  className="text-[10px] font-medium text-slate-500 hover:text-blue-600"
+                >
+                  {showManualAddressParts ? 'Hide parts' : 'Edit street / city / zip'}
+                </button>
+              </div>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={addressQuery}
+                  onFocus={() => setShowAddressDropdown(true)}
+                  onChange={(e) => {
+                    setAddressQuery(e.target.value);
+                    setShowAddressDropdown(true);
+                  }}
+                  placeholder="Search project address..."
+                  className="w-full h-9 pl-3 pr-9 rounded-md border border-slate-300 bg-slate-100 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                {loadingAddress ? (
+                  <Loader2 className="w-4 h-4 text-slate-500 animate-spin absolute right-2.5 top-2.5 pointer-events-none" />
+                ) : (
+                  <Search className="w-4 h-4 text-slate-600 absolute right-2.5 top-2.5 pointer-events-none" />
+                )}
+              </div>
+
+              {showAddressDropdown && (predictions.length > 0 || !placesConfigured) && (
+                <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-slate-300 rounded-lg shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100">
+                  {!placesConfigured ? (
+                    <div className="px-3 py-2 text-[11px] text-amber-700 bg-amber-50">
+                      Google Places API key not configured (`GOOGLE_MAPS_API_KEY`). Enter address manually or use &ldquo;Edit street / city / zip&rdquo;.
+                    </div>
+                  ) : (
+                    predictions.map((p) => (
+                      <button
+                        key={p.placeId}
+                        type="button"
+                        onClick={() => handleSelectPrediction(p)}
+                        className="w-full text-left px-3 py-2 hover:bg-blue-50 flex items-start gap-2 transition"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" />
+                        <div>
+                          <p className="font-semibold text-slate-800 text-xs">{p.mainText}</p>
+                          {p.secondaryText && (
+                            <p className="text-[11px] text-slate-500">{p.secondaryText}</p>
+                          )}
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {showManualAddressParts && (
+                <div className="mt-2 grid grid-cols-6 gap-1.5">
+                  <input
+                    type="text"
+                    value={street}
+                    onChange={(e) => setStreet(e.target.value)}
+                    placeholder="Street"
+                    className="col-span-6 px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    placeholder="City"
+                    className="col-span-3 px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={stateCode}
+                    onChange={(e) => setStateCode(e.target.value)}
+                    placeholder="State"
+                    className="col-span-1 px-2 py-1.5 rounded-md border border-slate-300 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={zip}
+                    onChange={(e) => setZip(e.target.value)}
+                    placeholder="ZIP"
+                    className="col-span-2 px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-xs"
+                  />
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="space-y-2">
-            <label className="font-bold text-slate-700 block">Project Location</label>
-            <input
-              type="text"
-              value={street}
-              onChange={(e) => setStreet(e.target.value)}
-              placeholder="Street Address"
-              className="w-full px-3 py-2 rounded-xl border border-slate-300"
-            />
-            <div className="grid grid-cols-6 gap-2">
+          {/* Row 3: Contact Info 1 & Contact Info 2 | Google Drive Folder */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {renderContactCard(1, contact1, setContact1)}
+              {renderContactCard(2, contact2, setContact2)}
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Google Drive Folder
+              </label>
               <input
-                type="text"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                placeholder="City"
-                className="col-span-3 px-3 py-2 rounded-xl border border-slate-300"
+                type="url"
+                value={googleDriveFolderUrl}
+                onChange={(e) => setGoogleDriveFolderUrl(e.target.value)}
+                placeholder="https://drive.google.com/drive/folders/..."
+                className="w-full h-9 px-3 rounded-md border border-slate-300 bg-slate-100 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-              <input
-                type="text"
-                value={stateCode}
-                onChange={(e) => setStateCode(e.target.value)}
-                placeholder="State"
-                className="col-span-1 px-3 py-2 rounded-xl border border-slate-300"
-              />
-              <input
-                type="text"
-                value={zip}
-                onChange={(e) => setZip(e.target.value)}
-                placeholder="ZIP"
-                className="col-span-2 px-3 py-2 rounded-xl border border-slate-300"
-              />
+              {selectedCustomer && (
+                <p className="mt-2 text-[11px] text-slate-500 flex items-center gap-1">
+                  <UserPlus className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  New contact info typed on the left will be saved to {selectedCustomer.name}&rsquo;s contacts.
+                </p>
+              )}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          {/* Row 4: Scope Summary | Notes */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="font-bold text-slate-700 block mb-1">Due Date</label>
-              <input
-                type="date"
-                value={bidDueDate}
-                onChange={(e) => setBidDueDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300"
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Scope Summary
+              </label>
+              <textarea
+                rows={5}
+                value={scopeSummary}
+                onChange={(e) => setScopeSummary(e.target.value)}
+                placeholder="e.g. Toilet partitions, lockers, and washroom accessories..."
+                className="w-full p-3 rounded-md border border-slate-300 bg-slate-100 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
               />
             </div>
+
             <div>
-              <label className="font-bold text-slate-700 block mb-1">Bid Time</label>
-              <input
-                type="text"
-                value={bidDueTime}
-                onChange={(e) => setBidDueTime(e.target.value)}
-                placeholder="2:00 PM"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300"
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">Notes</label>
+              <textarea
+                rows={5}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Phone call details, portal link, walk-in plans..."
+                className="w-full p-3 rounded-md border border-slate-300 bg-slate-100 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
               />
             </div>
           </div>
 
           {potentialDuplicates.length > 0 && (
-            <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 flex items-start gap-2">
+            <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-lg text-xs text-amber-900 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-amber-700" />
               <div>
                 <p className="font-bold">Possible Duplicate Job on {bidDueDate}:</p>
@@ -307,79 +776,51 @@ export default function CalendarAddBidModal({
 
           <AssignmentRuleOverlay rules={matchingRules} />
 
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Assign Estimator</label>
-            <select
-              value={assignedEstimator}
-              onChange={(e) => setAssignedEstimator(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
-            >
-              <option value="">Unassigned (Pending)</option>
-              {estimators.map((est) => (
-                <option key={est} value={est}>
-                  {est}
-                </option>
-              ))}
-              <option value="Not Bidding">Not Bidding (Grey)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Google Drive Folder URL (Optional)</label>
-            <input
-              type="url"
-              value={googleDriveFolderUrl}
-              onChange={(e) => setGoogleDriveFolderUrl(e.target.value)}
-              placeholder="https://drive.google.com/drive/folders/..."
-              className="w-full px-3 py-2 rounded-xl border border-slate-300"
-            />
-          </div>
-
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Scope Summary</label>
-            <input
-              type="text"
-              value={scopeSummary}
-              onChange={(e) => setScopeSummary(e.target.value)}
-              placeholder="e.g. Division 8 doors, frames, hardware, and access control"
-              className="w-full px-3 py-2 rounded-xl border border-slate-300"
-            />
-          </div>
-
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Notes</label>
-            <textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Phone call details, portal link, walk-in plans..."
-              className="w-full px-3 py-2 rounded-xl border border-slate-300"
-            />
-          </div>
-
           {error && (
-            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center gap-1.5">
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 flex items-center gap-1.5">
               <AlertCircle className="w-4 h-4 flex-shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
-          <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-bold text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold flex items-center gap-1.5 shadow-xs"
-            >
-              {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <PlusCircle className="w-4 h-4" />}
-              <span>{isSubmitting ? 'Creating...' : 'Create Bid'}</span>
-            </button>
+          {/* Row 5: Assign Estimator (left) | Cancel & Create Bid (right) */}
+          <div className="pt-2 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="w-full sm:w-56">
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Assign Estimator
+              </label>
+              <select
+                value={assignedEstimator}
+                onChange={(e) => setAssignedEstimator(e.target.value)}
+                className="w-full h-9 px-3 rounded-md border border-slate-300 bg-slate-100 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">Unassigned (Pending)</option>
+                {estimators.map((est) => (
+                  <option key={est} value={est}>
+                    {est}
+                  </option>
+                ))}
+                <option value="Not Bidding">Not Bidding (Grey)</option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-end gap-4">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="px-6 py-2.5 rounded-md bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition"
+              >
+                {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isSubmitting ? 'Creating...' : 'Create Bid'}</span>
+              </button>
+            </div>
           </div>
         </form>
       </div>

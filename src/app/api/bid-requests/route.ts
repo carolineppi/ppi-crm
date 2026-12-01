@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { requireApiAuth } from '@/lib/auth/rbac';
+import { upsertCustomerContact } from '@/lib/customers/matchCustomer';
 
 export async function GET(request: NextRequest) {
   const { ctx, errorResponse } = await requireApiAuth();
@@ -223,6 +224,30 @@ export async function POST(request: NextRequest) {
       typeof body.clientEmail === 'string' && body.clientEmail.trim()
         ? body.clientEmail.trim()
         : null;
+    const customerId =
+      typeof body.customerId === 'string' && body.customerId.trim()
+        ? body.customerId.trim()
+        : null;
+    const secondaryContact =
+      body.secondaryContact && typeof body.secondaryContact === 'object'
+        ? {
+            name:
+              typeof body.secondaryContact.name === 'string'
+                ? body.secondaryContact.name.trim() || null
+                : null,
+            phone:
+              typeof body.secondaryContact.phone === 'string'
+                ? body.secondaryContact.phone.trim() || null
+                : null,
+            email:
+              typeof body.secondaryContact.email === 'string'
+                ? body.secondaryContact.email.trim() || null
+                : null,
+          }
+        : null;
+    const hasSecondary = Boolean(
+      secondaryContact && (secondaryContact.name || secondaryContact.phone || secondaryContact.email)
+    );
 
     const record = {
       bid_number: bidNumber,
@@ -259,6 +284,8 @@ export async function POST(request: NextRequest) {
       raw_payload: {
         source: 'manual_calendar_entry',
         invite_source: inviteSource,
+        customer_id: customerId,
+        secondary_contact: hasSecondary ? secondaryContact : null,
         assigned_estimator_name: assignedEstimator,
         bid_due_time: body.bidDueTime?.trim() || null,
         estimator_notes: body.notes?.trim() || null,
@@ -277,6 +304,29 @@ export async function POST(request: NextRequest) {
     if (error) {
       console.error('Error creating manual bid request:', error);
       return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    if (customerId) {
+      try {
+        if (contactName || contactPhone || contactEmail) {
+          await upsertCustomerContact(supabase, customerId, {
+            fullName: contactName,
+            phone: contactPhone,
+            email: contactEmail,
+            role: 'Point of Contact',
+          });
+        }
+        if (hasSecondary && secondaryContact) {
+          await upsertCustomerContact(supabase, customerId, {
+            fullName: secondaryContact.name,
+            phone: secondaryContact.phone,
+            email: secondaryContact.email,
+            role: 'Secondary Contact',
+          });
+        }
+      } catch (contactErr) {
+        console.warn('Non-blocking customer contact upsert error:', contactErr);
+      }
     }
 
     return NextResponse.json({ success: true, bidRequest: inserted }, { status: 201 });
