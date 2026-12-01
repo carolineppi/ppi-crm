@@ -9,6 +9,7 @@ import {
 import { classifyEmailWithML } from '@/lib/ml/classifier';
 import { analyzeEmailWithAI } from '@/lib/email-parser/ai-classifier';
 import { deconstructEmailThread } from '@/lib/email-parser/thread-cleaner';
+import { parsePlatformEmail } from '@/lib/email-parser/platform-parser';
 import { normalizeDateToYyyyMmDd } from '@/lib/date-utils';
 import { findBestBidMatchForAddendum, extractProjectCandidate } from '@/lib/matching/match-addendums';
 import type { EmailAttachmentPayload } from '@/types/bid-request';
@@ -197,6 +198,14 @@ export async function POST(request: NextRequest) {
       deconstructed.originalSenderEmail || directSenderEmail
     );
 
+    const platformData = parsePlatformEmail({
+      senderEmail: deconstructed.originalSenderEmail || directSenderEmail,
+      senderName: deconstructed.originalSenderName || directSenderName,
+      subject: deconstructed.originalSubject || payload.subject,
+      bodyText,
+      bodyHtml,
+    });
+
     // 2. Second-Round LLM Confirmation & Address/Due-Date Extraction
     const llm = await analyzeEmailWithAI({
       subject: payload.subject,
@@ -217,15 +226,20 @@ export async function POST(request: NextRequest) {
       return s;
     };
 
+    const effectiveSticker = platformData.suggestedSticker || ml.sticker;
     const canonicalMl = canonicalizeSticker(ml.sticker);
     const canonicalLlm = canonicalizeSticker(llm.sticker);
-    const mlLlmAgreed = Boolean(llm.agreesWithMl && canonicalMl === canonicalLlm);
+    const mlLlmAgreed = platformData.platform
+      ? true
+      : Boolean(llm.agreesWithMl && canonicalMl === canonicalLlm);
     const needsCalendarManagerReview = !mlLlmAgreed;
 
     const ai = {
-      sticker: ml.sticker,
-      confidence: ml.confidence / 100,
-      reasoning: mlLlmAgreed
+      sticker: effectiveSticker,
+      confidence: platformData.platform ? 0.96 : ml.confidence / 100,
+      reasoning: platformData.platform && platformData.reasoning
+        ? `[${platformData.platform} Parser] ${platformData.reasoning}${llm.reasoning ? ` (${llm.reasoning})` : ''}`
+        : mlLlmAgreed
         ? `ML (${ml.predictedClass} ${ml.confidence}%) confirmed by LLM: ${llm.reasoning}`
         : `FLAGGED FOR REVIEW — ML predicted "${ml.sticker}" (${ml.confidence}%), LLM predicted "${llm.sticker}": ${llm.reasoning}`,
       isForwarded: llm.isForwarded ?? deconstructed.isForwarded,
@@ -233,17 +247,24 @@ export async function POST(request: NextRequest) {
       originalSenderEmail: llm.originalSenderEmail ?? deconstructed.originalSenderEmail,
       originalSenderName: llm.originalSenderName ?? deconstructed.originalSenderName,
       originalSubject: llm.originalSubject ?? deconstructed.originalSubject,
-      projectName: payload.projectName || llm.projectName || extractedMeta.projectName,
-      projectAddress: llm.projectAddress || null,
-      projectAddressStreet: llm.projectAddressStreet || null,
-      projectAddressCity: llm.projectAddressCity || null,
-      projectAddressState: llm.projectAddressState || null,
-      projectAddressZip: llm.projectAddressZip || null,
+      projectName: payload.projectName || platformData.projectName || llm.projectName || extractedMeta.projectName,
+      projectAddress:
+        [platformData.addressStreet, platformData.addressCity, platformData.addressState, platformData.addressZip]
+          .filter(Boolean)
+          .join(', ') ||
+        llm.projectAddress ||
+        null,
+      projectAddressStreet: platformData.addressStreet || llm.projectAddressStreet || null,
+      projectAddressCity: platformData.addressCity || llm.projectAddressCity || null,
+      projectAddressState: platformData.addressState || llm.projectAddressState || null,
+      projectAddressZip: platformData.addressZip || llm.projectAddressZip || null,
       jobCode: llm.jobCode || extractJobCode(payload.subject) || extractJobCode(bodyText),
-      clientCompany: payload.clientCompany || llm.clientCompany || extractedMeta.clientCompany,
-      bidDueDate: llm.bidDueDate || payload.bidDueDate || extractedMeta.bidDueDate,
-      bidDueTime: llm.bidDueTime || extractedMeta.bidDueTime,
-      scopeSummary: llm.scopeSummary || deconstructed.cleanSubject,
+      clientCompany: payload.clientCompany || platformData.clientCompany || llm.clientCompany || extractedMeta.clientCompany,
+      clientName: platformData.contactName || deconstructed.originalSenderName || directSenderName || null,
+      clientPhone: platformData.contactPhone || null,
+      bidDueDate: platformData.bidDueDate || llm.bidDueDate || payload.bidDueDate || extractedMeta.bidDueDate,
+      bidDueTime: platformData.bidDueTime || llm.bidDueTime || extractedMeta.bidDueTime,
+      scopeSummary: platformData.scopeSummary || llm.scopeSummary || deconstructed.cleanSubject,
       matchedBidNumber: llm.matchedBidNumber || null,
       matchConfidence: llm.matchConfidence || 0,
       matchReason: llm.matchReason || null,
@@ -445,6 +466,10 @@ export async function POST(request: NextRequest) {
       raw_payload: {
         ...rawBody,
         ...(ai.bidDueTime ? { bid_due_time: ai.bidDueTime } : {}),
+        ...(platformData.platform ? { platform: platformData.platform } : {}),
+        ...(platformData.portalUrl ? { portal_url: platformData.portalUrl } : {}),
+        ...(platformData.downloadUrl ? { download_url: platformData.downloadUrl } : {}),
+        ...(platformData.accessKey ? { access_key: platformData.accessKey } : {}),
         ml_prediction: {
           predictedClass: ml.predictedClass,
           confidence: ml.confidence,
@@ -461,6 +486,8 @@ export async function POST(request: NextRequest) {
 
       project_name: effectiveProjectName,
       client_company: effectiveClientCompany,
+      client_name: ai.clientName,
+      client_phone: ai.clientPhone,
       project_address_street: ai.projectAddressStreet,
       project_address_city: ai.projectAddressCity,
       project_address_state: ai.projectAddressState,
@@ -492,8 +519,10 @@ export async function POST(request: NextRequest) {
       assigned_estimator_id: assignedEstimatorId,
 
       // Intent & AI Extraction
-      email_intent: ml.intent || intentMap[ai.sticker] || 'invitation_to_bid',
-      intent_confidence: ml.confidence / 100,
+      email_intent: platformData.suggestedSticker
+        ? intentMap[platformData.suggestedSticker] || ml.intent || 'invitation_to_bid'
+        : ml.intent || intentMap[ai.sticker] || 'invitation_to_bid',
+      intent_confidence: platformData.platform ? 0.96 : ml.confidence / 100,
       intent_explanation: ai.reasoning,
       is_human_labeled: false,
       human_label: null,

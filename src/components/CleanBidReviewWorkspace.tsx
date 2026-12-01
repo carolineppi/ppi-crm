@@ -19,9 +19,18 @@ import {
   Hash,
   Link as LinkIcon,
   Check,
+  ExternalLink,
+  Download,
+  KeyRound,
+  Wand2,
 } from 'lucide-react';
 import EmailDocumentViewer from '@/components/EmailDocumentViewer';
 import { formatFriendlyDate, getEstimatorColor, normalizeDateToYyyyMmDd } from '@/lib/date-utils';
+import {
+  parsePlatformEmail,
+  type PlatformName,
+  type PlatformParseResult,
+} from '@/lib/email-parser/platform-parser';
 
 const REVIEW_CATEGORIES = [
   'ITB',
@@ -66,6 +75,10 @@ interface ReviewEmailItem {
   isHumanLabeled: boolean;
   calendarConfirmedAt: string | null;
   calendarConfirmedBy: string | null;
+  platform: PlatformName;
+  portalUrl: string | null;
+  downloadUrl: string | null;
+  accessKey: string | null;
   attachments: any[];
   bodyHtml?: string | null;
   bodyText?: string | null;
@@ -151,10 +164,29 @@ function mapRawBidToReviewItem(r: any): ReviewEmailItem {
       r.calendar_confirmed_at || r.raw_payload?.calendar_confirmed_at || null,
     calendarConfirmedBy:
       r.calendar_confirmed_by || r.raw_payload?.calendar_confirmed_by || null,
+    platform: (r.platform || r.raw_payload?.platform || null) as PlatformName,
+    portalUrl: r.portal_url || r.raw_payload?.portal_url || null,
+    downloadUrl: r.download_url || r.raw_payload?.download_url || null,
+    accessKey: r.access_key || r.raw_payload?.access_key || null,
     attachments: attachmentsList,
     bodyHtml: r.email_body_html !== undefined ? r.email_body_html : undefined,
     bodyText: r.email_body_text !== undefined ? r.email_body_text : undefined,
   };
+}
+
+function getPlatformBadgeClass(platform: PlatformName): string {
+  switch (platform) {
+    case 'BuildingConnected':
+      return 'bg-sky-100 text-sky-900 border-sky-200';
+    case 'Procore':
+      return 'bg-orange-100 text-orange-900 border-orange-200';
+    case 'SmartBid':
+      return 'bg-teal-100 text-teal-900 border-teal-200';
+    case 'TradeTapp':
+      return 'bg-slate-200 text-slate-800 border-slate-300';
+    default:
+      return 'bg-slate-100 text-slate-700 border-slate-200';
+  }
 }
 
 function formatShortTimestamp(iso: string | null | undefined): string {
@@ -228,6 +260,7 @@ export default function CleanBidReviewWorkspace({
 
   const [isSaving, setIsSaving] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
+  const [isReparsingPlatforms, setIsReparsingPlatforms] = useState(false);
 
   // Cache for full email bodyHtml / bodyText / attachments
   const detailCacheRef = useRef<
@@ -352,6 +385,65 @@ export default function CleanBidReviewWorkspace({
     () => items.find((i) => i.id === selectedId) || null,
     [items, selectedId]
   );
+
+  const livePlatformParse: PlatformParseResult | null = useMemo(() => {
+    if (!selectedItem) return null;
+    if (selectedItem.bodyText === undefined && selectedItem.bodyHtml === undefined) return null;
+    const parsed = parsePlatformEmail({
+      senderEmail: selectedItem.originalSenderEmail || selectedItem.senderEmail,
+      senderName: selectedItem.originalSenderName || selectedItem.senderName,
+      subject: selectedItem.subject,
+      bodyText: selectedItem.bodyText,
+      bodyHtml: selectedItem.bodyHtml,
+    });
+    return parsed.platform ? parsed : null;
+  }, [selectedItem]);
+
+  const effectivePlatform = selectedItem?.platform || livePlatformParse?.platform || null;
+  const effectivePortalUrl = selectedItem?.portalUrl || livePlatformParse?.portalUrl || null;
+  const effectiveDownloadUrl = selectedItem?.downloadUrl || livePlatformParse?.downloadUrl || null;
+  const effectiveAccessKey = selectedItem?.accessKey || livePlatformParse?.accessKey || null;
+
+  const handleApplyPlatformParse = () => {
+    if (!livePlatformParse) return;
+    if (livePlatformParse.suggestedSticker) setDraftCategory(livePlatformParse.suggestedSticker);
+    if (livePlatformParse.projectName) setDraftProjectName(livePlatformParse.projectName);
+    if (livePlatformParse.clientCompany) setDraftClientCompany(livePlatformParse.clientCompany);
+    if (livePlatformParse.contactName) setDraftClientName(livePlatformParse.contactName);
+    if (livePlatformParse.contactPhone) setDraftClientPhone(livePlatformParse.contactPhone);
+    if (livePlatformParse.addressStreet) setDraftStreet(livePlatformParse.addressStreet);
+    if (livePlatformParse.addressCity) setDraftCity(livePlatformParse.addressCity);
+    if (livePlatformParse.addressState) setDraftState(livePlatformParse.addressState);
+    if (livePlatformParse.addressZip) setDraftZip(livePlatformParse.addressZip);
+    if (livePlatformParse.bidDueDate) setDraftDueDate(livePlatformParse.bidDueDate);
+    if (livePlatformParse.bidDueTime) setDraftDueTime(livePlatformParse.bidDueTime);
+    if (livePlatformParse.scopeSummary) setDraftScopeSummary(livePlatformParse.scopeSummary);
+    showToast(`Applied extracted ${livePlatformParse.platform} details to draft.`);
+  };
+
+  const handleReparsePlatforms = async () => {
+    setIsReparsingPlatforms(true);
+    try {
+      const res = await fetch('/api/bid-requests/reparse-platforms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ overwrite: false }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(`Parse failed: ${data.error || 'Server error'}`);
+        return;
+      }
+      showToast(
+        `Parsed ${data.platformMatched || 0} platform emails (${data.updated || 0} updated).`
+      );
+      await fetchItems();
+    } catch (err: any) {
+      showToast(`Error: ${err.message || 'Network error'}`);
+    } finally {
+      setIsReparsingPlatforms(false);
+    }
+  };
 
   // Sync draft state whenever selectedItem changes
   useEffect(() => {
@@ -617,6 +709,25 @@ export default function CleanBidReviewWorkspace({
             ))}
           </select>
 
+          {view === 'queue' && (
+            <button
+              type="button"
+              onClick={handleReparsePlatforms}
+              disabled={isReparsingPlatforms || isLoading}
+              className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+              title="Extract Procore, BuildingConnected & SmartBid portal links and job details across Nov 12+ emails"
+            >
+              {isReparsingPlatforms ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+              ) : (
+                <Wand2 className="w-3.5 h-3.5 text-blue-600" />
+              )}
+              <span className="hidden md:inline">
+                {isReparsingPlatforms ? 'Parsing...' : 'Parse Portals'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={fetchItems}
@@ -722,6 +833,16 @@ export default function CleanBidReviewWorkspace({
                       >
                         {item.sticker}
                       </span>
+
+                      {item.platform && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${getPlatformBadgeClass(
+                            item.platform
+                          )}`}
+                        >
+                          {item.platform}
+                        </span>
+                      )}
 
                       {item.bidNumber && (
                         <span className="font-mono text-[10px] font-semibold bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
@@ -874,6 +995,15 @@ export default function CleanBidReviewWorkspace({
                         ? ` (${Math.round(selectedItem.aiConfidence * 100)}%)`
                         : ''}
                     </span>
+                    {effectivePlatform && (
+                      <span
+                        className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${getPlatformBadgeClass(
+                          effectivePlatform
+                        )}`}
+                      >
+                        {effectivePlatform}
+                      </span>
+                    )}
                     {selectedItem.bidNumber && (
                       <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 inline-flex items-center gap-1">
                         <Hash className="w-3 h-3" />
@@ -886,6 +1016,59 @@ export default function CleanBidReviewWorkspace({
                     {formatShortTimestamp(selectedItem.rawReceivedAt)})
                   </span>
                 </div>
+
+                {/* Portal Quick Actions Bar (BuildingConnected / Procore / SmartBid / TradeTapp) */}
+                {(effectivePortalUrl || effectiveDownloadUrl || effectiveAccessKey || livePlatformParse) && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 pb-0.5">
+                    {effectivePortalUrl && (
+                      <a
+                        href={effectivePortalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Open in {effectivePlatform || 'Portal'}</span>
+                      </a>
+                    )}
+                    {effectiveDownloadUrl && (
+                      <a
+                        href={effectiveDownloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                      >
+                        <Download className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Download Bid Package</span>
+                      </a>
+                    )}
+                    {effectiveAccessKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(effectiveAccessKey);
+                          showToast(`Copied access key: ${effectiveAccessKey}`);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-mono inline-flex items-center gap-1.5"
+                        title="Click to copy SmartBid access key"
+                      >
+                        <KeyRound className="w-3.5 h-3.5 text-teal-700" />
+                        <span>Key: {effectiveAccessKey}</span>
+                      </button>
+                    )}
+                    {livePlatformParse && (
+                      <button
+                        type="button"
+                        onClick={handleApplyPlatformParse}
+                        className="ml-auto px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                        title="Fill extracted platform details into the fields below"
+                      >
+                        <Wand2 className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Apply Extracted Details</span>
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {selectedItem.aiExplanation && (
                   <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">

@@ -55,6 +55,10 @@ export async function GET(request: NextRequest) {
       ${isSummary ? '' : 'scope_summary, intent_explanation, ml_llm_review:raw_payload->ml_llm_review,'}
       ${scope === 'review_queue' && isSummary ? 'scope_summary, intent_explanation,' : ''}
       ai_analysis:raw_payload->ai_analysis,
+      platform:raw_payload->>platform,
+      portal_url:raw_payload->>portal_url,
+      download_url:raw_payload->>download_url,
+      access_key:raw_payload->>access_key,
       calendar_confirmed_at:raw_payload->>calendar_confirmed_at,
       calendar_confirmed_by:raw_payload->>calendar_confirmed_by,
       intent_confidence,
