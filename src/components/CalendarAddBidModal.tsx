@@ -154,12 +154,9 @@ export default function CalendarAddBidModal({
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
   const customerBoxRef = useRef<HTMLDivElement>(null);
 
-  // Contacts 1 & 2
-  const [contact1, setContact1] = useState<ContactFormState>(EMPTY_CONTACT);
-  const [contact2, setContact2] = useState<ContactFormState>(EMPTY_CONTACT);
-  const [contact1Matches, setContact1Matches] = useState<CustomerContactOption[]>([]);
-  const [contact2Matches, setContact2Matches] = useState<CustomerContactOption[]>([]);
-  const [popupTargetSlot, setPopupTargetSlot] = useState<1 | 2>(1);
+  // Contact Info (single full-column contact space)
+  const [contact, setContact] = useState<ContactFormState>(EMPTY_CONTACT);
+  const [contactMatches, setContactMatches] = useState<CustomerContactOption[]>([]);
 
   // Google Places Address autocomplete
   const [addressQuery, setAddressQuery] = useState('');
@@ -294,43 +291,32 @@ export default function CalendarAddBidModal({
     setSelectedCustomer(c);
     setCustomerQuery(c.name);
     setShowCustomerDropdown(false);
-    setContact1Matches([]);
-    setContact2Matches([]);
-    setPopupTargetSlot(1);
+    setContact(EMPTY_CONTACT);
+    setContactMatches([]);
   };
 
-  const handlePickSavedContact = (
-    slot: 1 | 2,
-    contactId: string
-  ) => {
-    const setter = slot === 1 ? setContact1 : setContact2;
-    const clearMatches = slot === 1 ? setContact1Matches : setContact2Matches;
-    clearMatches([]);
+  const handlePickSavedContact = (contactId: string) => {
+    setContactMatches([]);
 
     if (contactId === 'custom' || !contactId) {
-      setter({ selectedContactId: 'custom', name: '', phone: '', email: '' });
+      setContact({ selectedContactId: 'custom', name: '', phone: '', email: '' });
       return;
     }
-    const found = selectedCustomer?.contacts?.find((c) => c.id === contactId);
+    const found = selectedCustomer?.contacts?.find((c) => String(c.id) === String(contactId));
     if (!found) return;
-    setter({
-      selectedContactId: found.id,
+    setContact({
+      selectedContactId: String(found.id),
       name: getContactDisplayName(found),
       phone: found.phone || '',
       email: found.email || '',
     });
-    if (slot === 1 && !contact2.name && !contact2.email && !contact2.phone) {
-      setPopupTargetSlot(2);
-    }
   };
 
-  const handleContactBlur = (slot: 1 | 2) => {
+  const handleContactBlur = () => {
     if (!selectedCustomer?.contacts?.length) return;
-    const state = slot === 1 ? contact1 : contact2;
-    if (state.selectedContactId !== 'custom') return;
-    const matches = findMatchingContacts(selectedCustomer.contacts, state);
-    if (slot === 1) setContact1Matches(matches);
-    else setContact2Matches(matches);
+    if (contact.selectedContactId !== 'custom') return;
+    const matches = findMatchingContacts(selectedCustomer.contacts, contact);
+    setContactMatches(matches);
   };
 
   const handleSelectPrediction = async (pred: AddressPrediction) => {
@@ -367,11 +353,8 @@ export default function CalendarAddBidModal({
     setBidDueTime('2:00 PM');
     setCustomerQuery('');
     setSelectedCustomer(null);
-    setContact1(EMPTY_CONTACT);
-    setContact2(EMPTY_CONTACT);
-    setContact1Matches([]);
-    setContact2Matches([]);
-    setPopupTargetSlot(1);
+    setContact(EMPTY_CONTACT);
+    setContactMatches([]);
     setAddressQuery('');
     setStreet('');
     setCity('');
@@ -417,17 +400,9 @@ export default function CalendarAddBidModal({
           projectName: projectName.trim(),
           customerId: selectedCustomer?.id || null,
           clientCompany: customerQuery.trim() || null,
-          clientName: contact1.name.trim() || null,
-          clientPhone: contact1.phone.trim() || null,
-          clientEmail: contact1.email.trim() || null,
-          secondaryContact:
-            contact2.name.trim() || contact2.phone.trim() || contact2.email.trim()
-              ? {
-                  name: contact2.name.trim() || null,
-                  phone: contact2.phone.trim() || null,
-                  email: contact2.email.trim() || null,
-                }
-              : null,
+          clientName: contact.name.trim() || null,
+          clientPhone: contact.phone.trim() || null,
+          clientEmail: contact.email.trim() || null,
           projectAddressStreet: finalStreet || null,
           projectAddressCity: finalCity || null,
           projectAddressState: finalState || null,
@@ -459,78 +434,72 @@ export default function CalendarAddBidModal({
     }
   };
 
-  const renderContactCard = (
-    slot: 1 | 2,
-    state: ContactFormState,
-    setter: React.Dispatch<React.SetStateAction<ContactFormState>>,
-    matches: CustomerContactOption[],
-    setMatches: React.Dispatch<React.SetStateAction<CustomerContactOption[]>>
-  ) => {
+  const renderContactCard = () => {
     const savedContacts = selectedCustomer?.contacts || [];
     return (
-      <div className="relative rounded-lg bg-slate-100/90 border border-slate-200 p-3 space-y-2">
+      <div className="w-full relative rounded-lg bg-slate-100/90 border border-slate-200 p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-slate-800">Contact Info {slot}</span>
-          {selectedCustomer && savedContacts.length > 0 && state.selectedContactId !== 'custom' && (
+          <span className="text-xs font-semibold text-slate-800">Contact Info</span>
+          {selectedCustomer && savedContacts.length > 0 && contact.selectedContactId !== 'custom' && (
             <span className="text-[10px] font-semibold text-emerald-700">Saved Contact</span>
           )}
         </div>
 
         <input
           type="text"
-          value={state.name}
+          value={contact.name}
           onChange={(e) =>
-            setter((prev) => ({ ...prev, selectedContactId: 'custom', name: e.target.value }))
+            setContact((prev) => ({ ...prev, selectedContactId: 'custom', name: e.target.value }))
           }
-          onBlur={() => handleContactBlur(slot)}
+          onBlur={handleContactBlur}
           placeholder="Contact Name"
-          className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          className="w-full px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-400"
         />
 
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <input
             type="tel"
-            value={state.phone}
+            value={contact.phone}
             onChange={(e) =>
-              setter((prev) => ({ ...prev, selectedContactId: 'custom', phone: e.target.value }))
+              setContact((prev) => ({ ...prev, selectedContactId: 'custom', phone: e.target.value }))
             }
-            onBlur={() => handleContactBlur(slot)}
+            onBlur={handleContactBlur}
             placeholder="Phone"
-            className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-400"
           />
           <input
             type="email"
-            value={state.email}
+            value={contact.email}
             onChange={(e) =>
-              setter((prev) => ({ ...prev, selectedContactId: 'custom', email: e.target.value }))
+              setContact((prev) => ({ ...prev, selectedContactId: 'custom', email: e.target.value }))
             }
-            onBlur={() => handleContactBlur(slot)}
+            onBlur={handleContactBlur}
             placeholder="Email"
-            className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-400"
           />
         </div>
 
-        {matches.length > 0 && (
-          <div className="mt-1.5 rounded-md border border-blue-300 bg-white shadow-lg overflow-hidden">
-            <div className="px-2.5 py-1.5 bg-blue-50 border-b border-blue-200 flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold text-blue-900">
+        {contactMatches.length > 0 && (
+          <div className="mt-1.5 rounded-md border border-slate-300 bg-white shadow-md overflow-hidden">
+            <div className="px-2.5 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold text-slate-700">
                 Matching saved contact found:
               </span>
               <button
                 type="button"
-                onClick={() => setMatches([])}
-                className="text-[10px] font-medium text-blue-700 hover:underline"
+                onClick={() => setContactMatches([])}
+                className="text-[10px] font-medium text-slate-600 hover:text-slate-900 hover:underline"
               >
                 Keep typed
               </button>
             </div>
             <div className="max-h-36 overflow-y-auto divide-y divide-slate-100">
-              {matches.map((m) => (
+              {contactMatches.map((m) => (
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => handlePickSavedContact(slot, m.id)}
-                  className="w-full text-left px-2.5 py-1.5 hover:bg-blue-50 transition"
+                  onClick={() => handlePickSavedContact(String(m.id))}
+                  className="w-full text-left px-2.5 py-1.5 hover:bg-slate-100 transition"
                 >
                   <p className="font-semibold text-slate-800 text-[11px]">
                     {getContactDisplayName(m)}
@@ -676,49 +645,19 @@ export default function CalendarAddBidModal({
 
               {/* Pop-up Contact Selector Box when a Customer is selected */}
               {selectedCustomer && (
-                <div className="mt-2 rounded-md border border-slate-300 bg-slate-50 p-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-slate-700">
-                      Saved Contacts for {selectedCustomer.name}
-                    </span>
-                    <div className="inline-flex rounded-md border border-slate-300 bg-white overflow-hidden text-[10px] font-semibold">
-                      <button
-                        type="button"
-                        onClick={() => setPopupTargetSlot(1)}
-                        className={`px-2 py-0.5 ${
-                          popupTargetSlot === 1
-                            ? 'bg-slate-900 text-white'
-                            : 'text-slate-600 hover:bg-slate-100'
-                        }`}
-                      >
-                        Contact 1
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPopupTargetSlot(2)}
-                        className={`px-2 py-0.5 ${
-                          popupTargetSlot === 2
-                            ? 'bg-slate-900 text-white'
-                            : 'text-slate-600 hover:bg-slate-100'
-                        }`}
-                      >
-                        Contact 2
-                      </button>
-                    </div>
-                  </div>
+                <div className="mt-2 rounded-md border border-slate-200 bg-slate-100/90 p-2.5 space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-700">
+                    Saved Contacts for {selectedCustomer.name}
+                  </span>
 
                   {selectedCustomer.contacts && selectedCustomer.contacts.length > 0 ? (
                     <select
-                      value={
-                        popupTargetSlot === 1
-                          ? contact1.selectedContactId
-                          : contact2.selectedContactId
-                      }
-                      onChange={(e) => handlePickSavedContact(popupTargetSlot, e.target.value)}
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      value={contact.selectedContactId}
+                      onChange={(e) => handlePickSavedContact(e.target.value)}
+                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
                     >
                       <option value="custom">
-                        Select a contact (or type new in Contact Info {popupTargetSlot})...
+                        Select a contact (or type new in Contact Info below)...
                       </option>
                       {selectedCustomer.contacts.map((c) => {
                         const label = [
@@ -729,7 +668,7 @@ export default function CalendarAddBidModal({
                           .filter(Boolean)
                           .join(' — ');
                         return (
-                          <option key={c.id} value={c.id}>
+                          <option key={c.id} value={String(c.id)}>
                             {label}
                           </option>
                         );
@@ -737,7 +676,7 @@ export default function CalendarAddBidModal({
                     </select>
                   ) : (
                     <p className="text-[11px] text-slate-500">
-                      No saved contacts yet — type in Contact Info 1 or 2 below to save.
+                      No saved contacts yet — type in Contact Info below to save.
                     </p>
                   )}
                 </div>
@@ -836,12 +775,9 @@ export default function CalendarAddBidModal({
             </div>
           </div>
 
-          {/* Row 3: Contact Info 1 & Contact Info 2 | Google Drive Folder */}
+          {/* Row 3: Contact Info (full left column) | Google Drive Folder */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {renderContactCard(1, contact1, setContact1, contact1Matches, setContact1Matches)}
-              {renderContactCard(2, contact2, setContact2, contact2Matches, setContact2Matches)}
-            </div>
+            <div>{renderContactCard()}</div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1.5">
