@@ -30,7 +30,7 @@ export const ROLE_DEFINITIONS: Record<UserRole, RoleMeta> = {
     label: 'Calendar / Dispatch Manager',
     scope: 'full',
     description: 'Full access to Bid Calendar, triage, and estimator assignment.',
-    allowedRoutes: ['/', '/dashboard', '/estimator', '/jobs', '/customers', '/suppliers', '/pricing', '/label', '/model'],
+    allowedRoutes: ['/', '/bid-calendar', '/dashboard', '/estimator', '/jobs', '/customers', '/suppliers', '/pricing', '/label', '/model'],
   },
   estimator: {
     key: 'estimator',
@@ -249,6 +249,7 @@ export function getAllowedNavLinks(profile: UserProfile | null) {
   const allLinks = [
     { href: '/dashboard', label: 'My Dashboard', key: 'dashboard' },
     { href: '/', label: 'Bid Calendar', key: 'calendar' },
+    { href: '/bid-calendar', label: 'Bid Calendar (Clean)', key: 'calendar_clean' },
     { href: '/estimator', label: 'Estimator', key: 'estimator' },
     { href: '/jobs', label: 'Jobs', key: 'jobs' },
     { href: '/pm', label: 'PM Portal', key: 'pm' },

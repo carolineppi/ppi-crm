@@ -26,10 +26,17 @@ interface UpdatePayload {
   googleDriveFolderUrl?: string | null;
   projectName?: string | null;
   clientCompany?: string | null;
+  clientName?: string | null;
+  clientPhone?: string | null;
+  projectAddressStreet?: string | null;
   projectAddressCity?: string | null;
   projectAddressState?: string | null;
+  projectAddressZip?: string | null;
+  scopeSummary?: string | null;
   bidDueTime?: string | null;
   wonConfirmedBy?: string | null;
+  confirmCalendarReview?: boolean;
+  unconfirmCalendarReview?: boolean;
   jobOverrides?: JobOverrides;
 }
 
@@ -68,7 +75,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
-  const { errorResponse } = await requireApiAuth(['admin', 'calendar_manager', 'estimator']);
+  const { ctx, errorResponse } = await requireApiAuth(['admin', 'calendar_manager', 'estimator']);
   if (errorResponse) return errorResponse;
   try {
     const { id } = await params;
@@ -134,11 +141,26 @@ export async function PATCH(
     if (body.clientCompany !== undefined) {
       updates.client_company = body.clientCompany ? body.clientCompany.trim() : null;
     }
+    if (body.clientName !== undefined) {
+      updates.client_name = body.clientName ? body.clientName.trim() : null;
+    }
+    if (body.clientPhone !== undefined) {
+      updates.client_phone = body.clientPhone ? body.clientPhone.trim() : null;
+    }
+    if (body.projectAddressStreet !== undefined) {
+      updates.project_address_street = body.projectAddressStreet ? body.projectAddressStreet.trim() : null;
+    }
     if (body.projectAddressCity !== undefined) {
       updates.project_address_city = body.projectAddressCity ? body.projectAddressCity.trim() : null;
     }
     if (body.projectAddressState !== undefined) {
       updates.project_address_state = body.projectAddressState ? body.projectAddressState.trim() : null;
+    }
+    if (body.projectAddressZip !== undefined) {
+      updates.project_address_zip = body.projectAddressZip ? body.projectAddressZip.trim() : null;
+    }
+    if (body.scopeSummary !== undefined) {
+      updates.scope_summary = body.scopeSummary ? body.scopeSummary.trim() : null;
     }
     if (body.bidDueTime !== undefined) {
       updates.raw_payload = {
@@ -465,6 +487,35 @@ export async function PATCH(
           custom_category: sticker,
         };
       }
+    }
+
+    // 3b. Handle Calendar Manager Final Review Confirmation (drops email into Approved History)
+    if (body.confirmCalendarReview) {
+      const nowIso = new Date().toISOString();
+      const confirmedLabel =
+        updates.human_label ||
+        body.newSticker ||
+        currentRecord.human_label ||
+        currentRecord.email_intent ||
+        'ITB';
+      updates.is_human_labeled = true;
+      updates.human_label = confirmedLabel;
+      updates.human_labeled_at = updates.human_labeled_at || nowIso;
+      updates.duplicate_resolution = updates.duplicate_resolution || 'human_verified';
+      updates.raw_payload = {
+        ...(updates.raw_payload || currentRecord.raw_payload),
+        is_labeled: true,
+        human_verified: true,
+        human_label: confirmedLabel,
+        calendar_confirmed_at: nowIso,
+        calendar_confirmed_by: ctx?.profile?.full_name || ctx?.profile?.email || 'Calendar Manager',
+      };
+    } else if (body.unconfirmCalendarReview) {
+      updates.raw_payload = {
+        ...(updates.raw_payload || currentRecord.raw_payload),
+        calendar_confirmed_at: null,
+        calendar_confirmed_by: null,
+      };
     }
 
     // 4. Execute update in Supabase

@@ -1,0 +1,1151 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import {
+  Inbox,
+  History,
+  Search,
+  RefreshCw,
+  ChevronLeft,
+  ChevronRight,
+  CheckCircle2,
+  Sparkles,
+  Mail,
+  Paperclip,
+  RotateCcw,
+  Save,
+  Loader2,
+  Hash,
+  Link as LinkIcon,
+  Check,
+} from 'lucide-react';
+import EmailDocumentViewer from '@/components/EmailDocumentViewer';
+import { formatFriendlyDate, getEstimatorColor, normalizeDateToYyyyMmDd } from '@/lib/date-utils';
+
+const REVIEW_CATEGORIES = [
+  'ITB',
+  'Addendum / RFI',
+  'Date Reminder',
+  'Won',
+  'Lost',
+  'General',
+  'Spam',
+] as const;
+
+interface ReviewEmailItem {
+  id: string;
+  bidNumber: string | null;
+  matchedBidNumber: string | null;
+  matchReason: string | null;
+  subject: string;
+  senderEmail: string;
+  senderName: string;
+  rawReceivedAt: string;
+  isForwarded: boolean;
+  forwardedBy: string | null;
+  originalSenderName: string | null;
+  originalSenderEmail: string | null;
+  sticker: string;
+  aiIntent: string;
+  aiConfidence: number | null;
+  aiExplanation: string | null;
+  projectName: string;
+  clientCompany: string;
+  clientName: string;
+  clientPhone: string;
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  bidDueDate: string;
+  bidDueTime: string;
+  assignedEstimator: string;
+  googleDriveFolderUrl: string;
+  scopeSummary: string;
+  isHumanLabeled: boolean;
+  calendarConfirmedAt: string | null;
+  calendarConfirmedBy: string | null;
+  attachments: any[];
+  bodyHtml?: string | null;
+  bodyText?: string | null;
+}
+
+function mapRawBidToReviewItem(r: any): ReviewEmailItem {
+  const rawHumanLabel = r.human_label || r.raw_payload?.human_label || r.raw_payload?.custom_category;
+  const isHuman = Boolean(
+    r.is_human_labeled ||
+      r.duplicate_resolution === 'human_verified' ||
+      r.raw_payload?.is_labeled === true ||
+      r.raw_payload?.human_verified === true
+  );
+
+  let sticker = 'ITB';
+  if (isHuman && rawHumanLabel) {
+    if (
+      rawHumanLabel === 'Addendum' ||
+      rawHumanLabel === 'RFI/Forms' ||
+      rawHumanLabel === 'RFI / Scope' ||
+      rawHumanLabel === 'Scopes of Work' ||
+      rawHumanLabel === 'Addendum / RFI'
+    ) {
+      sticker = 'Addendum / RFI';
+    } else {
+      sticker = rawHumanLabel;
+    }
+  } else {
+    if (r.email_intent === 'addendum_update') sticker = 'Addendum / RFI';
+    else if (r.email_intent === 'bid_won' || r.email_intent === 'contractor_awarded') sticker = 'Won';
+    else if (r.email_intent === 'date_reminder') sticker = 'Date Reminder';
+    else if (r.email_intent === 'bid_lost') sticker = 'Lost';
+    else if (r.email_intent === 'spam_noise') sticker = 'Spam';
+    else if (r.email_intent === 'general_inquiry') sticker = 'General';
+    else sticker = 'ITB';
+  }
+
+  const aiAnalysis = r.ai_analysis || r.raw_payload?.ai_analysis || {};
+  const dueDate =
+    normalizeDateToYyyyMmDd(r.bid_due_date) ||
+    normalizeDateToYyyyMmDd(aiAnalysis?.bidDueDate) ||
+    '';
+
+  const attachmentsList = Array.isArray(r.attachments)
+    ? r.attachments
+    : Array.isArray(r.raw_payload?.attachments)
+    ? r.raw_payload.attachments
+    : [];
+
+  return {
+    id: r.id,
+    bidNumber: r.bid_number || null,
+    matchedBidNumber: r.matched_bid_number || null,
+    matchReason: r.match_reason || null,
+    subject: r.email_subject || '(No Subject)',
+    senderEmail: r.sender_email || '',
+    senderName: r.sender_name || r.sender_email?.split('@')[0] || 'Unknown',
+    rawReceivedAt: r.email_received_at || r.created_at,
+    isForwarded: Boolean(r.is_forwarded),
+    forwardedBy: r.forwarded_by || null,
+    originalSenderName: r.original_sender_name || null,
+    originalSenderEmail: r.original_sender_email || null,
+    sticker,
+    aiIntent: r.email_intent || 'invitation_to_bid',
+    aiConfidence: typeof r.intent_confidence === 'number' ? r.intent_confidence : null,
+    aiExplanation: r.intent_explanation || null,
+    projectName: r.project_name || aiAnalysis?.projectName || '',
+    clientCompany: r.client_company || aiAnalysis?.clientCompany || '',
+    clientName: r.client_name || aiAnalysis?.clientName || '',
+    clientPhone: r.client_phone || aiAnalysis?.clientPhone || '',
+    street: r.project_address_street || '',
+    city: r.project_address_city || '',
+    state: r.project_address_state || '',
+    zip: r.project_address_zip || '',
+    bidDueDate: dueDate,
+    bidDueTime: r.bid_due_time || r.raw_payload?.bid_due_time || '',
+    assignedEstimator:
+      r.assigned_estimator_name || r.raw_payload?.assigned_estimator_name || '',
+    googleDriveFolderUrl: r.google_drive_folder_url || '',
+    scopeSummary: r.scope_summary || '',
+    isHumanLabeled: isHuman,
+    calendarConfirmedAt:
+      r.calendar_confirmed_at || r.raw_payload?.calendar_confirmed_at || null,
+    calendarConfirmedBy:
+      r.calendar_confirmed_by || r.raw_payload?.calendar_confirmed_by || null,
+    attachments: attachmentsList,
+    bodyHtml: r.email_body_html !== undefined ? r.email_body_html : undefined,
+    bodyText: r.email_body_text !== undefined ? r.email_body_text : undefined,
+  };
+}
+
+function formatShortTimestamp(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function getStickerBadgeClass(sticker: string): string {
+  switch (sticker) {
+    case 'ITB':
+      return 'bg-blue-100 text-blue-800 border-blue-200';
+    case 'Addendum / RFI':
+      return 'bg-purple-100 text-purple-800 border-purple-200';
+    case 'Date Reminder':
+      return 'bg-indigo-100 text-indigo-800 border-indigo-200';
+    case 'Won':
+      return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+    case 'Lost':
+      return 'bg-rose-100 text-rose-800 border-rose-200';
+    case 'Spam':
+      return 'bg-slate-200 text-slate-700 border-slate-300';
+    default:
+      return 'bg-amber-100 text-amber-800 border-amber-200';
+  }
+}
+
+interface CleanBidReviewWorkspaceProps {
+  initialView?: 'queue' | 'history';
+}
+
+export default function CleanBidReviewWorkspace({
+  initialView = 'queue',
+}: CleanBidReviewWorkspaceProps) {
+  const [view, setView] = useState<'queue' | 'history'>(initialView);
+  const [items, setItems] = useState<ReviewEmailItem[]>([]);
+  const [queueCount, setQueueCount] = useState<number>(0);
+  const [approvedCount, setApprovedCount] = useState<number>(0);
+  const [isLoading, setIsLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 75;
+
+  const [estimatorsList, setEstimatorsList] = useState<string[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Editable draft fields for currently selected email
+  const [draftCategory, setDraftCategory] = useState('ITB');
+  const [draftProjectName, setDraftProjectName] = useState('');
+  const [draftClientCompany, setDraftClientCompany] = useState('');
+  const [draftClientName, setDraftClientName] = useState('');
+  const [draftClientPhone, setDraftClientPhone] = useState('');
+  const [draftStreet, setDraftStreet] = useState('');
+  const [draftCity, setDraftCity] = useState('');
+  const [draftState, setDraftState] = useState('');
+  const [draftZip, setDraftZip] = useState('');
+  const [draftDueDate, setDraftDueDate] = useState('');
+  const [draftDueTime, setDraftDueTime] = useState('');
+  const [draftEstimator, setDraftEstimator] = useState('');
+  const [draftDriveUrl, setDraftDriveUrl] = useState('');
+  const [draftScopeSummary, setDraftScopeSummary] = useState('');
+  const [draftMatchedBidNumber, setDraftMatchedBidNumber] = useState('');
+
+  const [isSaving, setIsSaving] = useState(false);
+  const [isConfirming, setIsConfirming] = useState(false);
+
+  // Cache for full email bodyHtml / bodyText / attachments
+  const detailCacheRef = useRef<
+    Map<string, { bodyHtml: string | null; bodyText: string | null; attachments: any[] }>
+  >(new Map());
+  const [loadingBodyId, setLoadingBodyId] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3500);
+  }, []);
+
+  // Load estimators list
+  useEffect(() => {
+    fetch('/api/employees')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.estimators)) {
+          setEstimatorsList(d.estimators);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const fetchItems = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const allMapped: ReviewEmailItem[] = [];
+      let offset = 0;
+      let hasMore = true;
+      let pageGuard = 0;
+
+      while (hasMore && pageGuard < 5) {
+        pageGuard++;
+        const params = new URLSearchParams({
+          scope: 'review_queue',
+          approved: view === 'history' ? '1' : '0',
+          summary: '1',
+          limit: '1000',
+          offset: String(offset),
+        });
+        const res = await fetch(`/api/bid-requests?${params.toString()}`);
+        const data = await res.json();
+        if (!Array.isArray(data?.bidRequests)) break;
+
+        const mapped = data.bidRequests.map(mapRawBidToReviewItem);
+        allMapped.push(...mapped);
+
+        if (typeof data.queueCount === 'number') setQueueCount(data.queueCount);
+        if (typeof data.approvedCount === 'number') setApprovedCount(data.approvedCount);
+
+        hasMore = Boolean(data.hasMore) && mapped.length > 0;
+        offset += mapped.length;
+      }
+
+      if (view === 'history') {
+        allMapped.sort((a, b) => {
+          const da = a.calendarConfirmedAt ? new Date(a.calendarConfirmedAt).getTime() : 0;
+          const db = b.calendarConfirmedAt ? new Date(b.calendarConfirmedAt).getTime() : 0;
+          return db - da;
+        });
+      }
+
+      const hydrated = allMapped.map((m: ReviewEmailItem) => {
+        const cached = detailCacheRef.current.get(m.id);
+        return cached ? { ...m, ...cached } : m;
+      });
+      setItems(hydrated);
+    } catch (err) {
+      console.error('Failed to fetch review queue:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [view]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+    setSelectedId(null);
+    fetchItems();
+  }, [fetchItems]);
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      if (categoryFilter !== 'ALL' && item.sticker !== categoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = [
+        item.subject,
+        item.senderName,
+        item.senderEmail,
+        item.clientCompany,
+        item.projectName,
+        item.bidNumber,
+        item.matchedBidNumber,
+        item.city,
+        item.state,
+        item.assignedEstimator,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [items, searchQuery, categoryFilter]);
+
+  // Keep selectedId synced to filtered list
+  useEffect(() => {
+    if (filteredItems.length === 0) {
+      setSelectedId(null);
+      return;
+    }
+    if (!selectedId || !filteredItems.some((i) => i.id === selectedId)) {
+      setSelectedId(filteredItems[0].id);
+    }
+  }, [filteredItems, selectedId]);
+
+  const selectedItem = useMemo(
+    () => items.find((i) => i.id === selectedId) || null,
+    [items, selectedId]
+  );
+
+  // Sync draft state whenever selectedItem changes
+  useEffect(() => {
+    if (!selectedItem) return;
+    setDraftCategory(selectedItem.sticker || 'ITB');
+    setDraftProjectName(selectedItem.projectName || '');
+    setDraftClientCompany(selectedItem.clientCompany || '');
+    setDraftClientName(selectedItem.clientName || '');
+    setDraftClientPhone(selectedItem.clientPhone || '');
+    setDraftStreet(selectedItem.street || '');
+    setDraftCity(selectedItem.city || '');
+    setDraftState(selectedItem.state || '');
+    setDraftZip(selectedItem.zip || '');
+    setDraftDueDate(selectedItem.bidDueDate || '');
+    setDraftDueTime(selectedItem.bidDueTime || '');
+    setDraftEstimator(selectedItem.assignedEstimator || '');
+    setDraftDriveUrl(selectedItem.googleDriveFolderUrl || '');
+    setDraftScopeSummary(selectedItem.scopeSummary || '');
+    setDraftMatchedBidNumber(selectedItem.matchedBidNumber || '');
+  }, [selectedItem?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Lazy-fetch full email HTML/Text & attachments when selecting an email
+  useEffect(() => {
+    if (!selectedItem || selectedItem.bodyHtml !== undefined) return;
+    const bidId = selectedItem.id;
+    const cached = detailCacheRef.current.get(bidId);
+    if (cached) {
+      setItems((prev) => prev.map((it) => (it.id === bidId ? { ...it, ...cached } : it)));
+      return;
+    }
+
+    setLoadingBodyId(bidId);
+    fetch(`/api/bid-requests/${bidId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.bidRequest) {
+          const detail = {
+            bodyHtml:
+              data.bidRequest.email_body_html || data.bidRequest.raw_payload?.bodyHtml || null,
+            bodyText:
+              data.bidRequest.email_body_text || data.bidRequest.raw_payload?.bodyText || null,
+            attachments: Array.isArray(data.bidRequest.attachments)
+              ? data.bidRequest.attachments
+              : Array.isArray(data.bidRequest.raw_payload?.attachments)
+              ? data.bidRequest.raw_payload.attachments
+              : [],
+          };
+          detailCacheRef.current.set(bidId, detail);
+          setItems((prev) => prev.map((it) => (it.id === bidId ? { ...it, ...detail } : it)));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        setLoadingBodyId((curr) => (curr === bidId ? null : curr));
+      });
+  }, [selectedItem]);
+
+  const totalItems = filteredItems.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIndex = (safePage - 1) * itemsPerPage;
+  const endIndex = Math.min(startIndex + itemsPerPage, totalItems);
+  const paginatedItems = filteredItems.slice(startIndex, endIndex);
+
+  const currentIndex = useMemo(
+    () => (selectedItem ? filteredItems.findIndex((i) => i.id === selectedItem.id) : -1),
+    [filteredItems, selectedItem]
+  );
+
+  const handleSelectPrev = () => {
+    if (currentIndex > 0) {
+      const target = filteredItems[currentIndex - 1];
+      setSelectedId(target.id);
+      const targetPage = Math.floor((currentIndex - 1) / itemsPerPage) + 1;
+      if (targetPage !== safePage) setCurrentPage(targetPage);
+    }
+  };
+
+  const handleSelectNext = () => {
+    if (currentIndex >= 0 && currentIndex < filteredItems.length - 1) {
+      const target = filteredItems[currentIndex + 1];
+      setSelectedId(target.id);
+      const targetPage = Math.floor((currentIndex + 1) / itemsPerPage) + 1;
+      if (targetPage !== safePage) setCurrentPage(targetPage);
+    }
+  };
+
+  const handleSaveOrConfirm = async (confirmApproval: boolean) => {
+    if (!selectedItem) return;
+    if (confirmApproval) setIsConfirming(true);
+    else setIsSaving(true);
+
+    try {
+      const res = await fetch(`/api/bid-requests/${selectedItem.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          newSticker: draftCategory,
+          projectName: draftProjectName,
+          clientCompany: draftClientCompany,
+          clientName: draftClientName,
+          clientPhone: draftClientPhone,
+          projectAddressStreet: draftStreet,
+          projectAddressCity: draftCity,
+          projectAddressState: draftState,
+          projectAddressZip: draftZip,
+          bidDueDate: draftDueDate || null,
+          bidDueTime: draftDueTime || null,
+          assignedEstimator: draftEstimator || null,
+          googleDriveFolderUrl: draftDriveUrl || null,
+          scopeSummary: draftScopeSummary,
+          matchedBidNumber: draftMatchedBidNumber.trim() || null,
+          confirmCalendarReview: confirmApproval || undefined,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(`Failed: ${data.error || 'Could not update email'}`);
+        return;
+      }
+
+      const updatedItem = mapRawBidToReviewItem(data.bidRequest);
+      const cached = detailCacheRef.current.get(selectedItem.id);
+      const mergedItem = cached ? { ...updatedItem, ...cached } : updatedItem;
+
+      if (confirmApproval && view === 'queue') {
+        // Pick next email in queue before removing current
+        const nextItem =
+          currentIndex >= 0 && currentIndex < filteredItems.length - 1
+            ? filteredItems[currentIndex + 1]
+            : currentIndex > 0
+            ? filteredItems[currentIndex - 1]
+            : null;
+
+        setItems((prev) => prev.filter((it) => it.id !== selectedItem.id));
+        setQueueCount((c) => Math.max(0, c - 1));
+        setApprovedCount((c) => c + 1);
+        setSelectedId(nextItem ? nextItem.id : null);
+        showToast('Confirmed & moved to Historical (Approved).');
+      } else {
+        setItems((prev) =>
+          prev.map((it) => (it.id === selectedItem.id ? mergedItem : it))
+        );
+        showToast(confirmApproval ? 'Approved updates saved.' : 'Changes saved.');
+      }
+    } catch (err: any) {
+      showToast(`Error: ${err.message || 'Network error'}`);
+    } finally {
+      setIsConfirming(false);
+      setIsSaving(false);
+    }
+  };
+
+  const handleMoveBackToQueue = async () => {
+    if (!selectedItem) return;
+    setIsSaving(true);
+    try {
+      const res = await fetch(`/api/bid-requests/${selectedItem.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ unconfirmCalendarReview: true }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        showToast(`Failed: ${err.error || 'Could not return to queue'}`);
+        return;
+      }
+      setItems((prev) => prev.filter((it) => it.id !== selectedItem.id));
+      setApprovedCount((c) => Math.max(0, c - 1));
+      setQueueCount((c) => c + 1);
+      showToast('Returned email to active Review Queue.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="w-[calc(100vw-2rem)] relative left-1/2 -translate-x-1/2 max-w-[1920px] h-[calc(100vh-148px)] min-h-[640px] flex flex-col gap-3">
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-lg shadow-xl text-xs font-semibold flex items-center gap-2 border border-slate-700">
+          <Check className="w-4 h-4 text-emerald-400" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {/* Compact Top Workspace Header */}
+      <div className="bg-white rounded-xl border border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-2xs shrink-0">
+        <div className="flex items-center gap-3 flex-wrap">
+          <h2 className="text-sm font-bold text-slate-900">Bid Calendar Queue</h2>
+
+          {/* Queue vs Historical (Approved) View Switcher */}
+          <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+            <Link
+              href="/bid-calendar"
+              onClick={(e) => {
+                e.preventDefault();
+                setView('queue');
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition ${
+                view === 'queue'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Inbox className="w-3.5 h-3.5 text-blue-600" />
+              <span>Review Queue</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
+                {queueCount}
+              </span>
+            </Link>
+            <Link
+              href="/bid-calendar/history"
+              onClick={(e) => {
+                e.preventDefault();
+                setView('history');
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition ${
+                view === 'history'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <History className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Historical (Approved)</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                {approvedCount}
+              </span>
+            </Link>
+          </div>
+        </div>
+
+        {/* Right Controls: Search + Category Filter + Refresh */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="relative">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              placeholder="Search subject, GC, project..."
+              className="h-8 w-56 sm:w-64 pl-8 pr-3 rounded-lg border border-slate-300 bg-slate-50 text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+          </div>
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="ALL">All Labels</option>
+            {REVIEW_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={fetchItems}
+            disabled={isLoading}
+            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5"
+            title="Refresh queue"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
+        </div>
+      </div>
+
+      {/* FULL-PAGE SPLIT 2-PANE VIEW */}
+      <div className="flex-1 min-h-0 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col lg:flex-row">
+        {/* LEFT PANE: EMAIL QUEUE LIST */}
+        <div className="w-full lg:w-[390px] xl:w-[430px] flex-shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col bg-slate-50/70 min-h-[260px] lg:min-h-0">
+          <div className="px-3.5 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between text-xs shrink-0">
+            <span className="font-semibold text-slate-700">
+              {view === 'history'
+                ? `Approved (${totalItems})`
+                : `Pending Review (${totalItems})`}
+            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-mono text-slate-500">
+                {totalItems === 0 ? '0 of 0' : `${startIndex + 1}–${endIndex} of ${totalItems}`}
+              </span>
+              <div className="inline-flex border border-slate-200 rounded-md overflow-hidden bg-white">
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  disabled={safePage <= 1}
+                  className="p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-30 border-r border-slate-200"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={safePage >= totalPages}
+                  className="p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-200/80">
+            {isLoading ? (
+              <div className="p-10 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+                <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                <span>Loading emails from Nov 12, 2026+...</span>
+              </div>
+            ) : paginatedItems.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-500">
+                {view === 'queue'
+                  ? 'All emails in this view have been reviewed and approved.'
+                  : 'No approved emails in history yet.'}
+              </div>
+            ) : (
+              paginatedItems.map((item) => {
+                const isSelected = selectedId === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSelectedId(item.id)}
+                    className={`w-full text-left p-3 transition-colors block ${
+                      isSelected
+                        ? 'bg-blue-50/90 border-l-4 border-l-blue-600'
+                        : 'bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-0.5">
+                      <span
+                        className={`text-xs truncate font-bold ${
+                          isSelected ? 'text-blue-950' : 'text-slate-900'
+                        }`}
+                      >
+                        {item.clientCompany || item.originalSenderName || item.senderName}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                        {view === 'history' && item.calendarConfirmedAt
+                          ? `✓ ${formatShortTimestamp(item.calendarConfirmedAt)}`
+                          : formatShortTimestamp(item.rawReceivedAt)}
+                      </span>
+                    </div>
+
+                    <p
+                      className={`text-xs truncate mb-1.5 ${
+                        isSelected ? 'text-blue-900 font-semibold' : 'text-slate-700'
+                      }`}
+                    >
+                      {item.subject}
+                    </p>
+
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className={`px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase ${getStickerBadgeClass(
+                          item.sticker
+                        )}`}
+                      >
+                        {item.sticker}
+                      </span>
+
+                      {item.bidNumber && (
+                        <span className="font-mono text-[10px] font-semibold bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200">
+                          {item.bidNumber}
+                        </span>
+                      )}
+
+                      {item.matchedBidNumber && (
+                        <span className="font-mono text-[10px] font-semibold bg-purple-50 text-purple-800 px-1.5 py-0.5 rounded border border-purple-200">
+                          → {item.matchedBidNumber}
+                        </span>
+                      )}
+
+                      {item.assignedEstimator && (() => {
+                        const c = getEstimatorColor(item.assignedEstimator);
+                        return (
+                          <span
+                            style={c.pillStyle}
+                            className="px-1.5 py-0.5 rounded text-[10px] font-bold border inline-flex items-center gap-1"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full" style={c.dotStyle} />
+                            <span>{item.assignedEstimator.split(' ')[0]}</span>
+                          </span>
+                        );
+                      })()}
+
+                      {item.attachments.length > 0 && (
+                        <span className="ml-auto text-[10px] text-slate-500 inline-flex items-center gap-0.5">
+                          <Paperclip className="w-2.5 h-2.5" />
+                          {item.attachments.length}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* RIGHT PANE: AI DECISION REVIEW & ORIGINAL EMAIL VIEWER */}
+        {!selectedItem ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-12 text-center text-slate-400 bg-white">
+            <Mail className="w-10 h-10 text-slate-300 mb-2" />
+            <p className="text-sm font-semibold text-slate-600">Select an email to review</p>
+            <p className="text-xs text-slate-400 mt-1">
+              Review AI labels and job details on the right, then click Confirm &amp; Approve.
+            </p>
+          </div>
+        ) : (
+          <div className="flex-1 min-w-0 flex flex-col bg-slate-50/40 overflow-hidden">
+            {/* Right Pane Action Bar */}
+            <div className="px-5 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white">
+                  <button
+                    type="button"
+                    onClick={handleSelectPrev}
+                    disabled={currentIndex <= 0}
+                    className="p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-30 border-r border-slate-200"
+                    title="Previous email"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSelectNext}
+                    disabled={currentIndex >= filteredItems.length - 1}
+                    className="p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-30"
+                    title="Next email"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+                <span className="text-xs font-mono text-slate-500 shrink-0">
+                  {currentIndex + 1} of {filteredItems.length}
+                </span>
+                <span className="text-xs font-semibold text-slate-800 truncate">
+                  {selectedItem.subject}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {view === 'history' && selectedItem.calendarConfirmedAt && (
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
+                    Approved {formatShortTimestamp(selectedItem.calendarConfirmedAt)}
+                    {selectedItem.calendarConfirmedBy
+                      ? ` by ${selectedItem.calendarConfirmedBy}`
+                      : ''}
+                  </span>
+                )}
+
+                {view === 'history' && (
+                  <button
+                    type="button"
+                    onClick={handleMoveBackToQueue}
+                    disabled={isSaving}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Return to Queue</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleSaveOrConfirm(false)}
+                  disabled={isSaving || isConfirming}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {isSaving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  <span>{view === 'history' ? 'Save Updates' : 'Save Draft'}</span>
+                </button>
+
+                {view === 'queue' && (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveOrConfirm(true)}
+                    disabled={isSaving || isConfirming}
+                    className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+                  >
+                    {isConfirming ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isConfirming ? 'Confirming...' : 'Confirm & Approve'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Scrollable Detail Review + Email Viewer */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {/* 1. AI Classification & Reasoning Card */}
+              <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-500" />
+                    <span className="text-xs font-bold text-slate-900">
+                      AI Classification Decision
+                    </span>
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                      AI Intent: {selectedItem.aiIntent}
+                      {selectedItem.aiConfidence !== null
+                        ? ` (${Math.round(selectedItem.aiConfidence * 100)}%)`
+                        : ''}
+                    </span>
+                    {selectedItem.bidNumber && (
+                      <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 inline-flex items-center gap-1">
+                        <Hash className="w-3 h-3" />
+                        {selectedItem.bidNumber}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-slate-500">
+                    Received: {formatFriendlyDate(selectedItem.rawReceivedAt)} (
+                    {formatShortTimestamp(selectedItem.rawReceivedAt)})
+                  </span>
+                </div>
+
+                {selectedItem.aiExplanation && (
+                  <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                    {selectedItem.aiExplanation}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-700 mr-1">
+                    Confirmed Label:
+                  </span>
+                  {REVIEW_CATEGORIES.map((cat) => {
+                    const active = draftCategory === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setDraftCategory(cat)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition ${
+                          active
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 2. Editable Extracted Job Details Card */}
+              <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold text-slate-900">
+                    Verify Extracted Job &amp; Bid Details
+                  </h3>
+                  {selectedItem.matchedBidNumber && (
+                    <span className="text-[11px] text-purple-700 font-medium inline-flex items-center gap-1">
+                      <LinkIcon className="w-3 h-3" />
+                      Linked Bid: {selectedItem.matchedBidNumber}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Project / Bid Name
+                    </label>
+                    <input
+                      type="text"
+                      value={draftProjectName}
+                      onChange={(e) => setDraftProjectName(e.target.value)}
+                      placeholder="Project name..."
+                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Customer / GC
+                    </label>
+                    <input
+                      type="text"
+                      value={draftClientCompany}
+                      onChange={(e) => setDraftClientCompany(e.target.value)}
+                      placeholder="General Contractor..."
+                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Due Date
+                      </label>
+                      <input
+                        type="date"
+                        value={draftDueDate}
+                        onChange={(e) => setDraftDueDate(e.target.value)}
+                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Due Time
+                      </label>
+                      <input
+                        type="text"
+                        value={draftDueTime}
+                        onChange={(e) => setDraftDueTime(e.target.value)}
+                        placeholder="2:00 PM"
+                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Contact Name
+                    </label>
+                    <input
+                      type="text"
+                      value={draftClientName}
+                      onChange={(e) => setDraftClientName(e.target.value)}
+                      placeholder="Contact name..."
+                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Contact Phone
+                    </label>
+                    <input
+                      type="text"
+                      value={draftClientPhone}
+                      onChange={(e) => setDraftClientPhone(e.target.value)}
+                      placeholder="Phone number..."
+                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Assign Estimator
+                    </label>
+                    <select
+                      value={draftEstimator}
+                      onChange={(e) => setDraftEstimator(e.target.value)}
+                      className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">Unassigned</option>
+                      {estimatorsList.map((est) => (
+                        <option key={est} value={est}>
+                          {est}
+                        </option>
+                      ))}
+                      <option value="Not Bidding">Not Bidding</option>
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2 grid grid-cols-6 gap-2">
+                    <div className="col-span-3">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Street Address
+                      </label>
+                      <input
+                        type="text"
+                        value={draftStreet}
+                        onChange={(e) => setDraftStreet(e.target.value)}
+                        placeholder="Street..."
+                        className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div className="col-span-1">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        City
+                      </label>
+                      <input
+                        type="text"
+                        value={draftCity}
+                        onChange={(e) => setDraftCity(e.target.value)}
+                        placeholder="City"
+                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div className="col-span-1">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        State
+                      </label>
+                      <input
+                        type="text"
+                        value={draftState}
+                        onChange={(e) => setDraftState(e.target.value)}
+                        placeholder="State"
+                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div className="col-span-1">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        ZIP
+                      </label>
+                      <input
+                        type="text"
+                        value={draftZip}
+                        onChange={(e) => setDraftZip(e.target.value)}
+                        placeholder="ZIP"
+                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Google Drive Folder / Linked Bid #
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        type="url"
+                        value={draftDriveUrl}
+                        onChange={(e) => setDraftDriveUrl(e.target.value)}
+                        placeholder="Drive folder URL..."
+                        className="col-span-2 h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      <input
+                        type="text"
+                        value={draftMatchedBidNumber}
+                        onChange={(e) => setDraftMatchedBidNumber(e.target.value)}
+                        placeholder="Bid #"
+                        className="col-span-1 h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2 xl:col-span-3">
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Scope Summary
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={draftScopeSummary}
+                      onChange={(e) => setDraftScopeSummary(e.target.value)}
+                      placeholder="Extracted scope summary..."
+                      className="w-full p-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Full Email Document Viewer */}
+              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
+                {loadingBodyId === selectedItem.id ? (
+                  <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-500">
+                    <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                    <span>Loading email body &amp; attachments...</span>
+                  </div>
+                ) : (
+                  <EmailDocumentViewer
+                    id={selectedItem.id}
+                    subject={selectedItem.subject}
+                    senderName={selectedItem.senderName}
+                    senderEmail={selectedItem.senderEmail}
+                    receivedAt={formatShortTimestamp(selectedItem.rawReceivedAt)}
+                    isForwarded={selectedItem.isForwarded}
+                    forwardedBy={selectedItem.forwardedBy}
+                    originalSenderName={selectedItem.originalSenderName}
+                    originalSenderEmail={selectedItem.originalSenderEmail}
+                    bodyText={selectedItem.bodyText}
+                    bodyHtml={selectedItem.bodyHtml}
+                    attachments={selectedItem.attachments}
+                    maxHeight="h-[520px]"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -11,10 +11,12 @@ export async function GET(request: NextRequest) {
     const sp = request.nextUrl.searchParams;
     const isSummary = sp.get('summary') === '1';
     const includeBody = sp.get('includeBody') === '1';
-    const scope = sp.get('scope') || 'all'; // 'calendar' | 'estimator' | 'all'
+    const scope = sp.get('scope') || 'all'; // 'calendar' | 'estimator' | 'review_queue' | 'all'
+    const approvedFilter = sp.get('approved'); // '1' (approved history) | '0' (unapproved queue)
     const estimatorFilter = (sp.get('estimator') || '').trim();
     const q = (sp.get('q') || '').trim();
-    const limit = Math.min(1000, Math.max(25, Number(sp.get('limit')) || 300));
+    const maxLimit = scope === 'review_queue' ? 2500 : 1000;
+    const limit = Math.min(maxLimit, Math.max(25, Number(sp.get('limit')) || 300));
     const offset = Math.max(0, Number(sp.get('offset')) || 0);
 
     // Use user-scoped SSR client so Postgres RLS automatically scopes estimators to their assigned bids
@@ -30,6 +32,8 @@ export async function GET(request: NextRequest) {
       job_code,
       project_name,
       client_company,
+      client_name,
+      client_phone,
       duplicate_group_id,
       is_flagged_duplicate,
       ${isSummary ? '' : 'duplicate_reasons,'}
@@ -49,6 +53,10 @@ export async function GET(request: NextRequest) {
       original_sender_email,
       original_sender_name,
       ${isSummary ? '' : 'scope_summary, intent_explanation, ml_llm_review:raw_payload->ml_llm_review,'}
+      ${scope === 'review_queue' && isSummary ? 'scope_summary, intent_explanation,' : ''}
+      ai_analysis:raw_payload->ai_analysis,
+      calendar_confirmed_at:raw_payload->>calendar_confirmed_at,
+      calendar_confirmed_by:raw_payload->>calendar_confirmed_by,
       intent_confidence,
       matched_bid_number,
       match_confidence,
@@ -91,6 +99,17 @@ export async function GET(request: NextRequest) {
       query = query.or(
         `bid_due_date.gte.${thirtyDaysAgo},triage_status.in.(pending_triage,in_triage,ready_for_assignment),created_at.gte.${fortyFiveDaysAgo}`
       );
+    } else if (scope === 'review_queue') {
+      // Actual incoming emails from Nov 12, 2026 onward (exclude bulk imported Google Calendar entries)
+      query = query
+        .gte('email_received_at', '2026-11-12T00:00:00Z')
+        .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import');
+
+      if (approvedFilter === '1') {
+        query = query.not('raw_payload->>calendar_confirmed_at', 'is', null);
+      } else {
+        query = query.is('raw_payload->>calendar_confirmed_at', null);
+      }
     } else if (scope === 'estimator') {
       if (estimatorFilter && estimatorFilter !== 'ALL') {
         query = query.eq('raw_payload->>assigned_estimator_name', estimatorFilter);
@@ -108,8 +127,9 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const orderColumn = scope === 'review_queue' ? 'email_received_at' : 'created_at';
     const { data, count, error } = await query
-      .order('created_at', { ascending: false })
+      .order(orderColumn, { ascending: false })
       .range(offset, offset + limit - 1);
 
     if (error) {
@@ -156,9 +176,40 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    let queueCount: number | undefined;
+    let approvedCount: number | undefined;
+    if (scope === 'review_queue') {
+      if (approvedFilter === '1') {
+        rows.sort((a: any, b: any) => {
+          const da = a.calendar_confirmed_at ? new Date(a.calendar_confirmed_at).getTime() : 0;
+          const db = b.calendar_confirmed_at ? new Date(b.calendar_confirmed_at).getTime() : 0;
+          return db - da;
+        });
+      }
+
+      const [qRes, aRes] = await Promise.all([
+        supabase
+          .from('bid_requests')
+          .select('id', { count: 'exact', head: true })
+          .gte('email_received_at', '2026-11-12T00:00:00Z')
+          .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
+          .is('raw_payload->>calendar_confirmed_at', null),
+        supabase
+          .from('bid_requests')
+          .select('id', { count: 'exact', head: true })
+          .gte('email_received_at', '2026-11-12T00:00:00Z')
+          .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
+          .not('raw_payload->>calendar_confirmed_at', 'is', null),
+      ]);
+      queueCount = qRes.count ?? undefined;
+      approvedCount = aRes.count ?? undefined;
+    }
+
     return NextResponse.json({
       bidRequests: rows,
       totalCount,
+      queueCount,
+      approvedCount,
       hasMore: offset + rows.length < totalCount,
       limit,
       offset,
