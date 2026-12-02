@@ -288,6 +288,9 @@ export default function CleanBidReviewWorkspace({
   const [draftMatchedBidId, setDraftMatchedBidId] = useState<string | null>(null);
   const [draftMatchedContractId, setDraftMatchedContractId] = useState<string | null>(null);
   const [draftContractObj, setDraftContractObj] = useState<any | null>(null);
+  const [isChangingContract, setIsChangingContract] = useState(false);
+  const [browseContracts, setBrowseContracts] = useState<any[]>([]);
+  const [loadingBrowseContracts, setLoadingBrowseContracts] = useState(false);
 
   // Contract linking & sibling contractor bids state
   const [linkedContract, setLinkedContract] = useState<any | null>(null);
@@ -570,6 +573,8 @@ export default function CleanBidReviewWorkspace({
     setDraftMatchedBidId(selectedItem.matchedBidId || null);
     setDraftMatchedContractId(selectedItem.contractId || null);
     setDraftContractObj(null);
+    setIsChangingContract(false);
+    setBrowseContracts([]);
   }, [selectedItem?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Lazy-fetch full email HTML/Text & attachments when selecting an email
@@ -663,7 +668,7 @@ export default function CleanBidReviewWorkspace({
           params.set('senderEmail', item.originalSenderEmail || item.senderEmail);
         }
         if (item.bidDueDate) params.set('bidDueDate', item.bidDueDate);
-        params.set('minScore', '0.35');
+        params.set('minScore', '0.65');
 
         if (params.toString()) {
           fetch(`/api/contracts/suggest?${params.toString()}`)
@@ -671,8 +676,8 @@ export default function CleanBidReviewWorkspace({
             .then((d) => {
               const list = Array.isArray(d?.suggestions) ? d.suggestions : [];
               setContractSuggestions(list);
-              if (list.length > 0 && item.sticker !== 'ITB') {
-                const top = list[0];
+              const top = list[0];
+              if (top && top.score >= 0.75 && item.sticker !== 'ITB') {
                 setDraftMatchedContractId((prev) => prev || top.id);
                 setDraftContractObj((prev: any) => prev || top);
                 const picked = pickSuggestedBidForContract(
@@ -696,27 +701,122 @@ export default function CleanBidReviewWorkspace({
   );
 
   const handleSelectDraftContract = useCallback(
-    (contractCandidate: any) => {
+    async (contractCandidate: any, persistImmediately = true) => {
       if (!contractCandidate) return;
+      setIsChangingContract(false);
       setDraftMatchedContractId(contractCandidate.id);
       setDraftContractObj(contractCandidate);
       setContractSearchQuery('');
       setContractSearchResults([]);
+
       const picked = pickSuggestedBidForContract(
         contractCandidate.contractorBids || [],
         selectedItem,
         contractCandidate.suggestedBidId
       );
-      if (picked) {
-        setDraftMatchedBidId(picked.id);
-        setDraftMatchedBidNumber(picked.bidNumber);
-      } else {
-        setDraftMatchedBidId(null);
-        setDraftMatchedBidNumber('');
+      const nextBidId = picked?.id || null;
+      const nextBidNumber = picked?.bidNumber || '';
+      setDraftMatchedBidId(nextBidId);
+      setDraftMatchedBidNumber(nextBidNumber);
+
+      if (persistImmediately && selectedItem) {
+        setIsLinkingContract(true);
+        try {
+          const res = await fetch(`/api/bid-requests/${selectedItem.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              matchedContractId: contractCandidate.id,
+              matchedBidId: nextBidId,
+              matchedBidNumber: nextBidNumber || null,
+            }),
+          });
+          const data = await res.json();
+          if (res.ok && data?.bidRequest) {
+            const updatedItem = mapRawBidToReviewItem(data.bidRequest);
+            const cached = detailCacheRef.current.get(selectedItem.id);
+            const merged = {
+              ...(cached ? { ...updatedItem, ...cached } : updatedItem),
+              contractId: contractCandidate.id,
+              matchedBidId: nextBidId,
+              matchedBidNumber: nextBidNumber || null,
+            };
+            setItems((prev) => prev.map((it) => (it.id === selectedItem.id ? merged : it)));
+            setLinkedContract(contractCandidate);
+            setLinkedContractorBids(
+              Array.isArray(contractCandidate.contractorBids)
+                ? contractCandidate.contractorBids
+                : []
+            );
+            showToast(
+              `Switched Contract to ${contractCandidate.contract_number}${
+                nextBidNumber ? ` (${nextBidNumber})` : ''
+              }`
+            );
+          } else if (!res.ok) {
+            showToast(`Could not switch Contract: ${data?.error || 'Error'}`);
+          }
+        } catch {
+          showToast('Network error switching Contract.');
+        } finally {
+          setIsLinkingContract(false);
+        }
       }
     },
-    [pickSuggestedBidForContract, selectedItem]
+    [pickSuggestedBidForContract, selectedItem, showToast]
   );
+
+  const openContractSwitcher = useCallback(async () => {
+    setIsChangingContract(true);
+    setLoadingBrowseContracts(true);
+    try {
+      const res = await fetch('/api/contracts/suggest?browse=1');
+      const d = await res.json();
+      setBrowseContracts(Array.isArray(d?.suggestions) ? d.suggestions : []);
+    } catch {
+      setBrowseContracts([]);
+    } finally {
+      setLoadingBrowseContracts(false);
+    }
+  }, []);
+
+  const handleUnmatchNonItb = useCallback(async () => {
+    if (!selectedItem) return;
+    setIsLinkingContract(true);
+    try {
+      const res = await fetch(`/api/bid-requests/${selectedItem.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ unlinkMatch: true, unlinkContract: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(`Failed to unmatch: ${data?.error || 'Error'}`);
+        return;
+      }
+      const updatedItem = mapRawBidToReviewItem(data.bidRequest);
+      const cached = detailCacheRef.current.get(selectedItem.id);
+      const merged = {
+        ...(cached ? { ...updatedItem, ...cached } : updatedItem),
+        contractId: null,
+        matchedBidId: null,
+        matchedBidNumber: null,
+      };
+      setItems((prev) => prev.map((it) => (it.id === selectedItem.id ? merged : it)));
+      setLinkedContract(null);
+      setLinkedContractorBids([]);
+      setDraftMatchedContractId(null);
+      setDraftContractObj(null);
+      setDraftMatchedBidId(null);
+      setDraftMatchedBidNumber('');
+      setIsChangingContract(false);
+      showToast('Email unmatched — search or pick the correct Contract below.');
+    } catch {
+      showToast('Network error unmatching email.');
+    } finally {
+      setIsLinkingContract(false);
+    }
+  }, [selectedItem, showToast]);
 
   useEffect(() => {
     setContractSearchQuery('');
@@ -838,11 +938,19 @@ export default function CleanBidReviewWorkspace({
       draftCategory !== 'ITB' &&
       draftCategory !== 'Spam' &&
       !draftMatchedContractId &&
-      contractSuggestions.length > 0
+      !isChangingContract &&
+      contractSuggestions.length > 0 &&
+      contractSuggestions[0].score >= 0.75
     ) {
-      handleSelectDraftContract(contractSuggestions[0]);
+      handleSelectDraftContract(contractSuggestions[0], false);
     }
-  }, [draftCategory, draftMatchedContractId, contractSuggestions, handleSelectDraftContract]);
+  }, [
+    draftCategory,
+    draftMatchedContractId,
+    isChangingContract,
+    contractSuggestions,
+    handleSelectDraftContract,
+  ]);
 
   const handleSaveOrConfirm = async (confirmApproval: boolean) => {
     if (!selectedItem) return;
@@ -1917,16 +2025,22 @@ export default function CleanBidReviewWorkspace({
                 draftCategory === 'Won' ||
                 draftCategory === 'Lost' ? (
                 (() => {
-                  const activeContract =
-                    draftContractObj ||
-                    (linkedContract
-                      ? { ...linkedContract, contractorBids: linkedContractorBids }
-                      : null);
+                  const activeContract = isChangingContract
+                    ? null
+                    : draftContractObj ||
+                      (linkedContract &&
+                      (!draftMatchedContractId || draftMatchedContractId === linkedContract.id)
+                        ? { ...linkedContract, contractorBids: linkedContractorBids }
+                        : null);
                   const contractorChoices = normalizeContractorChoices(
                     activeContract?.contractorBids || linkedContractorBids
                   );
                   const isOutcomeMode = draftCategory === 'Won' || draftCategory === 'Lost';
                   const isWonMode = draftCategory === 'Won';
+                  const pickerCandidates =
+                    contractSearchResults.length > 0
+                      ? contractSearchResults
+                      : browseContracts;
 
                   return (
                     <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3.5 shadow-2xs">
@@ -1943,13 +2057,13 @@ export default function CleanBidReviewWorkspace({
                               {activeContract.contract_number}
                             </span>
                           )}
-                          {draftMatchedBidNumber && (
+                          {activeContract && draftMatchedBidNumber && (
                             <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">
                               {draftMatchedBidNumber}
                             </span>
                           )}
                         </div>
-                        {(selectedItem.matchReason || activeContract?.reasons?.length > 0) && (
+                        {activeContract && (selectedItem.matchReason || activeContract?.reasons?.length > 0) && (
                           <span className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-medium">
                             Match:{' '}
                             {selectedItem.matchReason || activeContract?.reasons?.slice(0, 2).join(', ')}
@@ -2003,18 +2117,26 @@ export default function CleanBidReviewWorkspace({
                                   : ''}
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDraftMatchedContractId(null);
-                                setDraftContractObj(null);
-                                setDraftMatchedBidId(null);
-                                setDraftMatchedBidNumber('');
-                              }}
-                              className="text-[11px] text-slate-500 hover:text-slate-900 underline"
-                            >
-                              Change Contract
-                            </button>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={openContractSwitcher}
+                                disabled={isLinkingContract}
+                                className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 disabled:opacity-50"
+                              >
+                                Change Contract
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleUnmatchNonItb}
+                                disabled={isLinkingContract}
+                                className="px-2.5 py-1 rounded border border-rose-200 bg-white hover:bg-rose-50 text-[11px] font-semibold text-rose-700 inline-flex items-center gap-1 disabled:opacity-50"
+                                title="Clear this match so the email stays unmatched"
+                              >
+                                <Unlink className="w-3 h-3" />
+                                <span>Unmatch</span>
+                              </button>
+                            </div>
                           </div>
 
                           <div>
@@ -2055,7 +2177,7 @@ export default function CleanBidReviewWorkspace({
                                 </select>
                                 {draftMatchedBidId && (
                                   <span className="text-[11px] px-2 py-1 rounded bg-purple-50 text-purple-800 border border-purple-200 font-medium">
-                                    Preselected by parser / AI
+                                    Selected Bid: {draftMatchedBidNumber}
                                   </span>
                                 )}
                               </div>
@@ -2067,95 +2189,141 @@ export default function CleanBidReviewWorkspace({
                           </div>
                         </div>
                       ) : (
-                        <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50/50 p-3 text-xs text-amber-900">
-                          No Contract selected yet. Pick a suggested match below or search by Contract #, project name, contractor, contact name, phone, or address.
-                        </div>
-                      )}
-
-                      {contractSuggestions.length > 0 && (
-                        <div className="space-y-1.5">
-                          <span className="text-[11px] font-semibold text-slate-600 block">
-                            Suggested Contract Matches:
-                          </span>
-                          <div className="flex flex-col gap-1.5">
-                            {contractSuggestions.map((sg: any) => {
-                              const isPicked = sg.id === draftMatchedContractId;
-                              return (
-                                <button
-                                  key={sg.id}
-                                  type="button"
-                                  onClick={() => handleSelectDraftContract(sg)}
-                                  className={`w-full text-left flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs transition ${
-                                    isPicked
-                                      ? 'border-blue-500 bg-blue-50'
-                                      : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100'
-                                  }`}
-                                >
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-2">
-                                      <span className="font-mono text-[11px] font-bold text-blue-800">
-                                        {sg.contract_number}
-                                      </span>
-                                      <span className="font-semibold text-slate-900 truncate">
-                                        {sg.project_name}
-                                      </span>
-                                      {sg.suggestedContractor && (
-                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold">
-                                          {sg.suggestedContractor}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 truncate">
-                                      {sg.reasons?.join(' • ')}
-                                    </div>
-                                  </div>
-                                  <span className="text-[11px] font-semibold text-blue-700 shrink-0">
-                                    {isPicked ? 'Selected ✓' : 'Select'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="relative">
-                        <input
-                          type="text"
-                          value={contractSearchQuery}
-                          onChange={(e) => setContractSearchQuery(e.target.value)}
-                          placeholder="Search Contracts or Contractors by BID-26-XXXX, project, GC, contact name, phone, or city..."
-                          className="w-full h-8 pl-8 pr-3 rounded-md border border-slate-300 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
-                        {contractSearchResults.length > 0 && (
-                          <div className="mt-1 border border-slate-200 rounded-lg bg-white shadow-sm divide-y divide-slate-100 max-h-48 overflow-y-auto">
-                            {contractSearchResults.map((c: any) => (
+                        <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50/50 p-3 space-y-2 text-xs text-amber-900">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold">
+                              {isChangingContract
+                                ? 'Choose a Different Contract to Attach This Email To'
+                                : 'Unmatched — No Solid Address or Job Name Match Found'}
+                            </span>
+                            {isChangingContract && (linkedContract || draftContractObj) && (
                               <button
-                                key={c.id}
                                 type="button"
-                                onClick={() => handleSelectDraftContract(c)}
-                                className="w-full text-left px-3 py-2 hover:bg-blue-50 text-xs flex items-center justify-between gap-2"
+                                onClick={() => setIsChangingContract(false)}
+                                className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline shrink-0"
                               >
-                                <div className="min-w-0">
-                                  <span className="font-mono font-bold text-blue-700 mr-2">
-                                    {c.contract_number}
-                                  </span>
-                                  <span className="font-semibold text-slate-900">{c.project_name}</span>
-                                  {c.contractors?.length > 0 && (
-                                    <span className="text-[11px] text-slate-500 ml-2">
-                                      ({c.contractors.join(', ')})
-                                    </span>
-                                  )}
-                                </div>
-                                <span className="text-[11px] font-semibold text-blue-700 shrink-0">
-                                  Use Contract →
-                                </span>
+                                Cancel (Keep Current)
                               </button>
-                            ))}
+                            )}
                           </div>
-                        )}
-                      </div>
+                          <p className="text-[11px] text-amber-800">
+                            {isChangingContract
+                              ? 'Search by Contract #, project name, contractor, street, or city below, or pick from active Contracts.'
+                              : 'Search for the matching Contract below or leave unmatched until ready.'}
+                          </p>
+                        </div>
+                      )}
+
+                      {(!activeContract || isChangingContract) && (
+                        <>
+                          {contractSuggestions.length > 0 && (
+                            <div className="space-y-1.5">
+                              <span className="text-[11px] font-semibold text-slate-600 block">
+                                Suggested Contract Matches:
+                              </span>
+                              <div className="flex flex-col gap-1.5">
+                                {contractSuggestions.map((sg: any) => {
+                                  const isPicked = sg.id === draftMatchedContractId;
+                                  return (
+                                    <button
+                                      key={sg.id}
+                                      type="button"
+                                      disabled={isLinkingContract}
+                                      onClick={() => handleSelectDraftContract(sg, true)}
+                                      className={`w-full text-left flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs transition ${
+                                        isPicked
+                                          ? 'border-blue-500 bg-blue-50'
+                                          : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-2">
+                                          <span className="font-mono text-[11px] font-bold text-blue-800">
+                                            {sg.contract_number}
+                                          </span>
+                                          <span className="font-semibold text-slate-900 truncate">
+                                            {sg.project_name}
+                                          </span>
+                                          {sg.suggestedContractor && (
+                                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold">
+                                              {sg.suggestedContractor}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 truncate">
+                                          {sg.reasons?.join(' • ')}
+                                        </div>
+                                      </div>
+                                      <span className="text-[11px] font-semibold text-blue-700 shrink-0">
+                                        Select Contract →
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="relative">
+                            <input
+                              type="text"
+                              value={contractSearchQuery}
+                              onChange={(e) => setContractSearchQuery(e.target.value)}
+                              placeholder="Search Contracts or Contractors by BID-26-XXXX, project name, GC, street, or city..."
+                              className="w-full h-8 pl-8 pr-3 rounded-md border border-slate-300 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                            {loadingBrowseContracts && contractSearchQuery.trim().length < 2 && (
+                              <div className="mt-1.5 text-[11px] text-slate-500 flex items-center gap-1.5">
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <span>Loading active Contracts...</span>
+                              </div>
+                            )}
+                            {pickerCandidates.length > 0 && (
+                              <div className="mt-1 border border-slate-200 rounded-lg bg-white shadow-sm divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                                {pickerCandidates.map((c: any) => (
+                                  <button
+                                    key={c.id}
+                                    type="button"
+                                    disabled={isLinkingContract}
+                                    onClick={() => handleSelectDraftContract(c, true)}
+                                    className="w-full text-left px-3 py-2 hover:bg-blue-50 text-xs flex items-center justify-between gap-2 disabled:opacity-50"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="truncate">
+                                        <span className="font-mono font-bold text-blue-700 mr-2">
+                                          {c.contract_number}
+                                        </span>
+                                        <span className="font-semibold text-slate-900">
+                                          {c.project_name}
+                                        </span>
+                                      </div>
+                                      <div className="text-[11px] text-slate-500 truncate">
+                                        {[
+                                          c.contractors?.length > 0
+                                            ? `GCs: ${c.contractors.join(', ')}`
+                                            : null,
+                                          c.project_address_street || c.project_address_city
+                                            ? [c.project_address_street, c.project_address_city, c.project_address_state]
+                                                .filter(Boolean)
+                                                .join(', ')
+                                            : null,
+                                          c.bid_due_date ? `Due ${formatFriendlyDate(c.bid_due_date)}` : null,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ') || 'No contractors yet'}
+                                      </div>
+                                    </div>
+                                    <span className="text-[11px] font-semibold text-blue-700 shrink-0">
+                                      Use Contract →
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      )}
 
                       {!isOutcomeMode && (
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100 text-xs">

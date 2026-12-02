@@ -29,9 +29,84 @@ export async function GET(request: NextRequest) {
         ? Number(minScoreParam)
         : undefined;
     const excludeContractId = sp.get('excludeContractId') || null;
+    const browse = sp.get('browse') === '1';
     const q = (sp.get('q') || '').trim();
 
     const supabase = createServerSupabaseClient();
+
+    const hydrateContractsWithBids = async (contractsList: any[], reasonText: string) => {
+      const ids = contractsList.map((r: any) => r.id);
+      const contractorMap = new Map<string, string[]>();
+      const contractorBidsMap = new Map<string, ContractorBidOption[]>();
+
+      if (ids.length > 0) {
+        const { data: childBids } = await supabase
+          .from('bid_requests')
+          .select(
+            'id, contract_id, bid_number, client_company, client_name, client_phone, sender_email, sender_name, bid_due_date, estimator_status, assigned_estimator_id, duplicate_group_id, email_intent, intent_confidence, is_human_labeled, human_label, raw_payload'
+          )
+          .in('contract_id', ids)
+          .not('bid_number', 'is', null)
+          .order('bid_number', { ascending: true });
+
+        for (const row of childBids || []) {
+          if (!row.contract_id || !row.bid_number || !isConfirmedItbRecord(row)) continue;
+          if (row.client_company) {
+            const list = contractorMap.get(row.contract_id) || [];
+            if (!list.includes(row.client_company)) list.push(row.client_company);
+            contractorMap.set(row.contract_id, list);
+          }
+          const bidList = contractorBidsMap.get(row.contract_id) || [];
+          bidList.push({
+            id: row.id,
+            bid_number: row.bid_number,
+            client_company: row.client_company || null,
+            client_name: row.client_name || null,
+            client_phone: row.client_phone || null,
+            sender_email: row.sender_email || null,
+            sender_name: row.sender_name || null,
+            bid_due_date: row.bid_due_date || null,
+            estimator_status: row.estimator_status || null,
+            assigned_estimator_id: row.assigned_estimator_id || null,
+            assigned_estimator_name: row.raw_payload?.assigned_estimator_name || null,
+            duplicate_group_id: row.duplicate_group_id || null,
+          });
+          contractorBidsMap.set(row.contract_id, bidList);
+        }
+      }
+
+      return contractsList.map((c: any) => {
+        const bids = contractorBidsMap.get(c.id) || [];
+        return {
+          ...c,
+          score: 1,
+          reasons: [reasonText],
+          contractors: contractorMap.get(c.id) || [],
+          contractorBids: bids,
+          suggestedBidId: bids[0]?.id || null,
+          suggestedBidNumber: bids[0]?.bid_number || null,
+          suggestedContractor: bids[0]?.client_company || bids[0]?.client_name || null,
+        };
+      });
+    };
+
+    if (browse && !q) {
+      let browseQuery = supabase
+        .from('contracts')
+        .select(
+          'id, contract_number, project_name, project_address_street, project_address_city, project_address_state, project_address_zip, assigned_estimator_name, bid_due_date, status'
+        )
+        .neq('status', 'archived')
+        .order('created_at', { ascending: false })
+        .limit(20);
+      if (excludeContractId) {
+        browseQuery = browseQuery.neq('id', excludeContractId);
+      }
+      const { data: recentContracts } = await browseQuery;
+      return NextResponse.json({
+        suggestions: await hydrateContractsWithBids(recentContracts || [], 'Active contract'),
+      });
+    }
 
     if (q) {
       const escaped = q.replace(/,/g, ' ');
@@ -85,60 +160,8 @@ export async function GET(request: NextRequest) {
       }
 
       const mergedContracts = Array.from(contractMap.values()).slice(0, 15);
-      const ids = mergedContracts.map((r: any) => r.id);
-      const contractorMap = new Map<string, string[]>();
-      const contractorBidsMap = new Map<string, ContractorBidOption[]>();
-
-      if (ids.length > 0) {
-        const { data: childBids } = await supabase
-          .from('bid_requests')
-          .select(
-            'id, contract_id, bid_number, client_company, client_name, client_phone, sender_email, sender_name, bid_due_date, estimator_status, assigned_estimator_id, duplicate_group_id, email_intent, intent_confidence, is_human_labeled, human_label, raw_payload'
-          )
-          .in('contract_id', ids)
-          .not('bid_number', 'is', null)
-          .order('bid_number', { ascending: true });
-
-        for (const row of childBids || []) {
-          if (!row.contract_id || !row.bid_number || !isConfirmedItbRecord(row)) continue;
-          if (row.client_company) {
-            const list = contractorMap.get(row.contract_id) || [];
-            if (!list.includes(row.client_company)) list.push(row.client_company);
-            contractorMap.set(row.contract_id, list);
-          }
-          const bidList = contractorBidsMap.get(row.contract_id) || [];
-          bidList.push({
-            id: row.id,
-            bid_number: row.bid_number,
-            client_company: row.client_company || null,
-            client_name: row.client_name || null,
-            client_phone: row.client_phone || null,
-            sender_email: row.sender_email || null,
-            sender_name: row.sender_name || null,
-            bid_due_date: row.bid_due_date || null,
-            estimator_status: row.estimator_status || null,
-            assigned_estimator_id: row.assigned_estimator_id || null,
-            assigned_estimator_name: row.raw_payload?.assigned_estimator_name || null,
-            duplicate_group_id: row.duplicate_group_id || null,
-          });
-          contractorBidsMap.set(row.contract_id, bidList);
-        }
-      }
-
       return NextResponse.json({
-        suggestions: mergedContracts.map((c: any) => {
-          const bids = contractorBidsMap.get(c.id) || [];
-          return {
-            ...c,
-            score: 1,
-            reasons: ['Search match'],
-            contractors: contractorMap.get(c.id) || [],
-            contractorBids: bids,
-            suggestedBidId: bids[0]?.id || null,
-            suggestedBidNumber: bids[0]?.bid_number || null,
-            suggestedContractor: bids[0]?.client_company || bids[0]?.client_name || null,
-          };
-        }),
+        suggestions: await hydrateContractsWithBids(mergedContracts, 'Search match'),
       });
     }
 
@@ -153,6 +176,7 @@ export async function GET(request: NextRequest) {
       contactPhone,
       senderEmail,
       bidDueDate,
+      requireProjectOrAddressAnchor: true,
       minScore,
       excludeContractId,
       limit: 8,

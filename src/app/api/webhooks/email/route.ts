@@ -437,7 +437,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Secondary Contract + Contractor Bid suggestion when multi-signal matching identifies the Contract
+      // Secondary Contract + Contractor Bid match only when solid address or project name anchor passes
       if (!contractId) {
         const suggestedContracts = await findMatchingContracts(supabase, {
           projectName: effectiveProjectName,
@@ -450,7 +450,8 @@ export async function POST(request: NextRequest) {
           contactPhone: ai.clientPhone,
           senderEmail: effectiveSenderEmail,
           bidDueDate: normalizedDueInput,
-          minScore: 0.45,
+          requireProjectOrAddressAnchor: true,
+          minScore: 0.68,
           limit: 1,
         });
 

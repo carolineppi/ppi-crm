@@ -17,6 +17,7 @@ interface UpdatePayload {
   matchedContractId?: string | null;
   matchedBidId?: string | null;
   unlinkContract?: boolean;
+  unlinkMatch?: boolean;
   newSticker?: string;
   matchedBidNumber?: string | null;
   linkToBidNumber?: string | null;
@@ -262,12 +263,24 @@ export async function PATCH(
       }
     }
 
-    // 2g. Handle Manual Linking to an Existing Bid Number or Matched Bid ID
-    const targetBidId = body.matchedBidId || null;
-    const targetBidNum = body.linkToBidNumber || (body.newSticker !== 'ITB' ? body.matchedBidNumber : null);
+    // 2g. Handle Unlinking or Manual Linking to a Contract and/or Bid
+    const targetBidId = body.unlinkMatch ? null : (body.matchedBidId || null);
+    const targetBidNum = body.unlinkMatch
+      ? null
+      : (body.linkToBidNumber || (body.newSticker !== 'ITB' ? body.matchedBidNumber : null));
     let resolvedParentBid: any = null;
 
-    if ((targetBidId || targetBidNum) && !body.unlinkFromGroup) {
+    if (body.unlinkMatch) {
+      updates.contract_id = null;
+      updates.matched_bid_id = null;
+      updates.matched_bid_number = null;
+      updates.duplicate_of_id = null;
+      updates.duplicate_group_id = null;
+      updates.is_flagged_duplicate = false;
+      updates.match_status = 'pending';
+      updates.match_reason = null;
+      updates.match_confidence = null;
+    } else if ((targetBidId || targetBidNum) && !body.unlinkFromGroup) {
       let parentQuery = supabase
         .from('bid_requests')
         .select('id, contract_id, duplicate_group_id, bid_number, assigned_estimator_id, raw_payload');
@@ -311,9 +324,35 @@ export async function PATCH(
           { status: 400 }
         );
       }
-    } else if (body.matchedContractId && body.newSticker && body.newSticker !== 'ITB' && !body.unlinkContract) {
-      updates.contract_id = body.matchedContractId;
-      updates.match_status = 'confirmed';
+    } else if (body.matchedContractId !== undefined && !body.unlinkContract) {
+      updates.contract_id = body.matchedContractId || null;
+      // Clear stale Bid links when switching to Contract-wide or another Contract without a specific Bid
+      updates.matched_bid_id = null;
+      updates.matched_bid_number = null;
+      updates.duplicate_of_id = null;
+      updates.match_status = body.matchedContractId ? 'confirmed' : 'pending';
+      updates.match_reason = body.matchedContractId
+        ? 'Linked to Contract by Calendar Manager'
+        : null;
+
+      if (body.matchedContractId) {
+        const { data: targetContract } = await supabase
+          .from('contracts')
+          .select('assigned_estimator_id, assigned_estimator_name')
+          .eq('id', body.matchedContractId)
+          .maybeSingle();
+
+        if (targetContract && (targetContract.assigned_estimator_id || targetContract.assigned_estimator_name)) {
+          if (targetContract.assigned_estimator_id) {
+            updates.assigned_estimator_id = targetContract.assigned_estimator_id;
+          }
+          updates.raw_payload = {
+            ...(updates.raw_payload || currentRecord.raw_payload),
+            assigned_estimator_name: targetContract.assigned_estimator_name,
+          };
+          updates.triage_status = 'assigned';
+        }
+      }
     }
 
     // 2h. Handle Accepting Revised Due Date (e.g. from Addendum)
@@ -503,6 +542,8 @@ export async function PATCH(
           }
         } else if (body.matchedContractId) {
           updates.contract_id = body.matchedContractId;
+          updates.matched_bid_id = null;
+          updates.matched_bid_number = null;
           updates.match_status = 'confirmed';
           updates.match_reason = 'Linked to Contract by Calendar Manager';
         }
@@ -532,6 +573,8 @@ export async function PATCH(
           }
         } else if (body.matchedContractId) {
           updates.contract_id = body.matchedContractId;
+          updates.matched_bid_id = null;
+          updates.matched_bid_number = null;
           updates.match_status = 'confirmed';
         }
       } else if (sticker === 'Won' || sticker === 'Contractor Awarded') {
@@ -560,6 +603,8 @@ export async function PATCH(
             .eq('id', parentBid.id);
         } else if (body.matchedContractId) {
           updates.contract_id = body.matchedContractId;
+          updates.matched_bid_id = null;
+          updates.matched_bid_number = null;
           updates.match_status = 'confirmed';
         }
       } else if (sticker === 'Lost') {
@@ -585,6 +630,8 @@ export async function PATCH(
             .eq('id', parentBid.id);
         } else if (body.matchedContractId) {
           updates.contract_id = body.matchedContractId;
+          updates.matched_bid_id = null;
+          updates.matched_bid_number = null;
           updates.match_status = 'confirmed';
         }
       } else if (sticker === 'Spam') {

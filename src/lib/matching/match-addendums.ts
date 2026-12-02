@@ -1,9 +1,12 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import {
+  doAddressesMatchOrConflict,
+  isPlatformOrAutomatedSender,
   normalizeCompanyName,
   normalizeDueDateDay,
   normalizePersonName,
   normalizePhoneDigits,
+  normalizeProjectTitle,
   normalizeStreet,
 } from '@/lib/contracts/contractManager';
 
@@ -92,12 +95,15 @@ export function extractProjectCandidate(subject?: string | null, projectName?: s
 }
 
 const STOPWORDS = new Set([
-  'the', 'and', 'for', 'with', 'from', 'this', 'that', 'invitation', 'bid', 'bids',
-  'due', 'date', 'rfi', 'addendum', 'addenda', 'amendment', 'bulletin', 'fwd', 're',
-  'project', 'job', 'scope', 'work', 'drawing', 'drawings', 'posted', 'uploaded', 'revised',
-  'responses', 'response', 'clarifications', 'clarification', 'submittal', 'construction',
-  'company', 'inc', 'llc', 'corp', 'corporation', 'contracting', 'services', 'contractor',
-  'facility', 'building', 'center', 'street', 'avenue', 'road', 'suite', 'floor'
+  'the', 'and', 'for', 'with', 'from', 'this', 'that', 'new', 'existing', 'invitation', 'bid', 'bids',
+  'due', 'date', 'rfi', 'addendum', 'addenda', 'amendment', 'bulletin', 'extension', 'notice', 'fwd', 're',
+  'project', 'job', 'scope', 'work', 'drawing', 'drawings', 'plans', 'specs', 'posted', 'uploaded', 'revised',
+  'responses', 'response', 'needed', 'clarifications', 'clarification', 'submittal', 'construction',
+  'renovation', 'renovations', 'addition', 'additions', 'improvements', 'expansion', 'interior', 'exterior',
+  'phase', 'package', 'general', 'school', 'elementary', 'middle', 'high', 'hospital', 'medical', 'office',
+  'site', 'north', 'south', 'east', 'west', 'company', 'inc', 'llc', 'corp', 'corporation', 'contracting',
+  'services', 'contractor', 'facility', 'building', 'buildings', 'center', 'hall', 'street', 'avenue', 'road',
+  'suite', 'floor',
 ]);
 
 export function tokenize(text: string): Set<string> {
@@ -129,16 +135,19 @@ export function calculateOverlap(
 }
 
 /**
- * Finds the best matching active bid for a given Addendum/RFI candidate
+ * Finds the best matching active bid for a given Addendum/RFI/Won/Lost candidate.
+ * Requires a solid anchor on Address OR Job/Project Name (or thread/job code);
+ * sender email, due date, and GC company corroborate and disambiguate contractors,
+ * never forcing an auto-match across unrelated projects (especially on bidding platforms).
  */
 export function findBestBidMatchForAddendum(
   addendum: AddendumCandidate,
   activeBids: ActiveBidCandidate[]
 ): MatchResult | null {
   const addProject = extractProjectCandidate(addendum.email_subject, addendum.project_name);
-  const addTokens = tokenize(`${addProject} ${addendum.email_subject || ''}`);
+  const addNormTitle = normalizeProjectTitle(addendum.project_name || addendum.email_subject);
+  const addTokens = tokenize(`${addProject} ${addNormTitle}`);
   const addJobCode = cleanString(addendum.job_code).toLowerCase();
-  const addGc = cleanString(addendum.client_company).toLowerCase();
 
   let bestMatch: ActiveBidCandidate | null = null;
   let highestScore = 0;
@@ -148,12 +157,35 @@ export function findBestBidMatchForAddendum(
     let score = 0;
     const reasons: string[] = [];
 
+    // Hard check: if BOTH list concrete street addresses and they conflict, never match!
+    const addrStatus = doAddressesMatchOrConflict(
+      {
+        street: addendum.project_address_street,
+        city: addendum.project_address_city,
+        state: addendum.project_address_state,
+      },
+      {
+        street: itb.project_address_street,
+        city: itb.project_address_city,
+        state: itb.project_address_state,
+      }
+    );
+    if (addrStatus === 'conflict') {
+      continue;
+    }
+
+    let hasThreadAnchor = false;
+    let hasJobCodeAnchor = false;
+    let hasAddressAnchor = false;
+    let hasProjectNameAnchor = false;
+
     // 1. Shared duplicate group (highest fidelity thread match)
     if (
       addendum.duplicate_group_id &&
       itb.duplicate_group_id &&
       addendum.duplicate_group_id === itb.duplicate_group_id
     ) {
+      hasThreadAnchor = true;
       score += 1.0;
       reasons.push('Shared duplicate group');
     }
@@ -161,63 +193,102 @@ export function findBestBidMatchForAddendum(
     // 2. Exact Job Code Match
     const itbJobCode = cleanString(itb.job_code).toLowerCase();
     if (addJobCode && itbJobCode && addJobCode === itbJobCode && addJobCode.length >= 3) {
-      score += 0.95;
+      hasJobCodeAnchor = true;
+      score += 0.9;
       reasons.push(`Job Code: ${itbJobCode}`);
     }
 
-    // 3. Project Name Normalized / Substring Match
+    // 3. Matching Street Address
+    if (addrStatus === 'match') {
+      hasAddressAnchor = true;
+      score += 0.55;
+      reasons.push('Matching street address');
+    }
+
+    // 4. Project / Job Name Match (normalized, containment, or distinctive keyword overlap)
     const itbProject = extractProjectCandidate(itb.email_subject, itb.project_name);
-    if (addProject && itbProject && addProject.length >= 5 && itbProject.length >= 5) {
-      if (addProject === itbProject) {
-        score += 0.90;
-        reasons.push(`Exact Project: "${itbProject}"`);
-      } else if (addProject.includes(itbProject) || itbProject.includes(addProject)) {
-        score += 0.80;
-        reasons.push(`Substring Project: "${itbProject}"`);
+    const itbNormTitle = normalizeProjectTitle(itb.project_name || itb.email_subject);
+    const itbTokens = tokenize(`${itbProject} ${itbNormTitle}`);
+    const { jaccard, count, shared } = calculateOverlap(addTokens, itbTokens);
+
+    if (addNormTitle.length >= 5 && itbNormTitle.length >= 5 && addNormTitle === itbNormTitle) {
+      hasProjectNameAnchor = true;
+      score += 0.85;
+      reasons.push(`Exact Project: "${itb.project_name || itbProject}"`);
+    } else if (addProject && itbProject && addProject.length >= 5 && itbProject.length >= 5 && addProject === itbProject) {
+      hasProjectNameAnchor = true;
+      score += 0.85;
+      reasons.push(`Exact Project: "${itbProject}"`);
+    } else {
+      const shorterNorm = Math.min(addNormTitle.length, itbNormTitle.length);
+      const shorterCand = Math.min(addProject.length, itbProject.length);
+      const normContains =
+        shorterNorm >= 8 &&
+        (addNormTitle.includes(itbNormTitle) || itbNormTitle.includes(addNormTitle));
+      const candContains =
+        shorterCand >= 8 && (addProject.includes(itbProject) || itbProject.includes(addProject));
+
+      if ((normContains || candContains) && count >= 1) {
+        hasProjectNameAnchor = true;
+        score += 0.72;
+        reasons.push(`Matching Project Name (${shared[0] || itbProject})`);
+      } else if (count >= 3 && jaccard >= 0.4) {
+        hasProjectNameAnchor = true;
+        score += 0.72 + jaccard * 0.15;
+        reasons.push(`Strong keyword match: [${shared.join(', ')}]`);
+      } else if (count === 2 && jaccard >= 0.45) {
+        hasProjectNameAnchor = true;
+        score += 0.65 + jaccard * 0.15;
+        reasons.push(`Keyword match: [${shared.join(', ')}]`);
+      } else if (count === 1 && jaccard >= 0.5 && (shared[0]?.length || 0) >= 8) {
+        hasProjectNameAnchor = true;
+        score += 0.6;
+        reasons.push(`Distinctive project keyword: [${shared[0]}]`);
+      } else if (count >= 1 && hasAddressAnchor) {
+        score += 0.25;
+        reasons.push(`Supporting keyword: [${shared.join(', ')}]`);
       }
     }
 
-    // 4. Token Overlap
-    const itbTokens = tokenize(`${itbProject} ${itb.email_subject || ''}`);
-    const { jaccard, count, shared } = calculateOverlap(addTokens, itbTokens);
-
-    if (count >= 3) {
-      score += 0.75 + jaccard * 0.2;
-      reasons.push(`Strong keyword match: [${shared.join(', ')}]`);
-    } else if (count === 2 && jaccard >= 0.4) {
-      score += 0.65 + jaccard * 0.2;
-      reasons.push(`Keyword match: [${shared.join(', ')}]`);
-    } else if (jaccard >= 0.5) {
-      score += 0.60;
-      reasons.push(`Token similarity (${Math.round(jaccard * 100)}%)`);
+    // If both emails clearly specify different project names with 0 shared distinctive keywords (and no address/thread anchor), reject
+    if (
+      !hasThreadAnchor &&
+      !hasJobCodeAnchor &&
+      !hasAddressAnchor &&
+      !hasProjectNameAnchor
+    ) {
+      continue;
     }
 
-    // 5. Client company correlation bonus
+    // 5. Corroborating signals (only count after a solid project/address anchor is established)
     const addNormGc = normalizeCompanyName(addendum.client_company);
     const itbNormGc = normalizeCompanyName(itb.client_company);
     if (addNormGc.length >= 3 && itbNormGc.length >= 3) {
       if (addNormGc === itbNormGc) {
-        score += 0.25;
+        score += 0.18;
         reasons.push(`Same GC: ${itb.client_company}`);
       } else if (addNormGc.includes(itbNormGc) || itbNormGc.includes(addNormGc)) {
-        score += 0.18;
+        score += 0.12;
         reasons.push(`Similar GC: ${itb.client_company}`);
       }
     }
 
-    // 6. Contact name, phone, sender email, address & due date signals (vital for non-platform emails)
     const addPhone = normalizePhoneDigits(addendum.client_phone);
     const itbPhone = normalizePhoneDigits(itb.client_phone);
     if (addPhone && itbPhone && addPhone === itbPhone) {
-      score += 0.45;
+      score += 0.2;
       reasons.push(`Matching phone: ${itb.client_phone}`);
     }
 
     const addEmail = cleanString(addendum.sender_email).toLowerCase();
     const itbEmail = cleanString(itb.sender_email).toLowerCase();
-    if (addEmail && itbEmail && addEmail === itbEmail) {
-      score += 0.4;
-      reasons.push(`Same sender email`);
+    if (
+      !isPlatformOrAutomatedSender(addEmail) &&
+      !isPlatformOrAutomatedSender(itbEmail) &&
+      addEmail === itbEmail
+    ) {
+      score += 0.22;
+      reasons.push(`Matching sender email`);
     }
 
     const addContact = normalizePersonName(addendum.client_name || addendum.sender_name);
@@ -227,19 +298,8 @@ export function findBestBidMatchForAddendum(
       itbContact.length >= 4 &&
       (addContact === itbContact || addContact.includes(itbContact) || itbContact.includes(addContact))
     ) {
-      score += 0.3;
+      score += 0.12;
       reasons.push(`Matching contact: ${itb.client_name || itb.sender_name}`);
-    }
-
-    const addStreet = normalizeStreet(addendum.project_address_street);
-    const itbStreet = normalizeStreet(itb.project_address_street);
-    if (
-      addStreet &&
-      itbStreet &&
-      (addStreet === itbStreet || addStreet.includes(itbStreet) || itbStreet.includes(addStreet))
-    ) {
-      score += 0.45;
-      reasons.push(`Matching street address`);
     }
 
     const addDue = normalizeDueDateDay(addendum.bid_due_date);
@@ -249,7 +309,6 @@ export function findBestBidMatchForAddendum(
       reasons.push(`Same bid due date (${addDue})`);
     }
 
-    // Require high threshold (0.65) to eliminate false positives
     if (score >= 0.65 && score > highestScore) {
       highestScore = score;
       bestMatch = itb;
@@ -326,7 +385,7 @@ export async function runBatchAddendumMatcher(
   let query = supabase
     .from('bid_requests')
     .select(
-      'id, email_subject, sender_name, sender_email, project_name, job_code, client_company, client_name, client_phone, bid_due_date, project_address_street, project_address_city, project_address_state, duplicate_group_id, matched_bid_number, raw_payload'
+      'id, email_subject, sender_name, sender_email, project_name, job_code, client_company, client_name, client_phone, bid_due_date, project_address_street, project_address_city, project_address_state, duplicate_group_id, matched_bid_number, match_status, contract_id, raw_payload'
     )
     .or(
       'email_intent.eq.addendum_update,human_label.in.(Addendum,RFI/Forms,RFI / Scope,Scopes of Work,Addendum / RFI)'
@@ -343,11 +402,17 @@ export async function runBatchAddendumMatcher(
     throw new Error(`Failed to load Addendums: ${addErr.message}`);
   }
 
-  const candidates: AddendumCandidate[] = addendumsData || [];
+  const candidates = (addendumsData || []) as Array<
+    AddendumCandidate & { match_status?: string | null; contract_id?: string | null }
+  >;
   const matches: MatchResult[] = [];
   let autoDispatchedCount = 0;
 
   for (const candidate of candidates) {
+    if (options?.forceAll && candidate.match_status === 'confirmed') {
+      continue;
+    }
+
     const match = findBestBidMatchForAddendum(candidate, activeBids);
     if (match) {
       matches.push(match);
@@ -389,6 +454,24 @@ export async function runBatchAddendumMatcher(
       await supabase
         .from('bid_requests')
         .update(updates)
+        .eq('id', candidate.id);
+    } else if (
+      options?.forceAll &&
+      candidate.match_status !== 'confirmed' &&
+      (candidate.matched_bid_number || candidate.contract_id)
+    ) {
+      // Clear stale unconfirmed auto-match that no longer meets strict address/project anchor criteria
+      await supabase
+        .from('bid_requests')
+        .update({
+          matched_bid_number: null,
+          matched_bid_id: null,
+          contract_id: null,
+          match_status: 'pending',
+          match_confidence: null,
+          match_reason: null,
+          triage_status: 'pending_triage',
+        })
         .eq('id', candidate.id);
     }
   }

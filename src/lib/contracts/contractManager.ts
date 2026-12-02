@@ -1,11 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const PROJECT_STOPWORDS = new Set([
-  'the', 'and', 'for', 'with', 'from', 'new', 'gc', 'itb', 'rfp', 'rfq', 'addendum',
-  'rfi', 'reminder', 'notice', 'bid', 'bids', 'due', 'response', 'needed', 'project',
-  'renovation', 'renovations', 'addition', 'additions', 'improvements', 'building',
-  'phase', 'scope', 'base', 'facility', 'center', 'school', 'elementary', 'high',
-  'inc', 'llc', 'corp', 'construction', 'contracting',
+  'the', 'and', 'for', 'with', 'from', 'new', 'existing', 'gc', 'itb', 'rfp', 'rfq', 'addendum',
+  'addenda', 'rfi', 'reminder', 'notice', 'extension', 'bid', 'bids', 'due', 'response', 'needed',
+  'project', 'job', 'renovation', 'renovations', 'addition', 'additions', 'improvements',
+  'expansion', 'interior', 'exterior', 'fitout', 'building', 'buildings', 'phase', 'package',
+  'scope', 'base', 'facility', 'center', 'hall', 'school', 'elementary', 'middle', 'high',
+  'hospital', 'medical', 'office', 'store', 'retail', 'site', 'work', 'general', 'contractor',
+  'north', 'south', 'east', 'west', 'inc', 'llc', 'corp', 'construction', 'contracting',
 ]);
 
 export function normalizeProjectTitle(raw?: string | null): string {
@@ -194,28 +196,64 @@ export function normalizeDueDateDay(dateStr?: string | null): string {
   return '';
 }
 
+const AUTOMATED_LOCAL_PARTS =
+  /^(no-?reply|donotreply|do-not-reply|notifications?|notify|alerts?|mailer-daemon|postmaster|bounce|team|support|info|admin|system)$/i;
+
+/**
+ * Returns true if the email address belongs to a shared bidding platform, free webmail,
+ * or automated noreply address that cannot distinguish one project/sender from another.
+ */
+export function isPlatformOrAutomatedSender(email?: string | null): boolean {
+  const e = (email || '').toLowerCase().trim();
+  if (!e || !e.includes('@')) return true;
+  const [local, dom] = e.split('@');
+  if (!dom) return true;
+  if (PORTAL_OR_FREE_DOMAINS.test(dom) || /(panteratools|planhub|constructconnect|isqft|thebluebook|bluebook|dodge|bidclerk)/i.test(dom)) {
+    return true;
+  }
+  if (AUTOMATED_LOCAL_PARTS.test(local || '')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Compares two addresses: returns 'match' if street addresses align,
+ * 'conflict' if both list concrete street addresses that clearly differ, or 'unknown'.
+ */
+export function doAddressesMatchOrConflict(
+  a: { street?: string | null; city?: string | null; state?: string | null },
+  b: { street?: string | null; city?: string | null; state?: string | null }
+): 'match' | 'conflict' | 'unknown' {
+  const streetA = normalizeStreet(a.street);
+  const streetB = normalizeStreet(b.street);
+  if (streetA.length < 5 || streetB.length < 5) {
+    return 'unknown';
+  }
+
+  const cityA = (a.city || '').trim().toLowerCase();
+  const cityB = (b.city || '').trim().toLowerCase();
+  const stateA = (a.state || '').trim().toUpperCase();
+  const stateB = (b.state || '').trim().toUpperCase();
+
+  if (streetA === streetB || streetA.includes(streetB) || streetB.includes(streetA)) {
+    if (cityA.length >= 3 && cityB.length >= 3 && cityA !== cityB && stateA && stateB && stateA !== stateB) {
+      return 'conflict';
+    }
+    return 'match';
+  }
+
+  return 'conflict';
+}
+
 function getCorporateDomain(email?: string | null): string {
   const m = (email || '').toLowerCase().trim().match(/@([a-z0-9.-]+)$/);
   if (!m) return '';
   const dom = m[1];
-  const freeDomains = new Set([
-    'gmail.com',
-    'yahoo.com',
-    'outlook.com',
-    'hotmail.com',
-    'icloud.com',
-    'aol.com',
-    'buildingconnected.com',
-    'procore.com',
-    'smartbidnet.com',
-    'pipelinesuite.com',
-    'panteratools.com',
-    'downtobid.com',
-    'reproconnect.com',
-    'tradetapp.com',
-    'planhub.com',
-  ]);
-  return freeDomains.has(dom) ? '' : dom;
+  if (PORTAL_OR_FREE_DOMAINS.test(dom) || /(panteratools|planhub|constructconnect|isqft|thebluebook|bluebook|dodge|bidclerk)/i.test(dom)) {
+    return '';
+  }
+  return dom;
 }
 
 export interface ContractorBidOption {
@@ -256,40 +294,66 @@ export interface ContractMatchCandidate {
 function scoreProjectTextPair(
   rawA?: string | null,
   rawB?: string | null
-): { score: number; reason: string | null } {
+): { score: number; reason: string | null; isStrong: boolean; isConflict: boolean } {
   const normA = normalizeProjectTitle(rawA);
   const normB = normalizeProjectTitle(rawB);
-  if (normA.length < 4 || normB.length < 4) return { score: 0, reason: null };
+  if (normA.length < 4 || normB.length < 4) {
+    return { score: 0, reason: null, isStrong: false, isConflict: false };
+  }
 
   if (normA === normB) {
-    return { score: 0.75, reason: 'Exact normalized project name match' };
+    return {
+      score: 0.78,
+      reason: 'Exact normalized project name match',
+      isStrong: true,
+      isConflict: false,
+    };
   }
-  if (normA.includes(normB) || normB.includes(normA)) {
-    return { score: 0.6, reason: 'Project name containment match' };
-  }
+
   const tokA = projectTokens(normA);
   const tokB = projectTokens(normB);
+  let shared = 0;
+  for (const t of tokA) {
+    if (tokB.has(t)) shared++;
+  }
+  const union = new Set([...tokA, ...tokB]).size;
+  const jaccard = union > 0 ? shared / union : 0;
+
+  const shorterLen = Math.min(normA.length, normB.length);
+  if (shorterLen >= 8 && (normA.includes(normB) || normB.includes(normA)) && shared >= 1) {
+    return {
+      score: 0.68,
+      reason: 'Project name containment match',
+      isStrong: true,
+      isConflict: false,
+    };
+  }
+
   if (tokA.size > 0 && tokB.size > 0) {
-    let shared = 0;
-    for (const t of tokA) {
-      if (tokB.has(t)) shared++;
-    }
-    const union = new Set([...tokA, ...tokB]).size;
-    const jaccard = union > 0 ? shared / union : 0;
     if (shared >= 2 && jaccard >= 0.45) {
       return {
-        score: Math.min(0.55, jaccard),
+        score: Math.min(0.65, jaccard + 0.15),
         reason: `Shared project keywords (${Math.round(jaccard * 100)}%)`,
+        isStrong: true,
+        isConflict: false,
       };
     }
-    if (shared >= 2 && jaccard >= 0.25) {
+    if (shared === 1 && jaccard >= 0.5) {
+      const onlyShared = [...tokA].find((t) => tokB.has(t)) || '';
+      const strongUnique = onlyShared.length >= 8;
       return {
-        score: 0.35,
-        reason: `Partial project keyword overlap (${shared} words)`,
+        score: strongUnique ? 0.58 : 0.35,
+        reason: `Partial project keyword overlap (${onlyShared})`,
+        isStrong: strongUnique,
+        isConflict: false,
       };
+    }
+    if (tokA.size >= 2 && tokB.size >= 2 && shared === 0) {
+      return { score: 0, reason: null, isStrong: false, isConflict: true };
     }
   }
-  return { score: 0, reason: null };
+
+  return { score: 0, reason: null, isStrong: false, isConflict: false };
 }
 
 function scoreContractorBidSignals(
@@ -301,30 +365,53 @@ function scoreContractorBidSignals(
     bidDueDate?: string | null;
     subject?: string | null;
     projectName?: string | null;
+    street?: string | null;
+    city?: string | null;
+    state?: string | null;
   },
-  bid: ContractorBidOption & { project_name?: string | null; email_subject?: string | null }
-): { score: number; contractorOnlyScore: number; reasons: string[]; projectScore: number; projectReason: string | null } {
+  bid: ContractorBidOption & {
+    project_name?: string | null;
+    email_subject?: string | null;
+    project_address_street?: string | null;
+    project_address_city?: string | null;
+    project_address_state?: string | null;
+  }
+): {
+  score: number;
+  contractorOnlyScore: number;
+  reasons: string[];
+  projectScore: number;
+  projectReason: string | null;
+  projectIsStrong: boolean;
+  projectIsConflict: boolean;
+  addrStatus: 'match' | 'conflict' | 'unknown';
+} {
   let contractorScore = 0;
   const reasons: string[] = [];
 
   const inPhone = normalizePhoneDigits(input.contactPhone);
   const bidPhone = normalizePhoneDigits(bid.client_phone);
   if (inPhone && bidPhone && inPhone === bidPhone) {
-    contractorScore += 0.45;
+    contractorScore += 0.25;
     reasons.push(`Matching contact phone (${bid.client_phone})`);
   }
 
   const inSenderEmail = (input.senderEmail || '').toLowerCase().trim();
   const bidSenderEmail = (bid.sender_email || '').toLowerCase().trim();
-  if (inSenderEmail && bidSenderEmail && inSenderEmail === bidSenderEmail) {
-    contractorScore += 0.45;
-    reasons.push('Matching sender email');
-  } else {
-    const inDom = getCorporateDomain(inSenderEmail);
-    const bidDom = getCorporateDomain(bidSenderEmail);
-    if (inDom && bidDom && inDom === bidDom) {
-      contractorScore += 0.28;
-      reasons.push(`Same corporate email domain (${bidDom})`);
+  if (
+    !isPlatformOrAutomatedSender(inSenderEmail) &&
+    !isPlatformOrAutomatedSender(bidSenderEmail)
+  ) {
+    if (inSenderEmail === bidSenderEmail) {
+      contractorScore += 0.3;
+      reasons.push('Matching sender email');
+    } else {
+      const inDom = getCorporateDomain(inSenderEmail);
+      const bidDom = getCorporateDomain(bidSenderEmail);
+      if (inDom && bidDom && inDom === bidDom) {
+        contractorScore += 0.18;
+        reasons.push(`Same corporate email domain (${bidDom})`);
+      }
     }
   }
 
@@ -332,14 +419,14 @@ function scoreContractorBidSignals(
   const bidContact = normalizePersonName(bid.client_name || bid.sender_name);
   if (inContact && bidContact && inContact.length >= 4 && bidContact.length >= 4) {
     if (inContact === bidContact || inContact.includes(bidContact) || bidContact.includes(inContact)) {
-      contractorScore += 0.35;
+      contractorScore += 0.2;
       reasons.push(`Matching contact (${bid.client_name || bid.sender_name})`);
     } else {
       const cToksA = inContact.split(' ').filter((w) => w.length >= 2);
       const cToksB = new Set(bidContact.split(' ').filter((w) => w.length >= 2));
       const matchedTokens = cToksA.filter((w) => cToksB.has(w));
       if (matchedTokens.length >= 2) {
-        contractorScore += 0.3;
+        contractorScore += 0.16;
         reasons.push(`Contact name overlap (${bid.client_name || bid.sender_name})`);
       }
     }
@@ -349,16 +436,16 @@ function scoreContractorBidSignals(
   const bidGc = normalizeCompanyName(bid.client_company);
   if (inGc.length >= 3 && bidGc.length >= 3) {
     if (inGc === bidGc) {
-      contractorScore += 0.35;
+      contractorScore += 0.25;
       reasons.push(`Same GC (${bid.client_company})`);
     } else if (inGc.includes(bidGc) || bidGc.includes(inGc)) {
-      contractorScore += 0.25;
+      contractorScore += 0.18;
       reasons.push(`Similar GC (${bid.client_company})`);
     }
   } else if (bidGc.length >= 3 && input.subject) {
     const normSubj = normalizeCompanyName(input.subject);
     if (normSubj.includes(bidGc)) {
-      contractorScore += 0.22;
+      contractorScore += 0.16;
       reasons.push(`GC named in subject (${bid.client_company})`);
     }
   }
@@ -367,9 +454,18 @@ function scoreContractorBidSignals(
   const bidDue = normalizeDueDateDay(bid.bid_due_date);
   let dueScore = 0;
   if (inDue && bidDue && inDue === bidDue) {
-    dueScore = 0.18;
+    dueScore = 0.16;
     reasons.push(`Same bid due date (${inDue})`);
   }
+
+  const addrStatus = doAddressesMatchOrConflict(
+    { street: input.street, city: input.city, state: input.state },
+    {
+      street: bid.project_address_street,
+      city: bid.project_address_city,
+      state: bid.project_address_state,
+    }
+  );
 
   const p1 = scoreProjectTextPair(input.projectName, bid.project_name);
   const p2 = scoreProjectTextPair(input.subject, bid.project_name);
@@ -382,11 +478,14 @@ function scoreContractorBidSignals(
     reasons,
     projectScore: bestProj?.score || 0,
     projectReason: bestProj?.reason || null,
+    projectIsStrong: Boolean(bestProj?.isStrong),
+    projectIsConflict: Boolean(bestProj?.isConflict),
+    addrStatus,
   };
 }
 
 /**
- * Scores existing contracts (and their confirmed contractor bids) against incoming project/contact signals.
+ * Scores existing contracts (and their confirmed contractor bids) against incoming project/address/contact signals.
  */
 export async function findMatchingContracts(
   supabase: SupabaseClient,
@@ -402,6 +501,7 @@ export async function findMatchingContracts(
     senderEmail?: string | null;
     bidDueDate?: string | null;
     excludeContractId?: string | null;
+    requireProjectOrAddressAnchor?: boolean;
     minScore?: number;
     limit?: number;
   }
@@ -411,22 +511,9 @@ export async function findMatchingContracts(
   const normStreet = normalizeStreet(input.street);
   const normCity = (input.city || '').trim().toLowerCase();
   const normState = (input.state || '').trim().toUpperCase();
-  const inPhone = normalizePhoneDigits(input.contactPhone);
-  const inContact = normalizePersonName(input.contactName);
-  const inGc = normalizeCompanyName(input.clientCompany);
-  const inSender = (input.senderEmail || '').trim();
   const inDue = normalizeDueDateDay(input.bidDueDate);
 
-  if (
-    !normIn &&
-    !normSubj &&
-    !normStreet &&
-    !inPhone &&
-    !inContact &&
-    !inGc &&
-    !inSender &&
-    !inDue
-  ) {
+  if (!normIn && !normSubj && !normStreet) {
     return [];
   }
 
@@ -445,7 +532,7 @@ export async function findMatchingContracts(
   const { data: childBids } = await supabase
     .from('bid_requests')
     .select(
-      'id, contract_id, bid_number, email_subject, project_name, client_company, client_name, client_phone, sender_email, sender_name, bid_due_date, estimator_status, assigned_estimator_id, duplicate_group_id, email_intent, intent_confidence, is_human_labeled, human_label, raw_payload'
+      'id, contract_id, bid_number, email_subject, project_name, client_company, client_name, client_phone, sender_email, sender_name, bid_due_date, project_address_street, project_address_city, project_address_state, estimator_status, assigned_estimator_id, duplicate_group_id, email_intent, intent_confidence, is_human_labeled, human_label, raw_payload'
     )
     .in('contract_id', contractIds)
     .not('bid_number', 'is', null)
@@ -453,7 +540,15 @@ export async function findMatchingContracts(
 
   const bidsByContract = new Map<
     string,
-    Array<ContractorBidOption & { project_name?: string | null; email_subject?: string | null }>
+    Array<
+      ContractorBidOption & {
+        project_name?: string | null;
+        email_subject?: string | null;
+        project_address_street?: string | null;
+        project_address_city?: string | null;
+        project_address_state?: string | null;
+      }
+    >
   >();
 
   for (const row of childBids || []) {
@@ -474,11 +569,15 @@ export async function findMatchingContracts(
       duplicate_group_id: row.duplicate_group_id || null,
       project_name: row.project_name || null,
       email_subject: row.email_subject || null,
+      project_address_street: row.project_address_street || null,
+      project_address_city: row.project_address_city || null,
+      project_address_state: row.project_address_state || null,
     });
     bidsByContract.set(row.contract_id, list);
   }
 
-  const threshold = input.minScore ?? 0.55;
+  const threshold = input.minScore ?? 0.65;
+  const requireAnchor = input.requireProjectOrAddressAnchor !== false;
   const scored: Array<{
     c: any;
     score: number;
@@ -500,26 +599,37 @@ export async function findMatchingContracts(
     const contractProj = pFromName.score >= pFromSubj.score ? pFromName : pFromSubj;
     let bestProjScore = contractProj.score;
     let bestProjReason = contractProj.reason;
+    let bestProjIsStrong = contractProj.isStrong;
+    let bestProjIsConflict = contractProj.isConflict;
 
-    const candStreet = normalizeStreet(c.project_address_street);
-    const candCity = (c.project_address_city || '').trim().toLowerCase();
-    const candState = (c.project_address_state || '').trim().toUpperCase();
+    const contractAddrStatus = doAddressesMatchOrConflict(
+      { street: input.street, city: input.city, state: input.state },
+      {
+        street: c.project_address_street,
+        city: c.project_address_city,
+        state: c.project_address_state,
+      }
+    );
 
-    if (
-      normStreet &&
-      candStreet &&
-      (normStreet === candStreet || normStreet.includes(candStreet) || candStreet.includes(normStreet))
-    ) {
-      score += 0.45;
+    if (contractAddrStatus === 'conflict') {
+      continue;
+    }
+
+    let addrMatched = contractAddrStatus === 'match';
+    if (addrMatched) {
+      score += 0.55;
       reasons.push('Matching street address');
     }
+
+    const candCity = (c.project_address_city || '').trim().toLowerCase();
+    const candState = (c.project_address_state || '').trim().toUpperCase();
     if (
       normCity &&
       candCity &&
       normCity === candCity &&
       (!normState || !candState || normState === candState)
     ) {
-      score += 0.15;
+      score += 0.1;
       reasons.push(`Same city (${c.project_address_city})`);
     }
 
@@ -527,7 +637,7 @@ export async function findMatchingContracts(
     let contractDueMatched = false;
     if (inDue && contractDue && inDue === contractDue) {
       contractDueMatched = true;
-      score += 0.18;
+      score += 0.16;
       reasons.push(`Same due date (${inDue})`);
     }
 
@@ -536,12 +646,22 @@ export async function findMatchingContracts(
     let bestContractorScore = 0;
     let bestBid: ContractorBidOption | null = null;
     let bestBidReasons: string[] = [];
+    let childAddrConflict = false;
 
     for (const bid of cBids) {
       const bEval = scoreContractorBidSignals(input, bid);
+      if (bEval.addrStatus === 'conflict' && !addrMatched) {
+        childAddrConflict = true;
+      } else if (bEval.addrStatus === 'match' && !addrMatched) {
+        addrMatched = true;
+        score += 0.55;
+        reasons.push('Matching street address');
+      }
       if (bEval.projectScore > bestProjScore) {
         bestProjScore = bEval.projectScore;
         bestProjReason = bEval.projectReason;
+        bestProjIsStrong = bEval.projectIsStrong;
+        bestProjIsConflict = bEval.projectIsConflict;
       }
       if (bEval.contractorOnlyScore > bestContractorScore) {
         bestContractorScore = bEval.contractorOnlyScore;
@@ -550,15 +670,26 @@ export async function findMatchingContracts(
       }
     }
 
+    if (childAddrConflict && !addrMatched) {
+      continue;
+    }
+
+    const hasSolidAnchor = addrMatched || bestProjIsStrong;
+    if (bestProjIsConflict && !addrMatched) {
+      continue;
+    }
+    if (requireAnchor && !hasSolidAnchor) {
+      continue;
+    }
+
     if (bestProjScore > 0 && bestProjReason) {
       score += bestProjScore;
       reasons.unshift(bestProjReason);
     }
 
     if (bestContractorScore > 0) {
-      // Avoid double-counting due date if contract due already counted
       score += contractDueMatched
-        ? Math.max(0, bestContractorScore - 0.09)
+        ? Math.max(0, bestContractorScore - 0.08)
         : bestContractorScore;
       for (const r of bestBidReasons) {
         if (!reasons.includes(r)) reasons.push(r);
@@ -566,7 +697,16 @@ export async function findMatchingContracts(
     }
 
     if (score >= threshold) {
-      const cleanBids: ContractorBidOption[] = cBids.map(({ project_name: _p, email_subject: _e, ...rest }) => rest);
+      const cleanBids: ContractorBidOption[] = cBids.map(
+        ({
+          project_name: _p,
+          email_subject: _e,
+          project_address_street: _s,
+          project_address_city: _ci,
+          project_address_state: _st,
+          ...rest
+        }) => rest
+      );
       const fallbackBid = bestBid || (cleanBids.length === 1 ? cleanBids[0] : null);
       scored.push({
         c,
