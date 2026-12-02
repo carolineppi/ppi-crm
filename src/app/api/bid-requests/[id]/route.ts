@@ -215,8 +215,19 @@ export async function PATCH(
     }
     if (body.moveToDuplicates) {
       updates.filter_status = 'duplicate_folder';
-      updates.duplicate_resolution = 'duplicate';
+      updates.duplicate_resolution = 'confirmed_duplicate';
       updates.is_flagged_duplicate = true;
+      updates.triage_status = 'archived';
+      updates.bid_number = null;
+      updates.contract_id = null;
+      updates.matched_bid_id = null;
+      updates.matched_bid_number = null;
+      updates.raw_payload = {
+        ...(updates.raw_payload || currentRecord.raw_payload),
+        calendar_confirmed_at: null,
+        calendar_confirmed_by: null,
+        dismissed_duplicate_at: new Date().toISOString(),
+      };
     }
     if (body.restoreFromDuplicates || body.unmarkDuplicate || body.keepEmail) {
       updates.filter_status = 'inbox';
@@ -420,8 +431,9 @@ export async function PATCH(
         updates.estimator_status = body.assignedEstimator ? 'assigned' : 'unassigned';
 
         // Ensure internal Contract & Contractor Bid Number exist (`BID-YY-XXXX` + `-N`)
-        let targetItbContractId: string | null =
-          currentRecord.contract_id || (!body.unlinkContract ? body.contractId || null : null);
+        let targetItbContractId: string | null = !body.unlinkContract
+          ? (body.contractId || currentRecord.contract_id || null)
+          : null;
 
         if (!targetItbContractId && !body.unlinkContract) {
           const resolvedName =
@@ -478,33 +490,47 @@ export async function PATCH(
             targetItbContractId = newContract.id;
           }
           updates.contract_id = targetItbContractId;
+        } else if (targetItbContractId && body.contractId) {
+          updates.contract_id = targetItbContractId;
         }
 
-        if (targetItbContractId && !currentRecord.bid_number) {
-          const existingSameGc = await findExistingContractorBidOnContract(
-            supabase,
-            targetItbContractId,
-            {
-              id: currentRecord.id,
-              client_company: updates.client_company ?? currentRecord.client_company,
-              sender_email: currentRecord.sender_email,
-              sender_name: currentRecord.sender_name,
-            }
+        if (targetItbContractId) {
+          const { data: targetContractRow } = await supabase
+            .from('contracts')
+            .select('contract_number')
+            .eq('id', targetItbContractId)
+            .maybeSingle();
+          const alreadyMatchesTargetContract = Boolean(
+            currentRecord.bid_number &&
+              targetContractRow?.contract_number &&
+              currentRecord.bid_number.startsWith(`${targetContractRow.contract_number}-`)
           );
-          if (existingSameGc) {
-            updates.bid_number = null;
-            updates.matched_bid_id = existingSameGc.id;
-            updates.matched_bid_number = existingSameGc.bid_number;
-            updates.is_flagged_duplicate = true;
-          } else {
-            updates.bid_number = await allocateContractBidNumber(
+
+          if (!alreadyMatchesTargetContract) {
+            const existingSameGc = await findExistingContractorBidOnContract(
               supabase,
-              targetItbContractId
+              targetItbContractId,
+              {
+                id: currentRecord.id,
+                client_company: updates.client_company ?? currentRecord.client_company,
+                sender_email: currentRecord.sender_email,
+                sender_name: currentRecord.sender_name,
+              }
             );
+            if (existingSameGc) {
+              updates.bid_number = null;
+              updates.matched_bid_id = existingSameGc.id;
+              updates.matched_bid_number = existingSameGc.bid_number;
+              updates.is_flagged_duplicate = true;
+            } else {
+              updates.bid_number = await allocateContractBidNumber(
+                supabase,
+                targetItbContractId
+              );
+            }
           }
-        } else if (!targetItbContractId && !currentRecord.bid_number) {
-          const { data: nextNum } = await supabase.rpc('get_next_bid_number');
-          updates.bid_number = nextNum ? `${nextNum}-1` : currentRecord.bid_number;
+        } else if (body.unlinkContract) {
+          updates.bid_number = null;
         }
       } else if (sticker === 'Addendum / RFI') {
         // CASE B: Reclassified to Addendum / RFI
@@ -690,33 +716,60 @@ export async function PATCH(
 
     if (body.unlinkContract) {
       updates.contract_id = null;
+      updates.bid_number = null;
     }
 
-    // 4. Execute update in Supabase
-    let { data: updated, error: updateError } = await supabase
-      .from('bid_requests')
-      .update(updates)
-      .eq('id', id)
-      .select()
-      .single();
+    // 4. Execute update in Supabase (skip if only post-step contract attachment was requested)
+    let updated: any = currentRecord;
+    if (Object.keys(updates).length > 0) {
+      const { data: updatedRow, error: updateError } = await supabase
+        .from('bid_requests')
+        .update(updates)
+        .eq('id', id)
+        .select()
+        .single();
 
-    if (updateError) {
-      console.error('Error updating bid request:', updateError);
-      return NextResponse.json(
-        { error: 'Failed to update bid request', details: updateError.message },
-        { status: 500 }
-      );
+      if (updateError) {
+        console.error('Error updating bid request:', updateError);
+        return NextResponse.json(
+          { error: `Failed to update bid request: ${updateError.message}`, details: updateError.message },
+          { status: 500 }
+        );
+      }
+      if (updatedRow) updated = updatedRow;
     }
 
     // 4b. Explicit Contract link on PATCH
     const previousContractId = currentRecord.contract_id || null;
-    if (body.contractId && !body.unlinkContract && body.contractId !== previousContractId) {
-      const isItb = body.newSticker === 'ITB' || isConfirmedItbRecord(updated);
-      await attachBidToContract(supabase, {
-        bidId: id,
-        contractId: body.contractId,
-        isItb,
-      });
+    const isItb = body.newSticker === 'ITB' || isConfirmedItbRecord(updated);
+    const alreadyHandledByCaseA =
+      Boolean(body.contractId) &&
+      updates.contract_id === body.contractId &&
+      Boolean(updates.bid_number || updates.matched_bid_number);
+    const shouldAttachContract =
+      Boolean(body.contractId) &&
+      !body.unlinkContract &&
+      !alreadyHandledByCaseA &&
+      (body.contractId !== previousContractId ||
+        (isItb && !updated.bid_number && !updated.matched_bid_number));
+
+    if (shouldAttachContract && body.contractId) {
+      try {
+        await attachBidToContract(supabase, {
+          bidId: id,
+          contractId: body.contractId,
+          isItb,
+        });
+      } catch (attachErr: any) {
+        console.error('Error attaching bid to contract:', attachErr);
+        return NextResponse.json(
+          {
+            error: attachErr?.message || 'Failed to attach bid to contract',
+            details: attachErr?.message || String(attachErr),
+          },
+          { status: 500 }
+        );
+      }
       const { data: reFetched } = await supabase
         .from('bid_requests')
         .select('*')

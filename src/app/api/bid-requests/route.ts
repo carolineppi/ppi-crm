@@ -120,10 +120,11 @@ export async function GET(request: NextRequest) {
         `bid_due_date.gte.${thirtyDaysAgo},triage_status.in.(pending_triage,in_triage,ready_for_assignment),created_at.gte.${fortyFiveDaysAgo}`
       );
     } else if (scope === 'review_queue') {
-      // Actual incoming emails from Nov 12, 2026 onward (exclude bulk imported Google Calendar entries)
+      // Actual incoming emails from Nov 12, 2026 onward (exclude bulk imported Google Calendar entries & dismissed duplicates)
       query = query
         .gte('email_received_at', '2026-11-12T00:00:00Z')
-        .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import');
+        .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
+        .or('filter_status.is.null,filter_status.neq.duplicate_folder');
 
       if (approvedFilter === '1') {
         query = query.not('raw_payload->>calendar_confirmed_at', 'is', null);
@@ -213,12 +214,14 @@ export async function GET(request: NextRequest) {
           .select('id', { count: 'exact', head: true })
           .gte('email_received_at', '2026-11-12T00:00:00Z')
           .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
+          .or('filter_status.is.null,filter_status.neq.duplicate_folder')
           .is('raw_payload->>calendar_confirmed_at', null),
         supabase
           .from('bid_requests')
           .select('id', { count: 'exact', head: true })
           .gte('email_received_at', '2026-11-12T00:00:00Z')
           .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
+          .or('filter_status.is.null,filter_status.neq.duplicate_folder')
           .not('raw_payload->>calendar_confirmed_at', 'is', null),
       ]);
       queueCount = qRes.count ?? undefined;

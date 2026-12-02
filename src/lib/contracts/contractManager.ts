@@ -617,35 +617,15 @@ export async function findMatchingContracts(
 
     let addrMatched = contractAddrStatus === 'match';
     if (addrMatched) {
-      score += 0.55;
+      score += 0.9;
       reasons.push('Matching street address');
     }
 
-    const candCity = (c.project_address_city || '').trim().toLowerCase();
-    const candState = (c.project_address_state || '').trim().toUpperCase();
-    if (
-      normCity &&
-      candCity &&
-      normCity === candCity &&
-      (!normState || !candState || normState === candState)
-    ) {
-      score += 0.1;
-      reasons.push(`Same city (${c.project_address_city})`);
-    }
-
-    const contractDue = normalizeDueDateDay(c.bid_due_date);
-    let contractDueMatched = false;
-    if (inDue && contractDue && inDue === contractDue) {
-      contractDueMatched = true;
-      score += 0.16;
-      reasons.push(`Same due date (${inDue})`);
-    }
-
-    // Score child Contractor ITBs on this Contract and find which specific GC bid fits best
+    // Check child Contractor ITBs on this Contract for address/name matching;
+    // contact/GC/email signals only pick which contractor bid inside an already-matched Contract
     const cBids = bidsByContract.get(c.id) || [];
     let bestContractorScore = 0;
     let bestBid: ContractorBidOption | null = null;
-    let bestBidReasons: string[] = [];
     let childAddrConflict = false;
 
     for (const bid of cBids) {
@@ -654,7 +634,7 @@ export async function findMatchingContracts(
         childAddrConflict = true;
       } else if (bEval.addrStatus === 'match' && !addrMatched) {
         addrMatched = true;
-        score += 0.55;
+        score += 0.9;
         reasons.push('Matching street address');
       }
       if (bEval.projectScore > bestProjScore) {
@@ -666,7 +646,6 @@ export async function findMatchingContracts(
       if (bEval.contractorOnlyScore > bestContractorScore) {
         bestContractorScore = bEval.contractorOnlyScore;
         bestBid = bid;
-        bestBidReasons = bEval.reasons;
       }
     }
 
@@ -684,16 +663,7 @@ export async function findMatchingContracts(
 
     if (bestProjScore > 0 && bestProjReason) {
       score += bestProjScore;
-      reasons.unshift(bestProjReason);
-    }
-
-    if (bestContractorScore > 0) {
-      score += contractDueMatched
-        ? Math.max(0, bestContractorScore - 0.08)
-        : bestContractorScore;
-      for (const r of bestBidReasons) {
-        if (!reasons.includes(r)) reasons.push(r);
-      }
+      reasons.push(bestProjReason);
     }
 
     if (score >= threshold) {
@@ -780,12 +750,23 @@ export async function allocateContractBidNumber(
     .eq('id', contractId)
     .single();
   const base = contract?.contract_number || (await allocateNextContractNumber(supabase));
-  const { count } = await supabase
+  const { data: existingRows } = await supabase
     .from('bid_requests')
-    .select('id', { count: 'exact', head: true })
-    .eq('contract_id', contractId)
+    .select('bid_number')
+    .or(`contract_id.eq.${contractId},bid_number.like.${base}-%`)
     .not('bid_number', 'is', null);
-  return `${base}-${(count || 0) + 1}`;
+
+  let maxSuffix = 0;
+  const escapedBase = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const suffixRe = new RegExp(`^${escapedBase}-(\\d+)$`);
+  for (const row of existingRows || []) {
+    const m = (row.bid_number || '').match(suffixRe);
+    if (m) {
+      const n = Number(m[1]);
+      if (n > maxSuffix) maxSuffix = n;
+    }
+  }
+  return `${base}-${maxSuffix + 1}`;
 }
 
 export async function createContractRecord(

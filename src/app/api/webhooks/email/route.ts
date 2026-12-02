@@ -564,7 +564,7 @@ export async function POST(request: NextRequest) {
     const isSameGcDuplicate = duplicateEvaluation.isDuplicate && !isMultiGcSibling;
 
     let generatedBidNumber: string | null = null;
-    if (ai.sticker === 'ITB' && !isSameGcDuplicate) {
+    if (ai.sticker === 'ITB' && !isSameGcDuplicate && hasHighConfidenceLabel) {
       const normalizedDue = normalizeDateToYyyyMmDd(ai.bidDueDate || payload.bidDueDate);
       const dueIso = normalizedDue ? new Date(`${normalizedDue}T17:00:00Z`).toISOString() : null;
 
@@ -586,7 +586,7 @@ export async function POST(request: NextRequest) {
           triageStatus = needsCalendarManagerReview ? triageStatus : 'assigned';
           estimatorStatus = 'assigned';
         }
-      } else if (!contractId && hasHighConfidenceLabel) {
+      } else if (!contractId) {
         const createdContract = await createContractRecord(supabase, {
           projectName: effectiveProjectName || 'Untitled Project',
           street: ai.projectAddressStreet || null,
@@ -613,9 +613,6 @@ export async function POST(request: NextRequest) {
         } else {
           generatedBidNumber = await allocateContractBidNumber(supabase, contractId);
         }
-      } else {
-        const { data: nextNum } = await supabase.rpc('get_next_bid_number');
-        generatedBidNumber = nextNum ? `${nextNum}-1` : null;
       }
     }
 

@@ -135,10 +135,11 @@ export function calculateOverlap(
 }
 
 /**
- * Finds the best matching active bid for a given Addendum/RFI/Won/Lost candidate.
- * Requires a solid anchor on Address OR Job/Project Name (or thread/job code);
- * sender email, due date, and GC company corroborate and disambiguate contractors,
- * never forcing an auto-match across unrelated projects (especially on bidding platforms).
+ * Finds the best matching active bid for a non-ITB email (Addendum, Date Reminder, Won, Lost).
+ * Matches ONLY on:
+ *   1. Matching address first (conflicting addresses reject)
+ *   2. Matching job/project name second
+ * No other features (contact, phone, email domain, GC, due date, etc.) are considered.
  */
 export function findBestBidMatchForAddendum(
   addendum: AddendumCandidate,
@@ -147,7 +148,6 @@ export function findBestBidMatchForAddendum(
   const addProject = extractProjectCandidate(addendum.email_subject, addendum.project_name);
   const addNormTitle = normalizeProjectTitle(addendum.project_name || addendum.email_subject);
   const addTokens = tokenize(`${addProject} ${addNormTitle}`);
-  const addJobCode = cleanString(addendum.job_code).toLowerCase();
 
   let bestMatch: ActiveBidCandidate | null = null;
   let highestScore = 0;
@@ -157,7 +157,7 @@ export function findBestBidMatchForAddendum(
     let score = 0;
     const reasons: string[] = [];
 
-    // Hard check: if BOTH list concrete street addresses and they conflict, never match!
+    // 1. Matching Address FIRST (if both list concrete street addresses and they conflict, never match)
     const addrStatus = doAddressesMatchOrConflict(
       {
         street: addendum.project_address_street,
@@ -174,38 +174,16 @@ export function findBestBidMatchForAddendum(
       continue;
     }
 
-    let hasThreadAnchor = false;
-    let hasJobCodeAnchor = false;
     let hasAddressAnchor = false;
     let hasProjectNameAnchor = false;
 
-    // 1. Shared duplicate group (highest fidelity thread match)
-    if (
-      addendum.duplicate_group_id &&
-      itb.duplicate_group_id &&
-      addendum.duplicate_group_id === itb.duplicate_group_id
-    ) {
-      hasThreadAnchor = true;
-      score += 1.0;
-      reasons.push('Shared duplicate group');
-    }
-
-    // 2. Exact Job Code Match
-    const itbJobCode = cleanString(itb.job_code).toLowerCase();
-    if (addJobCode && itbJobCode && addJobCode === itbJobCode && addJobCode.length >= 3) {
-      hasJobCodeAnchor = true;
-      score += 0.9;
-      reasons.push(`Job Code: ${itbJobCode}`);
-    }
-
-    // 3. Matching Street Address
     if (addrStatus === 'match') {
       hasAddressAnchor = true;
-      score += 0.55;
+      score += 0.9;
       reasons.push('Matching street address');
     }
 
-    // 4. Project / Job Name Match (normalized, containment, or distinctive keyword overlap)
+    // 2. Matching Job / Project Name SECOND
     const itbProject = extractProjectCandidate(itb.email_subject, itb.project_name);
     const itbNormTitle = normalizeProjectTitle(itb.project_name || itb.email_subject);
     const itbTokens = tokenize(`${itbProject} ${itbNormTitle}`);
@@ -242,71 +220,17 @@ export function findBestBidMatchForAddendum(
         reasons.push(`Keyword match: [${shared.join(', ')}]`);
       } else if (count === 1 && jaccard >= 0.5 && (shared[0]?.length || 0) >= 8) {
         hasProjectNameAnchor = true;
-        score += 0.6;
+        score += 0.65;
         reasons.push(`Distinctive project keyword: [${shared[0]}]`);
       } else if (count >= 1 && hasAddressAnchor) {
-        score += 0.25;
+        score += 0.1;
         reasons.push(`Supporting keyword: [${shared.join(', ')}]`);
       }
     }
 
-    // If both emails clearly specify different project names with 0 shared distinctive keywords (and no address/thread anchor), reject
-    if (
-      !hasThreadAnchor &&
-      !hasJobCodeAnchor &&
-      !hasAddressAnchor &&
-      !hasProjectNameAnchor
-    ) {
+    // Require matching address OR matching job/project name (no other features considered)
+    if (!hasAddressAnchor && !hasProjectNameAnchor) {
       continue;
-    }
-
-    // 5. Corroborating signals (only count after a solid project/address anchor is established)
-    const addNormGc = normalizeCompanyName(addendum.client_company);
-    const itbNormGc = normalizeCompanyName(itb.client_company);
-    if (addNormGc.length >= 3 && itbNormGc.length >= 3) {
-      if (addNormGc === itbNormGc) {
-        score += 0.18;
-        reasons.push(`Same GC: ${itb.client_company}`);
-      } else if (addNormGc.includes(itbNormGc) || itbNormGc.includes(addNormGc)) {
-        score += 0.12;
-        reasons.push(`Similar GC: ${itb.client_company}`);
-      }
-    }
-
-    const addPhone = normalizePhoneDigits(addendum.client_phone);
-    const itbPhone = normalizePhoneDigits(itb.client_phone);
-    if (addPhone && itbPhone && addPhone === itbPhone) {
-      score += 0.2;
-      reasons.push(`Matching phone: ${itb.client_phone}`);
-    }
-
-    const addEmail = cleanString(addendum.sender_email).toLowerCase();
-    const itbEmail = cleanString(itb.sender_email).toLowerCase();
-    if (
-      !isPlatformOrAutomatedSender(addEmail) &&
-      !isPlatformOrAutomatedSender(itbEmail) &&
-      addEmail === itbEmail
-    ) {
-      score += 0.22;
-      reasons.push(`Matching sender email`);
-    }
-
-    const addContact = normalizePersonName(addendum.client_name || addendum.sender_name);
-    const itbContact = normalizePersonName(itb.client_name || itb.sender_name);
-    if (
-      addContact.length >= 4 &&
-      itbContact.length >= 4 &&
-      (addContact === itbContact || addContact.includes(itbContact) || itbContact.includes(addContact))
-    ) {
-      score += 0.12;
-      reasons.push(`Matching contact: ${itb.client_name || itb.sender_name}`);
-    }
-
-    const addDue = normalizeDueDateDay(addendum.bid_due_date);
-    const itbDue = normalizeDueDateDay(itb.bid_due_date);
-    if (addDue && itbDue && addDue === itbDue) {
-      score += 0.15;
-      reasons.push(`Same bid due date (${addDue})`);
     }
 
     if (score >= 0.65 && score > highestScore) {

@@ -25,6 +25,7 @@ import {
   Wand2,
   Building2,
   Unlink,
+  Copy,
 } from 'lucide-react';
 import EmailDocumentViewer from '@/components/EmailDocumentViewer';
 import { formatFriendlyDate, getEstimatorColor, normalizeDateToYyyyMmDd } from '@/lib/date-utils';
@@ -51,6 +52,7 @@ interface ReviewEmailItem {
   contractProjectName: string | null;
   contractStatus: string | null;
   bidNumber: string | null;
+  isFlaggedDuplicate: boolean;
   matchedBidId: string | null;
   matchedBidNumber: string | null;
   matchConfidence: number | null;
@@ -147,6 +149,7 @@ function mapRawBidToReviewItem(r: any): ReviewEmailItem {
     contractProjectName: r.contract?.project_name || null,
     contractStatus: r.contract?.status || null,
     bidNumber: r.bid_number || null,
+    isFlaggedDuplicate: Boolean(r.is_flagged_duplicate),
     matchedBidId: r.matched_bid_id || null,
     matchedBidNumber: r.matched_bid_number || null,
     matchConfidence:
@@ -848,24 +851,75 @@ export default function CleanBidReviewWorkspace({
       const res = await fetch(`/api/bid-requests/${selectedItem.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contractId: targetContractId }),
+        body: JSON.stringify({
+          contractId: targetContractId,
+          ...(draftCategory === 'ITB' ? { newSticker: 'ITB' } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast(`Failed to link contract: ${data.error || 'Error'}`);
+        showToast(`Failed to link contract: ${data.details || data.error || 'Error'}`);
         return;
       }
       const updatedItem = mapRawBidToReviewItem(data.bidRequest);
       const cached = detailCacheRef.current.get(selectedItem.id);
       const merged = { ...(cached ? { ...updatedItem, ...cached } : updatedItem), contractId: targetContractId };
       setItems((prev) => prev.map((it) => (it.id === selectedItem.id ? merged : it)));
+      setDraftMatchedContractId(targetContractId);
+      setDraftMatchedBidNumber(data.bidRequest?.matched_bid_number || '');
+      setIsChangingContract(false);
       if (data.bidRequest?.raw_payload?.assigned_estimator_name && !draftEstimator) {
         setDraftEstimator(data.bidRequest.raw_payload.assigned_estimator_name);
       }
       setContractSearchQuery('');
       setContractSearchResults([]);
       await refreshContractContext(merged);
-      showToast(`Linked as ${data.bidRequest?.bid_number || 'Contract Bid'}`);
+      if (data.bidRequest?.bid_number) {
+        showToast(`Linked to Contract as ${data.bidRequest.bid_number}`);
+      } else if (data.bidRequest?.matched_bid_number) {
+        showToast(
+          `Linked to Contract — same contractor as ${data.bidRequest.matched_bid_number} (flagged duplicate)`
+        );
+      } else {
+        showToast('Linked to Contract.');
+      }
+    } catch (err: any) {
+      showToast(`Error: ${err.message || 'Network error'}`);
+    } finally {
+      setIsLinkingContract(false);
+    }
+  };
+
+  const handleDismissAsDuplicate = async () => {
+    if (!selectedItem) return;
+    setIsLinkingContract(true);
+    try {
+      const res = await fetch(`/api/bid-requests/${selectedItem.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ moveToDuplicates: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(`Failed to dismiss duplicate: ${data.details || data.error || 'Error'}`);
+        return;
+      }
+
+      const nextItem =
+        currentIndex >= 0 && currentIndex < filteredItems.length - 1
+          ? filteredItems[currentIndex + 1]
+          : currentIndex > 0
+          ? filteredItems[currentIndex - 1]
+          : null;
+
+      setItems((prev) => prev.filter((it) => it.id !== selectedItem.id));
+      if (view === 'queue') {
+        setQueueCount((c) => Math.max(0, c - 1));
+      } else {
+        setApprovedCount((c) => Math.max(0, c - 1));
+      }
+      setSelectedId(nextItem ? nextItem.id : null);
+      showToast('Discarded as duplicate and archived.');
     } catch (err: any) {
       showToast(`Error: ${err.message || 'Network error'}`);
     } finally {
@@ -1442,6 +1496,17 @@ export default function CleanBidReviewWorkspace({
 
                 <button
                   type="button"
+                  onClick={handleDismissAsDuplicate}
+                  disabled={isSaving || isConfirming || isLinkingContract}
+                  className="px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                  title="Discard this email as a duplicate and archive it"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Discard Duplicate</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => handleSaveOrConfirm(false)}
                   disabled={isSaving || isConfirming}
                   className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
@@ -1620,16 +1685,44 @@ export default function CleanBidReviewWorkspace({
                           </span>
                         )}
                       </div>
-                      {linkedContract && (
+                      {linkedContract && !isChangingContract && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={handleDismissAsDuplicate}
+                            disabled={isLinkingContract}
+                            className="px-2 py-0.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[11px] font-semibold text-amber-900 disabled:opacity-50"
+                            title="Discard this email as a duplicate"
+                          >
+                            Discard Duplicate
+                          </button>
+                          <button
+                            type="button"
+                            onClick={openContractSwitcher}
+                            disabled={isLinkingContract}
+                            className="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 disabled:opacity-50"
+                          >
+                            Change Contract
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleUnlinkContract}
+                            disabled={isLinkingContract}
+                            className="text-[11px] text-slate-500 hover:text-rose-600 inline-flex items-center gap-1"
+                            title="Unlink this email from its current Contract"
+                          >
+                            <Unlink className="w-3 h-3" />
+                            <span>Unlink</span>
+                          </button>
+                        </div>
+                      )}
+                      {isChangingContract && linkedContract && (
                         <button
                           type="button"
-                          onClick={handleUnlinkContract}
-                          disabled={isLinkingContract}
-                          className="text-[11px] text-slate-500 hover:text-rose-600 inline-flex items-center gap-1"
-                          title="Unlink this email from its current Contract"
+                          onClick={() => setIsChangingContract(false)}
+                          className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline"
                         >
-                          <Unlink className="w-3 h-3" />
-                          <span>Unlink</span>
+                          Cancel (Keep Current)
                         </button>
                       )}
                     </div>
@@ -1639,8 +1732,28 @@ export default function CleanBidReviewWorkspace({
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
                         <span>Loading Contract bids...</span>
                       </div>
-                    ) : linkedContract ? (
+                    ) : linkedContract && !isChangingContract ? (
                       <div className="space-y-2.5">
+                        {(selectedItem.isFlaggedDuplicate ||
+                          (!selectedItem.bidNumber && selectedItem.matchedBidNumber)) && (
+                          <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                            <span>
+                              Flagged as duplicate
+                              {selectedItem.matchedBidNumber
+                                ? ` of ${selectedItem.matchedBidNumber}`
+                                : ' on this Contract'}
+                              . Link to a different Contract or dismiss as duplicate.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleDismissAsDuplicate}
+                              disabled={isLinkingContract}
+                              className="px-2.5 py-1 rounded bg-amber-900 hover:bg-amber-800 text-white text-[11px] font-semibold shrink-0 disabled:opacity-50"
+                            >
+                              Dismiss as Duplicate
+                            </button>
+                          </div>
+                        )}
                         <div className="rounded-lg border border-blue-100 bg-blue-50/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div>
                             <span className="font-bold text-slate-900">{linkedContract.project_name}</span>
@@ -1783,36 +1896,47 @@ export default function CleanBidReviewWorkspace({
                             type="text"
                             value={contractSearchQuery}
                             onChange={(e) => setContractSearchQuery(e.target.value)}
-                            placeholder="Search existing Contracts by BID-26-XXXX, project name, street, or city..."
+                            placeholder="Search existing Contracts by BID-26-XXXX, project name, GC, street, or city..."
                             className="w-full h-8 pl-8 pr-3 rounded-md border border-slate-300 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                           />
                           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
-                          {contractSearchResults.length > 0 && (
-                            <div className="mt-1 border border-slate-200 rounded-lg bg-white shadow-sm divide-y divide-slate-100 max-h-44 overflow-y-auto">
-                              {contractSearchResults.map((c: any) => (
-                                <button
-                                  key={c.id}
-                                  type="button"
-                                  onClick={() => handleLinkToContract(c.id)}
-                                  disabled={isLinkingContract}
-                                  className="w-full text-left px-3 py-2 hover:bg-blue-50 text-xs flex items-center justify-between gap-2"
-                                >
-                                  <div className="min-w-0">
-                                    <span className="font-mono font-bold text-blue-700 mr-2">
-                                      {c.contract_number}
-                                    </span>
-                                    <span className="font-semibold text-slate-900">{c.project_name}</span>
-                                    {c.contractors?.length > 0 && (
-                                      <span className="text-[11px] text-slate-500 ml-2">
-                                        ({c.contractors.join(', ')})
+                          {!contractSearchQuery && browseContracts.length === 0 && !loadingBrowseContracts && (
+                            <button
+                              type="button"
+                              onClick={openContractSwitcher}
+                              className="mt-1.5 text-[11px] font-semibold text-blue-700 hover:underline"
+                            >
+                              Browse all recent active Contracts →
+                            </button>
+                          )}
+                          {(contractSearchResults.length > 0 || browseContracts.length > 0) && (
+                            <div className="mt-1 border border-slate-200 rounded-lg bg-white shadow-sm divide-y divide-slate-100 max-h-48 overflow-y-auto">
+                              {(contractSearchResults.length > 0 ? contractSearchResults : browseContracts).map(
+                                (c: any) => (
+                                  <button
+                                    key={c.id}
+                                    type="button"
+                                    onClick={() => handleLinkToContract(c.id)}
+                                    disabled={isLinkingContract}
+                                    className="w-full text-left px-3 py-2 hover:bg-blue-50 text-xs flex items-center justify-between gap-2 disabled:opacity-50"
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="font-mono font-bold text-blue-700 mr-2">
+                                        {c.contract_number}
                                       </span>
-                                    )}
-                                  </div>
-                                  <span className="text-[11px] font-semibold text-blue-700 shrink-0">
-                                    Link →
-                                  </span>
-                                </button>
-                              ))}
+                                      <span className="font-semibold text-slate-900">{c.project_name}</span>
+                                      {c.contractors?.length > 0 && (
+                                        <span className="text-[11px] text-slate-500 ml-2">
+                                          ({c.contractors.join(', ')})
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="text-[11px] font-semibold text-blue-700 shrink-0">
+                                      {isLinkingContract ? 'Linking...' : 'Link Contract →'}
+                                    </span>
+                                  </button>
+                                )
+                              )}
                             </div>
                           )}
                         </div>
