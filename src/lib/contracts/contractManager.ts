@@ -33,12 +33,131 @@ export function normalizeStreet(raw?: string | null): string {
 
 export function normalizeCompanyName(raw?: string | null): string {
   if (!raw) return '';
+  // Strip dots/spaces between initials (e.g. "L. J." -> "lj", "James G. Davis" -> "jamesgdavis")
   return raw
     .toLowerCase()
-    .replace(/\b(inc|llc|corp|corporation|co|company|construction|contracting|builders|group|gc)\b\.?/g, '')
-    .replace(/[^a-z0-9]/g, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(/\b([a-z])\.\s*(?=[a-z]\b)/g, '$1')
+    .replace(/\./g, '')
+    .replace(/\b(inc|llc|corp|corporation|co|company|construction|contracting|builders|services|group|gc)\b/g, ' ')
+    .replace(/[^a-z0-9]/g, '')
     .trim();
+}
+
+const GENERIC_COMPANY_NAMES = new Set([
+  '',
+  'estimating',
+  'bids',
+  'admin',
+  'unknown',
+  'unknowncontractor',
+  'unknowngc',
+  'directclient',
+  'partitionplus',
+]);
+
+const PORTAL_OR_FREE_DOMAINS =
+  /(buildingconnected|procore|procoretech|smartbid|reproconnect|downtobid|buildr|buildertrend|tradetapp|pipelinesuite|gmail\.com|yahoo\.com|hotmail\.com|outlook\.com|calendar-manager\.local)/i;
+
+/**
+ * Canonical contractor identity key so multiple emails from the same GC
+ * (e.g. BuildingConnected + direct Outlook email) resolve to ONE contractor slot.
+ * Always prioritizes normalized company name first before corporate email domain.
+ */
+export function getContractorIdentityKey(row: {
+  client_company?: string | null;
+  sender_email?: string | null;
+  sender_name?: string | null;
+  id?: string | null;
+}): string {
+  const normCompany = normalizeCompanyName(row.client_company);
+  if (normCompany.length >= 2 && !GENERIC_COMPANY_NAMES.has(normCompany)) {
+    return normCompany;
+  }
+
+  const dom = (row.sender_email || '').split('@')[1]?.toLowerCase() || '';
+  if (dom && !PORTAL_OR_FREE_DOMAINS.test(dom)) {
+    return dom.split('.')[0].replace(/[^a-z0-9]/g, '');
+  }
+
+  const normSender = normalizeCompanyName(row.sender_name);
+  if (normSender.length >= 2 && !GENERIC_COMPANY_NAMES.has(normSender)) {
+    return normSender;
+  }
+
+  return (row.sender_email || row.id || 'unknown').toLowerCase().trim();
+}
+
+/**
+ * Only human-confirmed ITBs or AI-classified ITBs with > 85% certainty qualify as
+ * valid Contractor Bids (Unlabeled <= 85% and Addenda/Reminders do NOT declare bids).
+ */
+export function isConfirmedItbRecord(r: {
+  email_intent?: string | null;
+  intent_confidence?: number | null;
+  is_human_labeled?: boolean | null;
+  human_label?: string | null;
+  raw_payload?: any;
+}): boolean {
+  const isHuman = Boolean(
+    r.is_human_labeled ||
+      r.raw_payload?.is_labeled === true ||
+      r.raw_payload?.human_verified === true
+  );
+  const rawHumanLabel =
+    r.human_label || r.raw_payload?.human_label || r.raw_payload?.custom_category;
+
+  if (isHuman && rawHumanLabel) {
+    return rawHumanLabel === 'ITB' || rawHumanLabel === 'invitation_to_bid';
+  }
+
+  const conf = typeof r.intent_confidence === 'number' ? r.intent_confidence : null;
+  return r.email_intent === 'invitation_to_bid' && conf !== null && conf > 0.85;
+}
+
+function getCorporateEmailDomain(email?: string | null): string | null {
+  const dom = (email || '').split('@')[1]?.toLowerCase().trim() || '';
+  if (!dom || PORTAL_OR_FREE_DOMAINS.test(dom)) return null;
+  return dom;
+}
+
+/**
+ * Checks if the target Contract already has a primary numbered Contractor Bid from the same GC.
+ */
+export async function findExistingContractorBidOnContract(
+  supabase: SupabaseClient,
+  contractId: string,
+  candidate: {
+    id?: string | null;
+    client_company?: string | null;
+    sender_email?: string | null;
+    sender_name?: string | null;
+  }
+): Promise<{ id: string; bid_number: string } | null> {
+  const targetKey = getContractorIdentityKey(candidate);
+  const targetDomain = getCorporateEmailDomain(candidate.sender_email);
+  if (!targetKey && !targetDomain) return null;
+
+  const { data: existingBids } = await supabase
+    .from('bid_requests')
+    .select(
+      'id, bid_number, client_company, sender_email, sender_name, email_intent, intent_confidence, is_human_labeled, human_label, raw_payload'
+    )
+    .eq('contract_id', contractId)
+    .not('bid_number', 'is', null)
+    .order('bid_number', { ascending: true });
+
+  for (const b of existingBids || []) {
+    if (candidate.id && b.id === candidate.id) continue;
+    if (!b.bid_number || !isConfirmedItbRecord(b)) continue;
+    const candDomain = getCorporateEmailDomain(b.sender_email);
+    if (
+      (targetDomain && candDomain && targetDomain === candDomain) ||
+      (targetKey && getContractorIdentityKey(b) === targetKey)
+    ) {
+      return { id: b.id, bid_number: b.bid_number };
+    }
+  }
+  return null;
 }
 
 function projectTokens(normalized: string): Set<string> {
@@ -92,6 +211,7 @@ export async function findMatchingContracts(
     .select(
       'id, contract_number, project_name, project_address_street, project_address_city, project_address_state, project_address_zip, assigned_estimator_name, bid_due_date, status'
     )
+    .neq('status', 'archived')
     .order('created_at', { ascending: false })
     .limit(400);
 
@@ -297,13 +417,13 @@ export async function syncContractSummary(supabase: SupabaseClient, contractId: 
   const { data: bids } = await supabase
     .from('bid_requests')
     .select(
-      'id, email_intent, bid_due_date, raw_payload, assigned_estimator_id, estimator_status, google_drive_folder_url, project_address_street, project_address_city, project_address_state, project_address_zip, scope_summary'
+      'id, email_intent, intent_confidence, is_human_labeled, human_label, bid_due_date, raw_payload, assigned_estimator_id, estimator_status, google_drive_folder_url, project_address_street, project_address_city, project_address_state, project_address_zip, scope_summary'
     )
     .eq('contract_id', contractId);
 
   if (!bids || bids.length === 0) return;
 
-  const itbBids = bids.filter((b: any) => b.email_intent === 'invitation_to_bid');
+  const itbBids = bids.filter((b: any) => isConfirmedItbRecord(b));
   const pool = itbBids.length > 0 ? itbBids : bids;
 
   // Compute nearest upcoming due date (or latest if all in past)
@@ -397,26 +517,42 @@ export async function attachBidToContract(
 
   const { data: bid } = await supabase
     .from('bid_requests')
-    .select('id, bid_number, email_intent, client_company, assigned_estimator_id, raw_payload, google_drive_folder_url, triage_status, estimator_status')
+    .select(
+      'id, bid_number, email_intent, intent_confidence, is_human_labeled, human_label, client_company, sender_email, sender_name, assigned_estimator_id, raw_payload, google_drive_folder_url, triage_status, estimator_status'
+    )
     .eq('id', opts.bidId)
     .single();
 
   if (!bid) throw new Error('Bid request not found');
 
-  const isItb = opts.isItb ?? bid.email_intent === 'invitation_to_bid';
+  const isItb = opts.isItb ?? isConfirmedItbRecord(bid);
   const updates: Record<string, any> = {
     contract_id: contract.id,
   };
 
   if (isItb) {
-    const alreadyMatchesContract =
-      bid.bid_number &&
-      contract.contract_number &&
-      bid.bid_number.startsWith(`${contract.contract_number}-`);
-    if (!alreadyMatchesContract || opts.forceNewBidNumber) {
-      updates.bid_number = await allocateContractBidNumber(supabase, contract.id);
+    // Check if the same contractor already has a numbered bid slot on this Contract
+    const existingSameGc = await findExistingContractorBidOnContract(supabase, contract.id, bid);
+    if (existingSameGc) {
+      updates.bid_number = null;
+      updates.matched_bid_id = existingSameGc.id;
+      updates.matched_bid_number = existingSameGc.bid_number;
+      updates.is_flagged_duplicate = true;
+    } else {
+      const alreadyMatchesContract =
+        bid.bid_number &&
+        contract.contract_number &&
+        bid.bid_number.startsWith(`${contract.contract_number}-`);
+      if (!alreadyMatchesContract || opts.forceNewBidNumber) {
+        updates.bid_number = await allocateContractBidNumber(supabase, contract.id);
+      }
+      updates.is_flagged_duplicate = false;
+      updates.matched_bid_id = null;
+      updates.matched_bid_number = null;
     }
-    updates.is_flagged_duplicate = false;
+  } else {
+    // Unlabeled (<= 85%) or non-ITB updates never declare a Contractor Bid number
+    updates.bid_number = null;
   }
 
   // Inherit Contract estimator & Drive folder if bid lacks them

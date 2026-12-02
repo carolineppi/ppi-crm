@@ -5,6 +5,9 @@ import {
   allocateContractBidNumber,
   attachBidToContract,
   createContractRecord,
+  findExistingContractorBidOnContract,
+  findMatchingContracts,
+  isConfirmedItbRecord,
   resolveContractWinLoss,
   syncContractSummary,
 } from '@/lib/contracts/contractManager';
@@ -358,37 +361,89 @@ export async function PATCH(
         updates.estimator_status = body.assignedEstimator ? 'assigned' : 'unassigned';
 
         // Ensure internal Contract & Contractor Bid Number exist (`BID-YY-XXXX` + `-N`)
-        if (!currentRecord.contract_id && !body.contractId && !body.unlinkContract) {
-          const newContract = await createContractRecord(supabase, {
-            projectName:
-              updates.project_name ||
-              currentRecord.project_name ||
-              currentRecord.email_subject ||
-              'Untitled Project',
-            street: updates.project_address_street ?? currentRecord.project_address_street,
-            city: updates.project_address_city ?? currentRecord.project_address_city,
-            state: updates.project_address_state ?? currentRecord.project_address_state,
-            zip: updates.project_address_zip ?? currentRecord.project_address_zip,
-            scopeSummary: updates.scope_summary ?? currentRecord.scope_summary,
-            bidDueDate: updates.bid_due_date ?? currentRecord.bid_due_date,
-            bidDueTime:
-              updates.raw_payload?.bid_due_time ?? currentRecord.raw_payload?.bid_due_time ?? null,
-            assignedEstimatorName:
-              updates.raw_payload?.assigned_estimator_name ??
-              currentRecord.raw_payload?.assigned_estimator_name ??
-              null,
-            googleDriveFolderUrl:
-              updates.google_drive_folder_url ?? currentRecord.google_drive_folder_url,
-            preferredContractNumber: currentRecord.bid_number || null,
+        let targetItbContractId: string | null =
+          currentRecord.contract_id || (!body.unlinkContract ? body.contractId || null : null);
+
+        if (!targetItbContractId && !body.unlinkContract) {
+          const resolvedName =
+            updates.project_name ||
+            currentRecord.project_name ||
+            currentRecord.email_subject ||
+            'Untitled Project';
+          const resolvedStreet = updates.project_address_street ?? currentRecord.project_address_street;
+          const resolvedCity = updates.project_address_city ?? currentRecord.project_address_city;
+          const resolvedState = updates.project_address_state ?? currentRecord.project_address_state;
+
+          // Match an existing Contract for the same building/project before creating a new one
+          const matchedContracts = await findMatchingContracts(supabase, {
+            projectName: resolvedName,
+            street: resolvedStreet,
+            city: resolvedCity,
+            state: resolvedState,
+            limit: 1,
           });
-          updates.contract_id = newContract.id;
-          updates.bid_number = await allocateContractBidNumber(supabase, newContract.id);
-        } else if (currentRecord.contract_id && !currentRecord.bid_number) {
-          updates.bid_number = await allocateContractBidNumber(
+
+          if (matchedContracts.length > 0 && matchedContracts[0].score >= 0.7) {
+            targetItbContractId = matchedContracts[0].id;
+            if (
+              matchedContracts[0].assigned_estimator_name &&
+              !body.assignedEstimator &&
+              !currentRecord.raw_payload?.assigned_estimator_name
+            ) {
+              updates.triage_status = 'assigned';
+              updates.estimator_status = 'assigned';
+              updates.raw_payload = {
+                ...(updates.raw_payload || currentRecord.raw_payload),
+                assigned_estimator_name: matchedContracts[0].assigned_estimator_name,
+              };
+            }
+          } else {
+            const newContract = await createContractRecord(supabase, {
+              projectName: resolvedName,
+              street: resolvedStreet,
+              city: resolvedCity,
+              state: resolvedState,
+              zip: updates.project_address_zip ?? currentRecord.project_address_zip,
+              scopeSummary: updates.scope_summary ?? currentRecord.scope_summary,
+              bidDueDate: updates.bid_due_date ?? currentRecord.bid_due_date,
+              bidDueTime:
+                updates.raw_payload?.bid_due_time ?? currentRecord.raw_payload?.bid_due_time ?? null,
+              assignedEstimatorName:
+                updates.raw_payload?.assigned_estimator_name ??
+                currentRecord.raw_payload?.assigned_estimator_name ??
+                null,
+              googleDriveFolderUrl:
+                updates.google_drive_folder_url ?? currentRecord.google_drive_folder_url,
+              preferredContractNumber: currentRecord.bid_number || null,
+            });
+            targetItbContractId = newContract.id;
+          }
+          updates.contract_id = targetItbContractId;
+        }
+
+        if (targetItbContractId && !currentRecord.bid_number) {
+          const existingSameGc = await findExistingContractorBidOnContract(
             supabase,
-            currentRecord.contract_id
+            targetItbContractId,
+            {
+              id: currentRecord.id,
+              client_company: updates.client_company ?? currentRecord.client_company,
+              sender_email: currentRecord.sender_email,
+              sender_name: currentRecord.sender_name,
+            }
           );
-        } else if (!currentRecord.bid_number) {
+          if (existingSameGc) {
+            updates.bid_number = null;
+            updates.matched_bid_id = existingSameGc.id;
+            updates.matched_bid_number = existingSameGc.bid_number;
+            updates.is_flagged_duplicate = true;
+          } else {
+            updates.bid_number = await allocateContractBidNumber(
+              supabase,
+              targetItbContractId
+            );
+          }
+        } else if (!targetItbContractId && !currentRecord.bid_number) {
           const { data: nextNum } = await supabase.rpc('get_next_bid_number');
           updates.bid_number = nextNum ? `${nextNum}-1` : currentRecord.bid_number;
         }
@@ -436,6 +491,7 @@ export async function PATCH(
         updates.email_intent = 'date_reminder';
         updates.filter_status = 'inbox';
         updates.triage_status = 'ready_for_assignment';
+        updates.bid_number = null;
       } else if (sticker === 'Won' || sticker === 'Contractor Awarded') {
         // CASE D: Reclassified to Won
         updates.email_intent = 'bid_won';
@@ -506,6 +562,7 @@ export async function PATCH(
         updates.email_intent = 'general_inquiry';
         updates.triage_status = 'ready_for_assignment';
         updates.filter_status = 'inbox';
+        updates.bid_number = null;
         updates.raw_payload = {
           ...(updates.raw_payload || currentRecord.raw_payload),
           is_labeled: true,
@@ -569,9 +626,7 @@ export async function PATCH(
     // 4b. Explicit Contract link on PATCH
     const previousContractId = currentRecord.contract_id || null;
     if (body.contractId && !body.unlinkContract && body.contractId !== previousContractId) {
-      const isItb =
-        updated.email_intent === 'invitation_to_bid' ||
-        body.newSticker === 'ITB';
+      const isItb = body.newSticker === 'ITB' || isConfirmedItbRecord(updated);
       await attachBidToContract(supabase, {
         bidId: id,
         contractId: body.contractId,

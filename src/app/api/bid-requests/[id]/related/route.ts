@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { isConfirmedItbRecord } from '@/lib/contracts/contractManager';
 
 function formatBytes(bytes?: number): string {
   if (!bytes || bytes === 0) return '0 B';
@@ -66,6 +67,10 @@ export async function GET(
       email_received_at,
       created_at,
       email_intent,
+      intent_confidence,
+      is_human_labeled,
+      human_label,
+      is_flagged_duplicate,
       scope_summary,
       ai_scope_summary:ai_analysis->>scopeSummary,
       ai_project_name:ai_analysis->>projectName,
@@ -265,7 +270,7 @@ export async function GET(
     }
 
     const contractorBids = records
-      .filter((r: any) => r.email_intent === 'invitation_to_bid' || Boolean(r.bid_number))
+      .filter((r: any) => !r.is_flagged_duplicate && isConfirmedItbRecord(r) && Boolean(r.bid_number))
       .map((r: any) => ({
         id: r.id,
         bidNumber: r.bid_number,

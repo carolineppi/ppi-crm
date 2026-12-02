@@ -5,6 +5,7 @@ import {
   attachBidToContract,
   createContractRecord,
   findMatchingContracts,
+  isConfirmedItbRecord,
 } from '@/lib/contracts/contractManager';
 
 export async function GET(request: NextRequest) {
@@ -29,6 +30,7 @@ export async function GET(request: NextRequest) {
     let query = supabase
       .from('contracts')
       .select('*')
+      .neq('status', 'archived')
       .order('bid_due_date', { ascending: true, nullsFirst: false })
       .order('created_at', { ascending: false })
       .limit(limit);
@@ -79,7 +81,7 @@ export async function GET(request: NextRequest) {
       supabase
         .from('bid_requests')
         .select(
-          'id, contract_id, bid_number, client_company, client_name, client_phone, sender_name, sender_email, email_subject, email_intent, email_received_at, bid_due_date, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, raw_payload'
+          'id, contract_id, bid_number, client_company, client_name, client_phone, sender_name, sender_email, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, bid_due_date, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, raw_payload'
         )
         .in('contract_id', contractIds)
         .order('bid_number', { ascending: true, nullsFirst: false })
@@ -109,8 +111,7 @@ export async function GET(request: NextRequest) {
     const enriched = rows.map((c: any) => {
       const allLinked = bidsByContract.get(c.id) || [];
       const contractorBids = allLinked.filter(
-        (b: any) =>
-          b.email_intent === 'invitation_to_bid' || Boolean(b.bid_number)
+        (b: any) => !b.is_flagged_duplicate && isConfirmedItbRecord(b) && Boolean(b.bid_number)
       );
       const updatesCount = allLinked.length - contractorBids.length;
       const attCount = allLinked.reduce(

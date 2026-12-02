@@ -15,6 +15,7 @@ import { findBestBidMatchForAddendum, extractProjectCandidate } from '@/lib/matc
 import {
   allocateContractBidNumber,
   createContractRecord,
+  findExistingContractorBidOnContract,
   findMatchingContracts,
   syncContractSummary,
 } from '@/lib/contracts/contractManager';
@@ -510,7 +511,18 @@ export async function POST(request: NextRequest) {
       }
 
       if (contractId) {
-        generatedBidNumber = await allocateContractBidNumber(supabase, contractId);
+        const existingSameGc = await findExistingContractorBidOnContract(supabase, contractId, {
+          client_company: effectiveClientCompany,
+          sender_email: effectiveSenderEmail,
+          sender_name: effectiveSenderName,
+        });
+        if (existingSameGc) {
+          generatedBidNumber = null;
+          matchedBidId = existingSameGc.id;
+          matchedBidNumber = existingSameGc.bid_number;
+        } else {
+          generatedBidNumber = await allocateContractBidNumber(supabase, contractId);
+        }
       } else {
         const { data: nextNum } = await supabase.rpc('get_next_bid_number');
         generatedBidNumber = nextNum ? `${nextNum}-1` : null;

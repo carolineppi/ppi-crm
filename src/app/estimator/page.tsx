@@ -207,7 +207,22 @@ export default function EstimatorWorkspacePage() {
               if (!cartsByGroupId[gk]) cartsByGroupId[gk] = [];
               cartsByGroupId[gk].push(...cartsByBidId[r.id]);
             }
-            if (r.email_intent === 'invitation_to_bid' || r.bid_number) {
+            const isConfirmedItb = (() => {
+              const isHuman = Boolean(
+                r.is_human_labeled ||
+                  r.raw_payload?.is_labeled === true ||
+                  r.raw_payload?.human_verified === true
+              );
+              const rawHumanLabel =
+                r.human_label || r.raw_payload?.human_label || r.raw_payload?.custom_category;
+              if (isHuman && rawHumanLabel) {
+                return rawHumanLabel === 'ITB' || rawHumanLabel === 'invitation_to_bid';
+              }
+              const conf = typeof r.intent_confidence === 'number' ? r.intent_confidence : null;
+              return r.email_intent === 'invitation_to_bid' && conf !== null && conf > 0.85;
+            })();
+
+            if (!r.is_flagged_duplicate && isConfirmedItb && r.bid_number) {
               if (!contractorBidsByGroup[gk]) contractorBidsByGroup[gk] = [];
               contractorBidsByGroup[gk].push({
                 id: r.id,

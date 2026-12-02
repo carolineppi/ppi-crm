@@ -762,6 +762,7 @@ export default function CleanBidReviewWorkspace({
         setItems((prev) =>
           prev.map((it) => (it.id === selectedItem.id ? mergedItem : it))
         );
+        await refreshContractContext(mergedItem);
         showToast(confirmApproval ? 'Approved updates saved.' : 'Changes saved.');
       }
     } catch (err: any) {
@@ -1371,7 +1372,7 @@ export default function CleanBidReviewWorkspace({
                       </div>
                     </div>
 
-                    {linkedContractorBids.length > 0 && (
+                    {linkedContractorBids.length > 0 ? (
                       <div className="border border-slate-200 rounded-lg overflow-hidden">
                         <div className="bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-600 border-b border-slate-200 flex items-center justify-between">
                           <span>Bidding Contractors on This Contract ({linkedContractorBids.length})</span>
@@ -1432,6 +1433,10 @@ export default function CleanBidReviewWorkspace({
                           })}
                         </div>
                       </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">
+                        No confirmed ITB contractor bids on this Contract yet (only confirmed ITBs &gt; 85% or manually labeled ITBs count as Contractor Bids).
+                      </p>
                     )}
                   </div>
                 ) : (

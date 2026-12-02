@@ -3,6 +3,7 @@ import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { requireApiAuth } from '@/lib/auth/rbac';
 import {
   attachBidToContract,
+  isConfirmedItbRecord,
   resolveContractWinLoss,
   syncContractSummary,
 } from '@/lib/contracts/contractManager';
@@ -69,7 +70,7 @@ export async function GET(
     }
 
     const contractorBids = allBids
-      .filter((b: any) => b.email_intent === 'invitation_to_bid' || Boolean(b.bid_number))
+      .filter((b: any) => !b.is_flagged_duplicate && isConfirmedItbRecord(b) && Boolean(b.bid_number))
       .map((b: any) => ({
         id: b.id,
         bidNumber: b.bid_number,
