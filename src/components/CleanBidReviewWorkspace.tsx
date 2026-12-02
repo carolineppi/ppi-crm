@@ -93,7 +93,11 @@ function mapRawBidToReviewItem(r: any): ReviewEmailItem {
       r.raw_payload?.human_verified === true
   );
 
-  let sticker = 'ITB';
+  const aiConfidenceNum =
+    typeof r.intent_confidence === 'number' ? r.intent_confidence : null;
+
+  // Threshold rule: AI-predicted items without > 85% certainty remain unlabeled for user review
+  let sticker = '';
   if (isHuman && rawHumanLabel) {
     if (
       rawHumanLabel === 'Addendum' ||
@@ -106,14 +110,14 @@ function mapRawBidToReviewItem(r: any): ReviewEmailItem {
     } else {
       sticker = rawHumanLabel;
     }
-  } else {
+  } else if (r.email_intent && aiConfidenceNum !== null && aiConfidenceNum > 0.85) {
     if (r.email_intent === 'addendum_update') sticker = 'Addendum / RFI';
     else if (r.email_intent === 'bid_won' || r.email_intent === 'contractor_awarded') sticker = 'Won';
     else if (r.email_intent === 'date_reminder') sticker = 'Date Reminder';
     else if (r.email_intent === 'bid_lost') sticker = 'Lost';
     else if (r.email_intent === 'spam_noise') sticker = 'Spam';
     else if (r.email_intent === 'general_inquiry') sticker = 'General';
-    else sticker = 'ITB';
+    else if (r.email_intent === 'invitation_to_bid') sticker = 'ITB';
   }
 
   const aiAnalysis = r.ai_analysis || r.raw_payload?.ai_analysis || {};
@@ -142,8 +146,8 @@ function mapRawBidToReviewItem(r: any): ReviewEmailItem {
     originalSenderName: r.original_sender_name || null,
     originalSenderEmail: r.original_sender_email || null,
     sticker,
-    aiIntent: r.email_intent || 'invitation_to_bid',
-    aiConfidence: typeof r.intent_confidence === 'number' ? r.intent_confidence : null,
+    aiIntent: r.email_intent || 'unlabeled',
+    aiConfidence: aiConfidenceNum,
     aiExplanation: r.intent_explanation || null,
     projectName: r.project_name || aiAnalysis?.projectName || '',
     clientCompany: r.client_company || aiAnalysis?.clientCompany || '',
@@ -347,7 +351,10 @@ export default function CleanBidReviewWorkspace({
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
-      if (categoryFilter !== 'ALL' && item.sticker !== categoryFilter) {
+      if (categoryFilter === 'UNLABELED' && item.sticker !== '') {
+        return false;
+      }
+      if (categoryFilter !== 'ALL' && categoryFilter !== 'UNLABELED' && item.sticker !== categoryFilter) {
         return false;
       }
       if (!q) return true;
@@ -448,7 +455,7 @@ export default function CleanBidReviewWorkspace({
   // Sync draft state whenever selectedItem changes
   useEffect(() => {
     if (!selectedItem) return;
-    setDraftCategory(selectedItem.sticker || 'ITB');
+    setDraftCategory(selectedItem.sticker || '');
     setDraftProjectName(selectedItem.projectName || '');
     setDraftClientCompany(selectedItem.clientCompany || '');
     setDraftClientName(selectedItem.clientName || '');
@@ -533,6 +540,10 @@ export default function CleanBidReviewWorkspace({
 
   const handleSaveOrConfirm = async (confirmApproval: boolean) => {
     if (!selectedItem) return;
+    if (confirmApproval && !draftCategory) {
+      showToast('Please select a label before confirming this email.');
+      return;
+    }
     if (confirmApproval) setIsConfirming(true);
     else setIsSaving(true);
 
@@ -541,7 +552,7 @@ export default function CleanBidReviewWorkspace({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          newSticker: draftCategory,
+          newSticker: draftCategory || undefined,
           projectName: draftProjectName,
           clientCompany: draftClientCompany,
           clientName: draftClientName,
@@ -702,6 +713,7 @@ export default function CleanBidReviewWorkspace({
             className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="ALL">All Labels</option>
+            <option value="UNLABELED">Unlabeled (≤ 85%)</option>
             {REVIEW_CATEGORIES.map((cat) => (
               <option key={cat} value={cat}>
                 {cat}
@@ -826,13 +838,22 @@ export default function CleanBidReviewWorkspace({
                     </p>
 
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span
-                        className={`px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase ${getStickerBadgeClass(
-                          item.sticker
-                        )}`}
-                      >
-                        {item.sticker}
-                      </span>
+                      {item.sticker ? (
+                        <span
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase ${getStickerBadgeClass(
+                            item.sticker
+                          )}`}
+                        >
+                          {item.sticker}
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded border border-dashed border-slate-300 bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                          Unlabeled
+                          {item.aiConfidence !== null
+                            ? ` (${Math.round(item.aiConfidence * 100)}%)`
+                            : ''}
+                        </span>
+                      )}
 
                       {item.platform && (
                         <span
@@ -995,6 +1016,11 @@ export default function CleanBidReviewWorkspace({
                         ? ` (${Math.round(selectedItem.aiConfidence * 100)}%)`
                         : ''}
                     </span>
+                    {!selectedItem.sticker && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-800">
+                        Needs Label (≤ 85% Certainty)
+                      </span>
+                    )}
                     {effectivePlatform && (
                       <span
                         className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${getPlatformBadgeClass(

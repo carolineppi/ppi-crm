@@ -226,18 +226,38 @@ export async function POST(request: NextRequest) {
       return s;
     };
 
-    const effectiveSticker = platformData.suggestedSticker || ml.sticker;
+    const hasDeterministicPlatformLabel = Boolean(
+      platformData.platform &&
+        platformData.suggestedSticker &&
+        platformData.reasoning &&
+        !platformData.reasoning.includes('correspondence') &&
+        !platformData.reasoning.includes('project notification')
+    );
+
     const canonicalMl = canonicalizeSticker(ml.sticker);
     const canonicalLlm = canonicalizeSticker(llm.sticker);
-    const mlLlmAgreed = platformData.platform
+    const mlLlmAgreed = hasDeterministicPlatformLabel
       ? true
       : Boolean(llm.agreesWithMl && canonicalMl === canonicalLlm);
-    const needsCalendarManagerReview = !mlLlmAgreed;
+
+    const rawAiCertainty = hasDeterministicPlatformLabel
+      ? 0.96
+      : mlLlmAgreed
+      ? Math.max(ml.confidence / 100, llm.confidence || 0)
+      : Math.min(ml.confidence / 100, llm.confidence || 0);
+
+    // Threshold rule: only auto-label if certainty is strictly higher than 85%
+    const hasHighConfidenceLabel = rawAiCertainty > 0.85;
+    const candidateSticker = platformData.suggestedSticker || ml.sticker;
+    const effectiveSticker = hasHighConfidenceLabel ? candidateSticker : 'Unlabeled';
+    const needsCalendarManagerReview = !mlLlmAgreed || !hasHighConfidenceLabel;
 
     const ai = {
       sticker: effectiveSticker,
-      confidence: platformData.platform ? 0.96 : ml.confidence / 100,
-      reasoning: platformData.platform && platformData.reasoning
+      confidence: rawAiCertainty,
+      reasoning: !hasHighConfidenceLabel
+        ? `LEFT UNLABELED — Certainty is ${Math.round(rawAiCertainty * 100)}% (must be > 85% to auto-label). Please select the correct label.`
+        : platformData.platform && platformData.reasoning
         ? `[${platformData.platform} Parser] ${platformData.reasoning}${llm.reasoning ? ` (${llm.reasoning})` : ''}`
         : mlLlmAgreed
         ? `ML (${ml.predictedClass} ${ml.confidence}%) confirmed by LLM: ${llm.reasoning}`
@@ -518,11 +538,13 @@ export async function POST(request: NextRequest) {
       match_status: matchedBidId ? (isAutoDispatched ? 'auto_matched' : 'confirmed') : 'pending',
       assigned_estimator_id: assignedEstimatorId,
 
-      // Intent & AI Extraction
-      email_intent: platformData.suggestedSticker
-        ? intentMap[platformData.suggestedSticker] || ml.intent || 'invitation_to_bid'
-        : ml.intent || intentMap[ai.sticker] || 'invitation_to_bid',
-      intent_confidence: platformData.platform ? 0.96 : ml.confidence / 100,
+      // Intent & AI Extraction (leave email_intent NULL if certainty is <= 85%)
+      email_intent: hasHighConfidenceLabel
+        ? (platformData.suggestedSticker
+            ? intentMap[platformData.suggestedSticker] || ml.intent || 'invitation_to_bid'
+            : ml.intent || intentMap[ai.sticker] || 'invitation_to_bid')
+        : null,
+      intent_confidence: rawAiCertainty,
       intent_explanation: ai.reasoning,
       is_human_labeled: false,
       human_label: null,
