@@ -14,6 +14,8 @@ import {
 
 interface UpdatePayload {
   contractId?: string | null;
+  matchedContractId?: string | null;
+  matchedBidId?: string | null;
   unlinkContract?: boolean;
   newSticker?: string;
   matchedBidNumber?: string | null;
@@ -260,40 +262,58 @@ export async function PATCH(
       }
     }
 
-    // 2g. Handle Manual Linking to an Existing Bid Number (Works for ITBs, Addendums, Awards, etc.)
+    // 2g. Handle Manual Linking to an Existing Bid Number or Matched Bid ID
+    const targetBidId = body.matchedBidId || null;
     const targetBidNum = body.linkToBidNumber || (body.newSticker !== 'ITB' ? body.matchedBidNumber : null);
-    if (targetBidNum && !body.unlinkFromGroup) {
-      const { data: parentBid } = await supabase
+    let resolvedParentBid: any = null;
+
+    if ((targetBidId || targetBidNum) && !body.unlinkFromGroup) {
+      let parentQuery = supabase
         .from('bid_requests')
-        .select('id, duplicate_group_id, bid_number, assigned_estimator_id, raw_payload')
-        .eq('bid_number', targetBidNum)
-        .maybeSingle();
+        .select('id, contract_id, duplicate_group_id, bid_number, assigned_estimator_id, raw_payload');
+      parentQuery = targetBidId
+        ? parentQuery.eq('id', targetBidId)
+        : parentQuery.eq('bid_number', targetBidNum);
+      const { data: parentBid } = await parentQuery.maybeSingle();
 
       if (parentBid) {
+        resolvedParentBid = parentBid;
         updates.matched_bid_id = parentBid.id;
         updates.matched_bid_number = parentBid.bid_number;
+        if (parentBid.contract_id && !body.unlinkContract) {
+          updates.contract_id = body.matchedContractId || parentBid.contract_id;
+        } else if (body.matchedContractId && !body.unlinkContract) {
+          updates.contract_id = body.matchedContractId;
+        }
         updates.duplicate_group_id = parentBid.duplicate_group_id;
         updates.duplicate_of_id = parentBid.id;
-        updates.is_flagged_duplicate = true;
+        if (body.newSticker === 'Addendum / RFI' || body.linkToBidNumber) {
+          updates.is_flagged_duplicate = true;
+          updates.duplicate_resolution = 'confirmed_duplicate';
+        }
         updates.match_status = 'confirmed';
-        updates.duplicate_resolution = 'confirmed_duplicate';
-        updates.match_reason = 'Manually linked to project folder by Calendar Manager';
+        updates.match_reason = updates.match_reason || 'Linked to bid by Calendar Manager';
 
         // Propagate estimator assignment from parent bid
         if (parentBid.assigned_estimator_id || parentBid.raw_payload?.assigned_estimator_name) {
-          updates.assigned_estimator_id = parentBid.assigned_estimator_id;
+          if (parentBid.assigned_estimator_id) {
+            updates.assigned_estimator_id = parentBid.assigned_estimator_id;
+          }
           updates.raw_payload = {
             ...(updates.raw_payload || currentRecord.raw_payload),
             assigned_estimator_name: parentBid.raw_payload?.assigned_estimator_name,
           };
           updates.triage_status = 'assigned';
         }
-      } else {
+      } else if (body.linkToBidNumber) {
         return NextResponse.json(
           { error: `Cannot link: Active project with Bid Number "${targetBidNum}" does not exist.` },
           { status: 400 }
         );
       }
+    } else if (body.matchedContractId && body.newSticker && body.newSticker !== 'ITB' && !body.unlinkContract) {
+      updates.contract_id = body.matchedContractId;
+      updates.match_status = 'confirmed';
     }
 
     // 2h. Handle Accepting Revised Due Date (e.g. from Addendum)
@@ -452,39 +472,39 @@ export async function PATCH(
         updates.email_intent = 'addendum_update';
         updates.filter_status = 'inbox';
         updates.triage_status = 'ready_for_assignment';
+        updates.bid_number = null;
 
-        if (body.matchedBidNumber) {
-          const { data: parentBid } = await supabase
-            .from('bid_requests')
-            .select('id, duplicate_group_id, bid_number, assigned_estimator_id, raw_payload')
-            .eq('bid_number', body.matchedBidNumber)
-            .maybeSingle();
-
-          if (parentBid) {
-            updates.matched_bid_id = parentBid.id;
-            updates.matched_bid_number = parentBid.bid_number;
-            updates.duplicate_group_id = parentBid.duplicate_group_id;
-            updates.duplicate_of_id = parentBid.id;
-            updates.is_flagged_duplicate = true;
-            updates.match_status = 'confirmed';
-            updates.match_reason = 'Linked to bid by Calendar Manager';
-            updates.bid_number = null;
-
-            // Inherit estimator assignment if parent bid is already assigned
-            if (parentBid.assigned_estimator_id || parentBid.raw_payload?.assigned_estimator_name) {
-              if (parentBid.assigned_estimator_id) {
-                updates.assigned_estimator_id = parentBid.assigned_estimator_id;
-              }
-              updates.estimator_status = 'assigned';
-              updates.triage_status = 'assigned';
-              updates.raw_payload = {
-                ...(updates.raw_payload || currentRecord.raw_payload),
-                assigned_estimator_name: parentBid.raw_payload?.assigned_estimator_name,
-                auto_dispatched: true,
-                auto_dispatched_at: new Date().toISOString(),
-              };
-            }
+        const parentBid = resolvedParentBid;
+        if (parentBid) {
+          updates.matched_bid_id = parentBid.id;
+          updates.matched_bid_number = parentBid.bid_number;
+          if (parentBid.contract_id || body.matchedContractId) {
+            updates.contract_id = body.matchedContractId || parentBid.contract_id;
           }
+          updates.duplicate_group_id = parentBid.duplicate_group_id;
+          updates.duplicate_of_id = parentBid.id;
+          updates.is_flagged_duplicate = true;
+          updates.match_status = 'confirmed';
+          updates.match_reason = 'Linked to bid by Calendar Manager';
+
+          // Inherit estimator assignment if parent bid is already assigned
+          if (parentBid.assigned_estimator_id || parentBid.raw_payload?.assigned_estimator_name) {
+            if (parentBid.assigned_estimator_id) {
+              updates.assigned_estimator_id = parentBid.assigned_estimator_id;
+            }
+            updates.estimator_status = 'assigned';
+            updates.triage_status = 'assigned';
+            updates.raw_payload = {
+              ...(updates.raw_payload || currentRecord.raw_payload),
+              assigned_estimator_name: parentBid.raw_payload?.assigned_estimator_name,
+              auto_dispatched: true,
+              auto_dispatched_at: new Date().toISOString(),
+            };
+          }
+        } else if (body.matchedContractId) {
+          updates.contract_id = body.matchedContractId;
+          updates.match_status = 'confirmed';
+          updates.match_reason = 'Linked to Contract by Calendar Manager';
         }
       } else if (sticker === 'Date Reminder') {
         // CASE C: Reclassified to Date Reminder
@@ -492,62 +512,80 @@ export async function PATCH(
         updates.filter_status = 'inbox';
         updates.triage_status = 'ready_for_assignment';
         updates.bid_number = null;
+
+        const parentBid = resolvedParentBid;
+        if (parentBid) {
+          updates.matched_bid_id = parentBid.id;
+          updates.matched_bid_number = parentBid.bid_number;
+          if (parentBid.contract_id || body.matchedContractId) {
+            updates.contract_id = body.matchedContractId || parentBid.contract_id;
+          }
+          updates.duplicate_group_id = parentBid.duplicate_group_id;
+          updates.match_status = 'confirmed';
+          updates.match_reason = 'Date reminder linked to bid by Calendar Manager';
+          if (parentBid.assigned_estimator_id || parentBid.raw_payload?.assigned_estimator_name) {
+            if (parentBid.assigned_estimator_id) {
+              updates.assigned_estimator_id = parentBid.assigned_estimator_id;
+            }
+            updates.estimator_status = 'assigned';
+            updates.triage_status = 'assigned';
+          }
+        } else if (body.matchedContractId) {
+          updates.contract_id = body.matchedContractId;
+          updates.match_status = 'confirmed';
+        }
       } else if (sticker === 'Won' || sticker === 'Contractor Awarded') {
-        // CASE D: Reclassified to Won
+        // CASE D: Reclassified/Confirmed as Won
         updates.email_intent = 'bid_won';
         updates.estimator_status = 'won';
         updates.priority = 'urgent';
         updates.triage_status = 'assigned';
         updates.filter_status = 'inbox';
+        updates.bid_number = null;
 
-        if (body.matchedBidNumber) {
-          const { data: parentBid } = await supabase
+        const parentBid = resolvedParentBid;
+        if (parentBid) {
+          updates.matched_bid_id = parentBid.id;
+          updates.matched_bid_number = parentBid.bid_number;
+          updates.contract_id = body.matchedContractId || parentBid.contract_id || currentRecord.contract_id || null;
+          updates.duplicate_group_id = parentBid.duplicate_group_id;
+          updates.duplicate_of_id = parentBid.id;
+          updates.match_status = 'confirmed';
+          updates.match_reason = 'Won bid confirmed by Calendar Manager';
+
+          // Mark winning contractor bid as won
+          await supabase
             .from('bid_requests')
-            .select('id, duplicate_group_id, bid_number')
-            .eq('bid_number', body.matchedBidNumber)
-            .maybeSingle();
-
-          if (parentBid) {
-            updates.matched_bid_id = parentBid.id;
-            updates.matched_bid_number = parentBid.bid_number;
-            updates.duplicate_group_id = parentBid.duplicate_group_id;
-            updates.duplicate_of_id = parentBid.id;
-            updates.match_status = 'confirmed';
-            updates.match_reason = 'Award manually linked to bid by Calendar Manager';
-            updates.bid_number = null;
-
-            // Also mark parent bid as won
-            await supabase
-              .from('bid_requests')
-              .update({ estimator_status: 'won', priority: 'urgent' })
-              .eq('id', parentBid.id);
-          }
+            .update({ estimator_status: 'won', priority: 'urgent' })
+            .eq('id', parentBid.id);
+        } else if (body.matchedContractId) {
+          updates.contract_id = body.matchedContractId;
+          updates.match_status = 'confirmed';
         }
       } else if (sticker === 'Lost') {
-        // CASE E: Reclassified to Lost
+        // CASE E: Reclassified/Confirmed as Lost (Contract stays open until ALL contractor bids are Lost)
         updates.email_intent = 'bid_lost';
         updates.estimator_status = 'lost';
         updates.triage_status = 'archived';
+        updates.bid_number = null;
 
-        if (body.matchedBidNumber) {
-          const { data: parentBid } = await supabase
+        const parentBid = resolvedParentBid;
+        if (parentBid) {
+          updates.matched_bid_id = parentBid.id;
+          updates.matched_bid_number = parentBid.bid_number;
+          updates.contract_id = body.matchedContractId || parentBid.contract_id || currentRecord.contract_id || null;
+          updates.duplicate_group_id = parentBid.duplicate_group_id;
+          updates.match_status = 'confirmed';
+          updates.match_reason = 'Lost bid confirmed by Calendar Manager';
+
+          // Mark ONLY the attributed contractor bid as lost
+          await supabase
             .from('bid_requests')
-            .select('id, bid_number')
-            .eq('bid_number', body.matchedBidNumber)
-            .maybeSingle();
-
-          if (parentBid) {
-            updates.matched_bid_id = parentBid.id;
-            updates.matched_bid_number = parentBid.bid_number;
-            updates.match_status = 'confirmed';
-            updates.bid_number = null;
-
-            // Mark parent as lost
-            await supabase
-              .from('bid_requests')
-              .update({ estimator_status: 'lost' })
-              .eq('id', parentBid.id);
-          }
+            .update({ estimator_status: 'lost' })
+            .eq('id', parentBid.id);
+        } else if (body.matchedContractId) {
+          updates.contract_id = body.matchedContractId;
+          updates.match_status = 'confirmed';
         }
       } else if (sticker === 'Spam') {
         // CASE F: Reclassified to Spam
@@ -640,9 +678,14 @@ export async function PATCH(
       if (reFetched) updated = reFetched;
     }
 
-    // 5. Cascade Estimator Assignment across the Contract and linked Addendums / Sibling Bids
+    // 5. Cascade Estimator Assignment across the Contract and linked Addendums / Sibling Bids (ITB records only, or explicit non-empty estimator assignment)
     const activeContractId = updated.contract_id || null;
-    if (body.assignedEstimator !== undefined && activeContractId) {
+    const isItbRecordForCascade = body.newSticker === 'ITB' || (!body.newSticker && isConfirmedItbRecord(updated));
+    const shouldCascadeEstimator =
+      body.assignedEstimator !== undefined &&
+      (isItbRecordForCascade || Boolean(body.assignedEstimator));
+
+    if (shouldCascadeEstimator && activeContractId) {
       const estName =
         body.assignedEstimator &&
         body.assignedEstimator !== 'Not Bidding' &&
@@ -660,7 +703,7 @@ export async function PATCH(
     }
 
     if (
-      body.assignedEstimator !== undefined &&
+      shouldCascadeEstimator &&
       (activeContractId || currentRecord.bid_number || currentRecord.duplicate_group_id)
     ) {
       try {
@@ -709,20 +752,40 @@ export async function PATCH(
     }
 
     let createdJobResult: { job: any; created: boolean } | null = null;
-    if (body.estimatorStatus === 'won') {
+    const isWonConfirmation =
+      body.estimatorStatus === 'won' ||
+      ((body.newSticker === 'Won' || body.newSticker === 'Contractor Awarded') &&
+        Boolean(body.confirmCalendarReview || resolvedParentBid || body.matchedContractId));
+
+    if (isWonConfirmation) {
       try {
-        createdJobResult = await createOrSyncJobFromBid(supabase, updated, {
+        let winningBidRow = updated;
+        if (resolvedParentBid?.id && resolvedParentBid.id !== updated.id) {
+          const { data: fetchedParent } = await supabase
+            .from('bid_requests')
+            .select('*')
+            .eq('id', resolvedParentBid.id)
+            .maybeSingle();
+          if (fetchedParent) {
+            winningBidRow = fetchedParent;
+          }
+        }
+
+        createdJobResult = await createOrSyncJobFromBid(supabase, winningBidRow, {
           ...(body.jobOverrides || {}),
           wonConfirmedBy:
             body.wonConfirmedBy ??
             body.jobOverrides?.wonConfirmedBy ??
+            winningBidRow.raw_payload?.assigned_estimator_name ??
             updated.raw_payload?.assigned_estimator_name ??
-            'Estimator',
+            'Calendar Manager',
         });
-        if (updated.contract_id) {
+
+        const winContractId = winningBidRow.contract_id || updated.contract_id || body.matchedContractId || null;
+        if (winContractId) {
           await resolveContractWinLoss(supabase, {
-            contractId: updated.contract_id,
-            winningBidId: updated.id,
+            contractId: winContractId,
+            winningBidId: winningBidRow.id,
             jobId: createdJobResult?.job?.id || null,
             quoteAmount:
               createdJobResult?.job?.quote_amount ?? body.jobOverrides?.quoteAmount ?? null,

@@ -17,6 +17,7 @@ import {
   createContractRecord,
   findExistingContractorBidOnContract,
   findMatchingContracts,
+  resolveContractWinLoss,
   syncContractSummary,
 } from '@/lib/contracts/contractManager';
 import type { EmailAttachmentPayload } from '@/types/bid-request';
@@ -348,36 +349,56 @@ export async function POST(request: NextRequest) {
         assignedEstimatorName = matchedBidRecord.raw_payload?.assigned_estimator_name || null;
         isAutoDispatched = Boolean(assignedEstimatorName || assignedEstimatorId);
 
-        // If Won or Lost, update the parent bid's estimator_status
-        if (ai.sticker === 'Won') {
-          await supabase
-            .from('bid_requests')
-            .update({ estimator_status: 'won', priority: 'urgent' })
-            .eq('id', matchedBidRecord.id);
-        } else if (ai.sticker === 'Lost') {
-          await supabase
-            .from('bid_requests')
-            .update({ estimator_status: 'lost' })
-            .eq('id', matchedBidRecord.id);
+        // Only auto-apply Won/Lost status transitions when high-confidence & not flagged for review
+        if (hasHighConfidenceLabel && !needsCalendarManagerReview) {
+          if (ai.sticker === 'Won' || ai.sticker === 'Contractor Awarded') {
+            if (contractId) {
+              await resolveContractWinLoss(supabase, {
+                contractId,
+                winningBidId: matchedBidRecord.id,
+              });
+            } else {
+              await supabase
+                .from('bid_requests')
+                .update({ estimator_status: 'won', priority: 'urgent' })
+                .eq('id', matchedBidRecord.id);
+            }
+          } else if (ai.sticker === 'Lost') {
+            await supabase
+              .from('bid_requests')
+              .update({ estimator_status: 'lost' })
+              .eq('id', matchedBidRecord.id);
+          }
         }
       }
-    } else if (ai.sticker === 'Addendum / RFI') {
-      // Algorithmic multi-tier match against all active ITBs
+    } else if (ai.sticker !== 'ITB' && ai.sticker !== 'Spam') {
+      // Algorithmic multi-signal match (project name, contractor, contact name, phone, address, due date)
       const { data: allActiveBids } = await supabase
         .from('bid_requests')
         .select(
-          'id, contract_id, bid_number, email_subject, project_name, job_code, client_company, duplicate_group_id, assigned_estimator_id, raw_payload'
+          'id, contract_id, bid_number, email_subject, project_name, job_code, client_company, client_name, client_phone, sender_email, sender_name, bid_due_date, project_address_street, project_address_city, project_address_state, duplicate_group_id, assigned_estimator_id, raw_payload'
         )
         .not('bid_number', 'is', null);
+
+      const normalizedDueInput = normalizeDateToYyyyMmDd(ai.bidDueDate || payload.bidDueDate);
 
       if (allActiveBids && allActiveBids.length > 0) {
         const candidateBids = allActiveBids.map((b: any) => ({
           id: b.id,
+          contract_id: b.contract_id || null,
           bid_number: b.bid_number,
           email_subject: b.email_subject,
           project_name: b.project_name,
           job_code: b.job_code,
           client_company: b.client_company,
+          client_name: b.client_name,
+          client_phone: b.client_phone,
+          sender_email: b.sender_email,
+          sender_name: b.sender_name,
+          bid_due_date: b.bid_due_date,
+          project_address_street: b.project_address_street,
+          project_address_city: b.project_address_city,
+          project_address_state: b.project_address_state,
           duplicate_group_id: b.duplicate_group_id,
           assigned_estimator_id: b.assigned_estimator_id,
           assigned_estimator_name: b.raw_payload?.assigned_estimator_name || null,
@@ -390,6 +411,14 @@ export async function POST(request: NextRequest) {
             project_name: effectiveProjectName,
             job_code: effectiveJobCode,
             client_company: effectiveClientCompany,
+            client_name: ai.clientName || effectiveSenderName,
+            client_phone: ai.clientPhone,
+            sender_name: effectiveSenderName,
+            sender_email: effectiveSenderEmail,
+            bid_due_date: normalizedDueInput,
+            project_address_street: ai.projectAddressStreet,
+            project_address_city: ai.projectAddressCity,
+            project_address_state: ai.projectAddressState,
           },
           candidateBids
         );
@@ -398,13 +427,73 @@ export async function POST(request: NextRequest) {
           matchedBidNumber = match.matchedBidNumber;
           matchedBidId = match.matchedBidId;
           const matchedRow = allActiveBids.find((b: any) => b.id === match.matchedBidId);
-          contractId = matchedRow?.contract_id || null;
+          contractId = match.contractId || matchedRow?.contract_id || null;
           matchConfidence = match.score;
           matchReason = match.reasons.join(', ');
           targetGroupId = match.targetGroupId || null;
           assignedEstimatorId = match.assignedEstimatorId || null;
           assignedEstimatorName = match.assignedEstimatorName || null;
           isAutoDispatched = match.isAutoDispatched;
+        }
+      }
+
+      // Secondary Contract + Contractor Bid suggestion when multi-signal matching identifies the Contract
+      if (!contractId) {
+        const suggestedContracts = await findMatchingContracts(supabase, {
+          projectName: effectiveProjectName,
+          subject: ai.originalSubject || payload.subject,
+          street: ai.projectAddressStreet,
+          city: ai.projectAddressCity,
+          state: ai.projectAddressState,
+          clientCompany: effectiveClientCompany,
+          contactName: ai.clientName || effectiveSenderName,
+          contactPhone: ai.clientPhone,
+          senderEmail: effectiveSenderEmail,
+          bidDueDate: normalizedDueInput,
+          minScore: 0.45,
+          limit: 1,
+        });
+
+        if (suggestedContracts.length > 0) {
+          const bestContract = suggestedContracts[0];
+          contractId = bestContract.id;
+          matchConfidence = bestContract.score;
+          matchReason = bestContract.reasons.join(', ');
+          if (bestContract.suggestedBidId && bestContract.suggestedBidNumber) {
+            matchedBidId = bestContract.suggestedBidId;
+            matchedBidNumber = bestContract.suggestedBidNumber;
+          }
+          if (bestContract.assigned_estimator_name && !assignedEstimatorName) {
+            assignedEstimatorName = bestContract.assigned_estimator_name;
+            isAutoDispatched = true;
+          }
+        }
+      }
+
+      // Auto-apply high-confidence Won/Lost state transition onto the matched contractor bid
+      if (
+        matchedBidId &&
+        hasHighConfidenceLabel &&
+        !needsCalendarManagerReview &&
+        matchConfidence >= 0.7
+      ) {
+        if (ai.sticker === 'Won' || ai.sticker === 'Contractor Awarded') {
+          if (contractId) {
+            await resolveContractWinLoss(supabase, {
+              contractId,
+              winningBidId: matchedBidId,
+            });
+          } else {
+            await supabase
+              .from('bid_requests')
+              .update({ estimator_status: 'won', priority: 'urgent' })
+              .eq('id', matchedBidId);
+          }
+        } else if (ai.sticker === 'Lost') {
+          await supabase
+            .from('bid_requests')
+            .update({ estimator_status: 'lost' })
+            .eq('id', matchedBidId);
         }
       }
     }

@@ -51,7 +51,9 @@ interface ReviewEmailItem {
   contractProjectName: string | null;
   contractStatus: string | null;
   bidNumber: string | null;
+  matchedBidId: string | null;
   matchedBidNumber: string | null;
+  matchConfidence: number | null;
   matchReason: string | null;
   subject: string;
   senderEmail: string;
@@ -145,7 +147,10 @@ function mapRawBidToReviewItem(r: any): ReviewEmailItem {
     contractProjectName: r.contract?.project_name || null,
     contractStatus: r.contract?.status || null,
     bidNumber: r.bid_number || null,
+    matchedBidId: r.matched_bid_id || null,
     matchedBidNumber: r.matched_bid_number || null,
+    matchConfidence:
+      typeof r.match_confidence === 'number' ? r.match_confidence : null,
     matchReason: r.match_reason || null,
     subject: r.email_subject || '(No Subject)',
     senderEmail: r.sender_email || '',
@@ -280,6 +285,9 @@ export default function CleanBidReviewWorkspace({
   const [draftDriveUrl, setDraftDriveUrl] = useState('');
   const [draftScopeSummary, setDraftScopeSummary] = useState('');
   const [draftMatchedBidNumber, setDraftMatchedBidNumber] = useState('');
+  const [draftMatchedBidId, setDraftMatchedBidId] = useState<string | null>(null);
+  const [draftMatchedContractId, setDraftMatchedContractId] = useState<string | null>(null);
+  const [draftContractObj, setDraftContractObj] = useState<any | null>(null);
 
   // Contract linking & sibling contractor bids state
   const [linkedContract, setLinkedContract] = useState<any | null>(null);
@@ -486,6 +494,61 @@ export default function CleanBidReviewWorkspace({
     }
   };
 
+  const normalizeContractorChoices = useCallback((rawList: any[]) => {
+    return (rawList || [])
+      .map((cb: any) => ({
+        id: cb.id,
+        bidNumber: cb.bidNumber || cb.bid_number || '',
+        clientCompany:
+          cb.clientCompany ||
+          cb.client_company ||
+          cb.clientName ||
+          cb.client_name ||
+          'Unknown Contractor',
+        clientName: cb.clientName || cb.client_name || '',
+        estimatorStatus: cb.estimatorStatus || cb.estimator_status || 'unassigned',
+      }))
+      .filter((cb) => cb.id && cb.bidNumber);
+  }, []);
+
+  const pickSuggestedBidForContract = useCallback(
+    (rawBids: any[], item: ReviewEmailItem | null, suggestedBidId?: string | null) => {
+      const choices = normalizeContractorChoices(rawBids);
+      if (choices.length === 0) return null;
+      if (item?.matchedBidId) {
+        const byId = choices.find((c) => c.id === item.matchedBidId);
+        if (byId) return byId;
+      }
+      if (item?.matchedBidNumber) {
+        const byNum = choices.find((c) => c.bidNumber === item.matchedBidNumber);
+        if (byNum) return byNum;
+      }
+      if (suggestedBidId) {
+        const bySug = choices.find((c) => c.id === suggestedBidId);
+        if (bySug) return bySug;
+      }
+      if (item) {
+        const gc = (item.clientCompany || '').toLowerCase().trim();
+        const contact = (item.originalSenderName || item.senderName || '').toLowerCase().trim();
+        if (gc.length >= 3) {
+          const byGc = choices.find((c) => {
+            const cGc = c.clientCompany.toLowerCase();
+            return cGc === gc || cGc.includes(gc) || gc.includes(cGc);
+          });
+          if (byGc) return byGc;
+        }
+        if (contact.length >= 4) {
+          const byContact = choices.find((c) =>
+            c.clientName.toLowerCase().includes(contact)
+          );
+          if (byContact) return byContact;
+        }
+      }
+      return choices.length === 1 ? choices[0] : choices[0];
+    },
+    [normalizeContractorChoices]
+  );
+
   // Sync draft state whenever selectedItem changes
   useEffect(() => {
     if (!selectedItem) return;
@@ -504,6 +567,9 @@ export default function CleanBidReviewWorkspace({
     setDraftDriveUrl(selectedItem.googleDriveFolderUrl || '');
     setDraftScopeSummary(selectedItem.scopeSummary || '');
     setDraftMatchedBidNumber(selectedItem.matchedBidNumber || '');
+    setDraftMatchedBidId(selectedItem.matchedBidId || null);
+    setDraftMatchedContractId(selectedItem.contractId || null);
+    setDraftContractObj(null);
   }, [selectedItem?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Lazy-fetch full email HTML/Text & attachments when selecting an email
@@ -543,49 +609,114 @@ export default function CleanBidReviewWorkspace({
   }, [selectedItem]);
 
   // Fetch linked Contract + Contractor Bids, or suggested matching Contracts
-  const refreshContractContext = useCallback(async (item: ReviewEmailItem | null) => {
-    if (!item) {
-      setLinkedContract(null);
-      setLinkedContractorBids([]);
-      setContractSuggestions([]);
-      return;
-    }
-
-    if (item.contractId) {
-      setLoadingContract(true);
-      try {
-        const res = await fetch(`/api/contracts/${item.contractId}`);
-        const data = await res.json();
-        if (res.ok && data?.contract) {
-          setLinkedContract(data.contract);
-          setLinkedContractorBids(Array.isArray(data.contractorBids) ? data.contractorBids : []);
-        }
-      } catch {
-        // ignore
-      } finally {
-        setLoadingContract(false);
-      }
-      setContractSuggestions([]);
-    } else {
-      setLinkedContract(null);
-      setLinkedContractorBids([]);
-      const params = new URLSearchParams();
-      if (item.projectName) params.set('projectName', item.projectName);
-      if (item.street) params.set('street', item.street);
-      if (item.city) params.set('city', item.city);
-      if (item.state) params.set('state', item.state);
-      if (params.toString()) {
-        fetch(`/api/contracts/suggest?${params.toString()}`)
-          .then((r) => r.json())
-          .then((d) => {
-            setContractSuggestions(Array.isArray(d?.suggestions) ? d.suggestions : []);
-          })
-          .catch(() => setContractSuggestions([]));
-      } else {
+  const refreshContractContext = useCallback(
+    async (item: ReviewEmailItem | null) => {
+      if (!item) {
+        setLinkedContract(null);
+        setLinkedContractorBids([]);
         setContractSuggestions([]);
+        setDraftContractObj(null);
+        return;
       }
-    }
-  }, []);
+
+      if (item.contractId) {
+        setLoadingContract(true);
+        try {
+          const res = await fetch(`/api/contracts/${item.contractId}`);
+          const data = await res.json();
+          if (res.ok && data?.contract) {
+            const cBids = Array.isArray(data.contractorBids) ? data.contractorBids : [];
+            setLinkedContract(data.contract);
+            setLinkedContractorBids(cBids);
+            setDraftContractObj({ ...data.contract, contractorBids: cBids });
+            setDraftMatchedContractId(data.contract.id);
+            const picked = pickSuggestedBidForContract(cBids, item, null);
+            if (picked) {
+              setDraftMatchedBidId((prev) => prev || picked.id);
+              setDraftMatchedBidNumber((prev) => prev || picked.bidNumber);
+            }
+          }
+        } catch {
+          // ignore
+        } finally {
+          setLoadingContract(false);
+        }
+        setContractSuggestions([]);
+      } else {
+        setLinkedContract(null);
+        setLinkedContractorBids([]);
+        const params = new URLSearchParams();
+        if (item.projectName) params.set('projectName', item.projectName);
+        if (item.subject) params.set('subject', item.subject);
+        if (item.street) params.set('street', item.street);
+        if (item.city) params.set('city', item.city);
+        if (item.state) params.set('state', item.state);
+        if (item.clientCompany) params.set('clientCompany', item.clientCompany);
+        if (item.clientName || item.originalSenderName || item.senderName) {
+          params.set(
+            'contactName',
+            item.clientName || item.originalSenderName || item.senderName
+          );
+        }
+        if (item.clientPhone) params.set('contactPhone', item.clientPhone);
+        if (item.originalSenderEmail || item.senderEmail) {
+          params.set('senderEmail', item.originalSenderEmail || item.senderEmail);
+        }
+        if (item.bidDueDate) params.set('bidDueDate', item.bidDueDate);
+        params.set('minScore', '0.35');
+
+        if (params.toString()) {
+          fetch(`/api/contracts/suggest?${params.toString()}`)
+            .then((r) => r.json())
+            .then((d) => {
+              const list = Array.isArray(d?.suggestions) ? d.suggestions : [];
+              setContractSuggestions(list);
+              if (list.length > 0 && item.sticker !== 'ITB') {
+                const top = list[0];
+                setDraftMatchedContractId((prev) => prev || top.id);
+                setDraftContractObj((prev: any) => prev || top);
+                const picked = pickSuggestedBidForContract(
+                  top.contractorBids || [],
+                  item,
+                  top.suggestedBidId
+                );
+                if (picked) {
+                  setDraftMatchedBidId((prev) => prev || picked.id);
+                  setDraftMatchedBidNumber((prev) => prev || picked.bidNumber);
+                }
+              }
+            })
+            .catch(() => setContractSuggestions([]));
+        } else {
+          setContractSuggestions([]);
+        }
+      }
+    },
+    [pickSuggestedBidForContract]
+  );
+
+  const handleSelectDraftContract = useCallback(
+    (contractCandidate: any) => {
+      if (!contractCandidate) return;
+      setDraftMatchedContractId(contractCandidate.id);
+      setDraftContractObj(contractCandidate);
+      setContractSearchQuery('');
+      setContractSearchResults([]);
+      const picked = pickSuggestedBidForContract(
+        contractCandidate.contractorBids || [],
+        selectedItem,
+        contractCandidate.suggestedBidId
+      );
+      if (picked) {
+        setDraftMatchedBidId(picked.id);
+        setDraftMatchedBidNumber(picked.bidNumber);
+      } else {
+        setDraftMatchedBidId(null);
+        setDraftMatchedBidNumber('');
+      }
+    },
+    [pickSuggestedBidForContract, selectedItem]
+  );
 
   useEffect(() => {
     setContractSearchQuery('');
@@ -701,37 +832,85 @@ export default function CleanBidReviewWorkspace({
     }
   };
 
+  useEffect(() => {
+    if (
+      draftCategory &&
+      draftCategory !== 'ITB' &&
+      draftCategory !== 'Spam' &&
+      !draftMatchedContractId &&
+      contractSuggestions.length > 0
+    ) {
+      handleSelectDraftContract(contractSuggestions[0]);
+    }
+  }, [draftCategory, draftMatchedContractId, contractSuggestions, handleSelectDraftContract]);
+
   const handleSaveOrConfirm = async (confirmApproval: boolean) => {
     if (!selectedItem) return;
     if (confirmApproval && !draftCategory) {
       showToast('Please select a label before confirming this email.');
       return;
     }
+
+    const activeChoices = normalizeContractorChoices(
+      draftContractObj?.contractorBids || linkedContractorBids
+    );
+    if (
+      confirmApproval &&
+      (draftCategory === 'Won' || draftCategory === 'Lost') &&
+      draftMatchedContractId &&
+      activeChoices.length > 0 &&
+      !draftMatchedBidId &&
+      !draftMatchedBidNumber.trim()
+    ) {
+      showToast(`Please select which contractor bid ${draftCategory.toLowerCase()} from the dropdown.`);
+      return;
+    }
+
     if (confirmApproval) setIsConfirming(true);
     else setIsSaving(true);
+
+    const requestPayload =
+      draftCategory === 'ITB'
+        ? {
+            newSticker: draftCategory || undefined,
+            projectName: draftProjectName,
+            clientCompany: draftClientCompany,
+            clientName: draftClientName,
+            clientPhone: draftClientPhone,
+            projectAddressStreet: draftStreet,
+            projectAddressCity: draftCity,
+            projectAddressState: draftState,
+            projectAddressZip: draftZip,
+            bidDueDate: draftDueDate || null,
+            bidDueTime: draftDueTime || null,
+            assignedEstimator: draftEstimator || null,
+            googleDriveFolderUrl: draftDriveUrl || null,
+            scopeSummary: draftScopeSummary,
+            matchedBidNumber: draftMatchedBidNumber.trim() || null,
+            confirmCalendarReview: confirmApproval || undefined,
+          }
+        : {
+            newSticker: draftCategory || undefined,
+            matchedContractId: draftMatchedContractId || null,
+            matchedBidId: draftMatchedBidId || null,
+            matchedBidNumber: draftMatchedBidNumber.trim() || null,
+            ...(draftCategory === 'Addendum / RFI' || draftCategory === 'Date Reminder'
+              ? {
+                  bidDueDate: draftDueDate || null,
+                  bidDueTime: draftDueTime || null,
+                  scopeSummary: draftScopeSummary,
+                }
+              : draftCategory === 'General'
+              ? { scopeSummary: draftScopeSummary }
+              : {}),
+            confirmCalendarReview: confirmApproval || undefined,
+          };
 
     try {
       const res = await fetch(`/api/bid-requests/${selectedItem.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          newSticker: draftCategory || undefined,
-          projectName: draftProjectName,
-          clientCompany: draftClientCompany,
-          clientName: draftClientName,
-          clientPhone: draftClientPhone,
-          projectAddressStreet: draftStreet,
-          projectAddressCity: draftCity,
-          projectAddressState: draftState,
-          projectAddressZip: draftZip,
-          bidDueDate: draftDueDate || null,
-          bidDueTime: draftDueTime || null,
-          assignedEstimator: draftEstimator || null,
-          googleDriveFolderUrl: draftDriveUrl || null,
-          scopeSummary: draftScopeSummary,
-          matchedBidNumber: draftMatchedBidNumber.trim() || null,
-          confirmCalendarReview: confirmApproval || undefined,
-        }),
+        body: JSON.stringify(requestPayload),
       });
 
       const data = await res.json();
@@ -1311,424 +1490,773 @@ export default function CleanBidReviewWorkspace({
                 </div>
               </div>
 
-              {/* 2. Contract & Multi-GC Bids Panel */}
-              <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Building2 className="w-4 h-4 text-blue-600" />
-                    <h3 className="text-xs font-bold text-slate-900">
-                      Contract &amp; Linked Contractor Bids
-                    </h3>
-                    {linkedContract?.contract_number && (
-                      <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
-                        {linkedContract.contract_number}
-                      </span>
-                    )}
-                    {selectedItem.bidNumber && (
-                      <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                        Bid: {selectedItem.bidNumber}
-                      </span>
-                    )}
-                  </div>
-                  {linkedContract && (
-                    <button
-                      type="button"
-                      onClick={handleUnlinkContract}
-                      disabled={isLinkingContract}
-                      className="text-[11px] text-slate-500 hover:text-rose-600 inline-flex items-center gap-1"
-                      title="Unlink this email from its current Contract"
-                    >
-                      <Unlink className="w-3 h-3" />
-                      <span>Unlink</span>
-                    </button>
-                  )}
-                </div>
-
-                {loadingContract ? (
-                  <div className="text-xs text-slate-500 flex items-center gap-2 py-1">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                    <span>Loading Contract bids...</span>
-                  </div>
-                ) : linkedContract ? (
-                  <div className="space-y-2.5">
-                    <div className="rounded-lg border border-blue-100 bg-blue-50/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div>
-                        <span className="font-bold text-slate-900">{linkedContract.project_name}</span>
-                        {(linkedContract.project_address_city || linkedContract.project_address_state) && (
-                          <span className="text-slate-600 ml-2">
-                            ({[linkedContract.project_address_street, linkedContract.project_address_city, linkedContract.project_address_state].filter(Boolean).join(', ')})
+              {/* 2 & 3. Dynamic Workflow Form by Classification */}
+              {draftCategory === 'ITB' ? (
+                <>
+                  {/* 2. Contract & Multi-GC Bids Panel (ITB Mode) */}
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Building2 className="w-4 h-4 text-blue-600" />
+                        <h3 className="text-xs font-bold text-slate-900">
+                          Contract &amp; Linked Contractor Bids
+                        </h3>
+                        {linkedContract?.contract_number && (
+                          <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                            {linkedContract.contract_number}
+                          </span>
+                        )}
+                        {selectedItem.bidNumber && (
+                          <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                            Bid: {selectedItem.bidNumber}
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-2 text-[11px]">
-                        {linkedContract.assigned_estimator_name && (
-                          <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                            Est: {linkedContract.assigned_estimator_name}
-                          </span>
-                        )}
-                        <span className="px-2 py-0.5 rounded-full bg-white border border-blue-200 font-semibold text-blue-800 uppercase">
-                          {linkedContract.status || 'active'}
-                        </span>
-                      </div>
+                      {linkedContract && (
+                        <button
+                          type="button"
+                          onClick={handleUnlinkContract}
+                          disabled={isLinkingContract}
+                          className="text-[11px] text-slate-500 hover:text-rose-600 inline-flex items-center gap-1"
+                          title="Unlink this email from its current Contract"
+                        >
+                          <Unlink className="w-3 h-3" />
+                          <span>Unlink</span>
+                        </button>
+                      )}
                     </div>
 
-                    {linkedContractorBids.length > 0 ? (
-                      <div className="border border-slate-200 rounded-lg overflow-hidden">
-                        <div className="bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-600 border-b border-slate-200 flex items-center justify-between">
-                          <span>Bidding Contractors on This Contract ({linkedContractorBids.length})</span>
-                          <span>1 Quote Price Shared Across GCs</span>
+                    {loadingContract ? (
+                      <div className="text-xs text-slate-500 flex items-center gap-2 py-1">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                        <span>Loading Contract bids...</span>
+                      </div>
+                    ) : linkedContract ? (
+                      <div className="space-y-2.5">
+                        <div className="rounded-lg border border-blue-100 bg-blue-50/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div>
+                            <span className="font-bold text-slate-900">{linkedContract.project_name}</span>
+                            {(linkedContract.project_address_city || linkedContract.project_address_state) && (
+                              <span className="text-slate-600 ml-2">
+                                ({[linkedContract.project_address_street, linkedContract.project_address_city, linkedContract.project_address_state].filter(Boolean).join(', ')})
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 text-[11px]">
+                            {linkedContract.assigned_estimator_name && (
+                              <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
+                                Est: {linkedContract.assigned_estimator_name}
+                              </span>
+                            )}
+                            <span className="px-2 py-0.5 rounded-full bg-white border border-blue-200 font-semibold text-blue-800 uppercase">
+                              {linkedContract.status || 'active'}
+                            </span>
+                          </div>
                         </div>
-                        <div className="divide-y divide-slate-100">
-                          {linkedContractorBids.map((cb: any) => {
-                            const isCurr = cb.id === selectedItem.id;
-                            return (
-                              <div
-                                key={cb.id}
-                                className={`px-3 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
-                                  isCurr ? 'bg-blue-50/60' : 'bg-white'
-                                }`}
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <span className="font-mono text-[11px] font-bold text-slate-700 shrink-0">
-                                    {cb.bidNumber || '—'}
-                                  </span>
-                                  <span className="font-semibold text-slate-900 truncate">
-                                    {cb.clientCompany}
-                                  </span>
-                                  {isCurr && (
-                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-600 text-white font-semibold">
-                                      Viewing
-                                    </span>
-                                  )}
-                                  {cb.platform && (
-                                    <span
-                                      className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold ${getPlatformBadgeClass(
-                                        cb.platform
-                                      )}`}
-                                    >
-                                      {cb.platform}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-2 text-[11px] text-slate-600 shrink-0">
-                                  {cb.bidDueDate && (
-                                    <span>Due {formatFriendlyDate(cb.bidDueDate)}</span>
-                                  )}
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 capitalize font-medium">
-                                    {(cb.estimatorStatus || 'unassigned').replace(/_/g, ' ')}
-                                  </span>
-                                  {cb.portalUrl && (
-                                    <a
-                                      href={cb.portalUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-blue-600 hover:underline inline-flex items-center gap-0.5"
-                                    >
-                                      Portal <ExternalLink className="w-3 h-3" />
-                                    </a>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
+
+                        {linkedContractorBids.length > 0 ? (
+                          <div className="border border-slate-200 rounded-lg overflow-hidden">
+                            <div className="bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-600 border-b border-slate-200 flex items-center justify-between">
+                              <span>Bidding Contractors on This Contract ({linkedContractorBids.length})</span>
+                              <span>1 Quote Price Shared Across GCs</span>
+                            </div>
+                            <div className="divide-y divide-slate-100">
+                              {linkedContractorBids.map((cb: any) => {
+                                const isCurr = cb.id === selectedItem.id;
+                                return (
+                                  <div
+                                    key={cb.id}
+                                    className={`px-3 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                                      isCurr ? 'bg-blue-50/60' : 'bg-white'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="font-mono text-[11px] font-bold text-slate-700 shrink-0">
+                                        {cb.bidNumber || '—'}
+                                      </span>
+                                      <span className="font-semibold text-slate-900 truncate">
+                                        {cb.clientCompany}
+                                      </span>
+                                      {isCurr && (
+                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-600 text-white font-semibold">
+                                          Viewing
+                                        </span>
+                                      )}
+                                      {cb.platform && (
+                                        <span
+                                          className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold ${getPlatformBadgeClass(
+                                            cb.platform
+                                          )}`}
+                                        >
+                                          {cb.platform}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-2 text-[11px] text-slate-600 shrink-0">
+                                      {cb.bidDueDate && (
+                                        <span>Due {formatFriendlyDate(cb.bidDueDate)}</span>
+                                      )}
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 capitalize font-medium">
+                                        {(cb.estimatorStatus || 'unassigned').replace(/_/g, ' ')}
+                                      </span>
+                                      {cb.portalUrl && (
+                                        <a
+                                          href={cb.portalUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-blue-600 hover:underline inline-flex items-center gap-0.5"
+                                        >
+                                          Portal <ExternalLink className="w-3 h-3" />
+                                        </a>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-slate-500">
+                            No confirmed ITB contractor bids on this Contract yet (only confirmed ITBs &gt; 85% or manually labeled ITBs count as Contractor Bids).
+                          </p>
+                        )}
                       </div>
                     ) : (
-                      <p className="text-[11px] text-slate-500">
-                        No confirmed ITB contractor bids on this Contract yet (only confirmed ITBs &gt; 85% or manually labeled ITBs count as Contractor Bids).
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    <p className="text-[11px] text-slate-500">
-                      Not linked to a Contract yet. Link this email to an existing Contract if another GC is bidding the same job, or confirm below to create a new Contract automatically.
-                    </p>
+                      <div className="space-y-2.5">
+                        <p className="text-[11px] text-slate-500">
+                          Not linked to a Contract yet. Link this email to an existing Contract if another GC is bidding the same job, or confirm below to create a new Contract automatically.
+                        </p>
 
-                    {contractSuggestions.length > 0 && (
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-semibold text-amber-800 block">
-                          Suggested Matching Contracts:
-                        </span>
-                        <div className="flex flex-col gap-1.5">
-                          {contractSuggestions.map((sg: any) => (
-                            <div
-                              key={sg.id}
-                              className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-mono text-[11px] font-bold text-amber-900">
-                                    {sg.contract_number}
-                                  </span>
-                                  <span className="font-semibold text-slate-900 truncate">
-                                    {sg.project_name}
-                                  </span>
+                        {contractSuggestions.length > 0 && (
+                          <div className="space-y-1.5">
+                            <span className="text-[11px] font-semibold text-amber-800 block">
+                              Suggested Matching Contracts:
+                            </span>
+                            <div className="flex flex-col gap-1.5">
+                              {contractSuggestions.map((sg: any) => (
+                                <div
+                                  key={sg.id}
+                                  className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono text-[11px] font-bold text-amber-900">
+                                        {sg.contract_number}
+                                      </span>
+                                      <span className="font-semibold text-slate-900 truncate">
+                                        {sg.project_name}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-slate-600 truncate">
+                                      {sg.contractors?.length > 0
+                                        ? `GCs: ${sg.contractors.join(', ')}`
+                                        : sg.reasons?.join(' • ')}
+                                      {sg.assigned_estimator_name
+                                        ? ` · Est: ${sg.assigned_estimator_name}`
+                                        : ''}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleLinkToContract(sg.id)}
+                                    disabled={isLinkingContract}
+                                    className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold shrink-0 disabled:opacity-50"
+                                  >
+                                    {isLinkingContract ? 'Linking...' : 'Link Contract'}
+                                  </button>
                                 </div>
-                                <div className="text-[11px] text-slate-600 truncate">
-                                  {sg.contractors?.length > 0
-                                    ? `GCs: ${sg.contractors.join(', ')}`
-                                    : sg.reasons?.join(' • ')}
-                                  {sg.assigned_estimator_name
-                                    ? ` · Est: ${sg.assigned_estimator_name}`
-                                    : ''}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => handleLinkToContract(sg.id)}
-                                disabled={isLinkingContract}
-                                className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold shrink-0 disabled:opacity-50"
-                              >
-                                {isLinkingContract ? 'Linking...' : 'Link Contract'}
-                              </button>
+                              ))}
                             </div>
-                          ))}
+                          </div>
+                        )}
+
+                        <div className="relative">
+                          <input
+                            type="text"
+                            value={contractSearchQuery}
+                            onChange={(e) => setContractSearchQuery(e.target.value)}
+                            placeholder="Search existing Contracts by BID-26-XXXX, project name, street, or city..."
+                            className="w-full h-8 pl-8 pr-3 rounded-md border border-slate-300 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                          {contractSearchResults.length > 0 && (
+                            <div className="mt-1 border border-slate-200 rounded-lg bg-white shadow-sm divide-y divide-slate-100 max-h-44 overflow-y-auto">
+                              {contractSearchResults.map((c: any) => (
+                                <button
+                                  key={c.id}
+                                  type="button"
+                                  onClick={() => handleLinkToContract(c.id)}
+                                  disabled={isLinkingContract}
+                                  className="w-full text-left px-3 py-2 hover:bg-blue-50 text-xs flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0">
+                                    <span className="font-mono font-bold text-blue-700 mr-2">
+                                      {c.contract_number}
+                                    </span>
+                                    <span className="font-semibold text-slate-900">{c.project_name}</span>
+                                    {c.contractors?.length > 0 && (
+                                      <span className="text-[11px] text-slate-500 ml-2">
+                                        ({c.contractors.join(', ')})
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="text-[11px] font-semibold text-blue-700 shrink-0">
+                                    Link →
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
                     )}
+                  </div>
 
-                    <div className="relative">
-                      <input
-                        type="text"
-                        value={contractSearchQuery}
-                        onChange={(e) => setContractSearchQuery(e.target.value)}
-                        placeholder="Search existing Contracts by BID-26-XXXX, project name, street, or city..."
-                        className="w-full h-8 pl-8 pr-3 rounded-md border border-slate-300 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
-                      {contractSearchResults.length > 0 && (
-                        <div className="mt-1 border border-slate-200 rounded-lg bg-white shadow-sm divide-y divide-slate-100 max-h-44 overflow-y-auto">
-                          {contractSearchResults.map((c: any) => (
-                            <button
-                              key={c.id}
-                              type="button"
-                              onClick={() => handleLinkToContract(c.id)}
-                              disabled={isLinkingContract}
-                              className="w-full text-left px-3 py-2 hover:bg-blue-50 text-xs flex items-center justify-between gap-2"
-                            >
-                              <div className="min-w-0">
-                                <span className="font-mono font-bold text-blue-700 mr-2">
-                                  {c.contract_number}
+                  {/* 3. Editable Extracted Job Details Card (ITB Mode) */}
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold text-slate-900">
+                        Verify Extracted Job &amp; Bid Details
+                      </h3>
+                      {selectedItem.matchedBidNumber && (
+                        <span className="text-[11px] text-purple-700 font-medium inline-flex items-center gap-1">
+                          <LinkIcon className="w-3 h-3" />
+                          Linked Bid: {selectedItem.matchedBidNumber}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Project / Bid Name
+                        </label>
+                        <input
+                          type="text"
+                          value={draftProjectName}
+                          onChange={(e) => setDraftProjectName(e.target.value)}
+                          placeholder="Project name..."
+                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Customer / GC
+                        </label>
+                        <input
+                          type="text"
+                          value={draftClientCompany}
+                          onChange={(e) => setDraftClientCompany(e.target.value)}
+                          placeholder="General Contractor..."
+                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                            Due Date
+                          </label>
+                          <input
+                            type="date"
+                            value={draftDueDate}
+                            onChange={(e) => setDraftDueDate(e.target.value)}
+                            className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                            Due Time
+                          </label>
+                          <input
+                            type="text"
+                            value={draftDueTime}
+                            onChange={(e) => setDraftDueTime(e.target.value)}
+                            placeholder="2:00 PM"
+                            className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Contact Name
+                        </label>
+                        <input
+                          type="text"
+                          value={draftClientName}
+                          onChange={(e) => setDraftClientName(e.target.value)}
+                          placeholder="Contact name..."
+                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Contact Phone
+                        </label>
+                        <input
+                          type="text"
+                          value={draftClientPhone}
+                          onChange={(e) => setDraftClientPhone(e.target.value)}
+                          placeholder="Phone number..."
+                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Assign Estimator
+                        </label>
+                        <select
+                          value={draftEstimator}
+                          onChange={(e) => setDraftEstimator(e.target.value)}
+                          className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          <option value="">Unassigned</option>
+                          {estimatorsList.map((est) => (
+                            <option key={est} value={est}>
+                              {est}
+                            </option>
+                          ))}
+                          <option value="Not Bidding">Not Bidding</option>
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-2 grid grid-cols-6 gap-2">
+                        <div className="col-span-3">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                            Street Address
+                          </label>
+                          <input
+                            type="text"
+                            value={draftStreet}
+                            onChange={(e) => setDraftStreet(e.target.value)}
+                            placeholder="Street..."
+                            className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                        <div className="col-span-1">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                            City
+                          </label>
+                          <input
+                            type="text"
+                            value={draftCity}
+                            onChange={(e) => setDraftCity(e.target.value)}
+                            placeholder="City"
+                            className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                        <div className="col-span-1">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                            State
+                          </label>
+                          <input
+                            type="text"
+                            value={draftState}
+                            onChange={(e) => setDraftState(e.target.value)}
+                            placeholder="State"
+                            className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                        <div className="col-span-1">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                            ZIP
+                          </label>
+                          <input
+                            type="text"
+                            value={draftZip}
+                            onChange={(e) => setDraftZip(e.target.value)}
+                            placeholder="ZIP"
+                            className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Google Drive Folder / Linked Bid #
+                        </label>
+                        <div className="grid grid-cols-3 gap-2">
+                          <input
+                            type="url"
+                            value={draftDriveUrl}
+                            onChange={(e) => setDraftDriveUrl(e.target.value)}
+                            placeholder="Drive folder URL..."
+                            className="col-span-2 h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                          <input
+                            type="text"
+                            value={draftMatchedBidNumber}
+                            onChange={(e) => setDraftMatchedBidNumber(e.target.value)}
+                            placeholder="Bid #"
+                            className="col-span-1 h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="sm:col-span-2 xl:col-span-3">
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Scope Summary
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={draftScopeSummary}
+                          onChange={(e) => setDraftScopeSummary(e.target.value)}
+                          placeholder="Extracted scope summary..."
+                          className="w-full p-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </>
+              ) : draftCategory === 'Addendum / RFI' ||
+                draftCategory === 'Date Reminder' ||
+                draftCategory === 'Won' ||
+                draftCategory === 'Lost' ? (
+                (() => {
+                  const activeContract =
+                    draftContractObj ||
+                    (linkedContract
+                      ? { ...linkedContract, contractorBids: linkedContractorBids }
+                      : null);
+                  const contractorChoices = normalizeContractorChoices(
+                    activeContract?.contractorBids || linkedContractorBids
+                  );
+                  const isOutcomeMode = draftCategory === 'Won' || draftCategory === 'Lost';
+                  const isWonMode = draftCategory === 'Won';
+
+                  return (
+                    <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3.5 shadow-2xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <LinkIcon className="w-4 h-4 text-purple-600" />
+                          <h3 className="text-xs font-bold text-slate-900">
+                            {isOutcomeMode
+                              ? `Confirm Contract & ${isWonMode ? 'Winning' : 'Losing'} Contractor`
+                              : `Verify Linked Contract & Bid (${draftCategory})`}
+                          </h3>
+                          {activeContract?.contract_number && (
+                            <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                              {activeContract.contract_number}
+                            </span>
+                          )}
+                          {draftMatchedBidNumber && (
+                            <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">
+                              {draftMatchedBidNumber}
+                            </span>
+                          )}
+                        </div>
+                        {(selectedItem.matchReason || activeContract?.reasons?.length > 0) && (
+                          <span className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-medium">
+                            Match:{' '}
+                            {selectedItem.matchReason || activeContract?.reasons?.slice(0, 2).join(', ')}
+                          </span>
+                        )}
+                      </div>
+
+                      {isOutcomeMode && (
+                        <div
+                          className={`rounded-lg border px-3 py-2 text-[11px] ${
+                            isWonMode
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                              : 'border-amber-200 bg-amber-50 text-amber-900'
+                          }`}
+                        >
+                          {isWonMode
+                            ? 'First-Won Rule: Confirming this contractor as Won immediately marks the entire Contract Won, creates/syncs the active Job, and closes competing contractor bids as Lost.'
+                            : 'All-Lost Rule: Confirming marks ONLY the selected contractor bid Lost. The Contract remains open until every contractor bid on this Contract receives Lost.'}
+                        </div>
+                      )}
+
+                      {loadingContract ? (
+                        <div className="text-xs text-slate-500 flex items-center gap-2 py-2">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                          <span>Matching existing Contract &amp; Bids...</span>
+                        </div>
+                      ) : activeContract ? (
+                        <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3 space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <div className="text-[11px] font-semibold uppercase tracking-wide text-blue-700">
+                                Matched Contract
+                              </div>
+                              <div className="text-sm font-bold text-slate-900">
+                                <span className="font-mono text-blue-700 mr-2">
+                                  {activeContract.contract_number}
                                 </span>
-                                <span className="font-semibold text-slate-900">{c.project_name}</span>
-                                {c.contractors?.length > 0 && (
-                                  <span className="text-[11px] text-slate-500 ml-2">
-                                    ({c.contractors.join(', ')})
+                                {activeContract.project_name}
+                              </div>
+                              <div className="text-[11px] text-slate-600 mt-0.5">
+                                {activeContract.assigned_estimator_name
+                                  ? `Estimator: ${activeContract.assigned_estimator_name}`
+                                  : 'Estimator: Unassigned'}
+                                {activeContract.bid_due_date
+                                  ? ` · Due ${formatFriendlyDate(activeContract.bid_due_date)}`
+                                  : ''}
+                                {activeContract.project_address_city || activeContract.project_address_state
+                                  ? ` · ${[activeContract.project_address_city, activeContract.project_address_state]
+                                      .filter(Boolean)
+                                      .join(', ')}`
+                                  : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDraftMatchedContractId(null);
+                                setDraftContractObj(null);
+                                setDraftMatchedBidId(null);
+                                setDraftMatchedBidNumber('');
+                              }}
+                              className="text-[11px] text-slate-500 hover:text-slate-900 underline"
+                            >
+                              Change Contract
+                            </button>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              {isWonMode
+                                ? 'Contractor That Won This Bid'
+                                : draftCategory === 'Lost'
+                                ? 'Contractor That Lost This Bid'
+                                : 'Target Contractor Bid'}
+                            </label>
+                            {contractorChoices.length > 0 ? (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <select
+                                  value={draftMatchedBidId || ''}
+                                  onChange={(e) => {
+                                    const nextId = e.target.value || null;
+                                    const picked = contractorChoices.find((c) => c.id === nextId);
+                                    setDraftMatchedBidId(nextId);
+                                    setDraftMatchedBidNumber(picked?.bidNumber || '');
+                                  }}
+                                  className="flex-1 min-w-[240px] h-9 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                >
+                                  {!isOutcomeMode && (
+                                    <option value="">
+                                      Contract-wide ({activeContract.contract_number} — all contractors)
+                                    </option>
+                                  )}
+                                  {isOutcomeMode && (
+                                    <option value="">Select contractor bid...</option>
+                                  )}
+                                  {contractorChoices.map((cb) => (
+                                    <option key={cb.id} value={cb.id}>
+                                      {cb.bidNumber} — {cb.clientCompany}
+                                      {cb.clientName ? ` (${cb.clientName})` : ''} ·{' '}
+                                      {cb.estimatorStatus.replace(/_/g, ' ')}
+                                    </option>
+                                  ))}
+                                </select>
+                                {draftMatchedBidId && (
+                                  <span className="text-[11px] px-2 py-1 rounded bg-purple-50 text-purple-800 border border-purple-200 font-medium">
+                                    Preselected by parser / AI
                                   </span>
                                 )}
                               </div>
-                              <span className="text-[11px] font-semibold text-blue-700 shrink-0">
-                                Link →
-                              </span>
-                            </button>
-                          ))}
+                            ) : (
+                              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                                No confirmed contractor ITBs are attached to {activeContract.contract_number} yet. Confirming links this email directly to the Contract.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50/50 p-3 text-xs text-amber-900">
+                          No Contract selected yet. Pick a suggested match below or search by Contract #, project name, contractor, contact name, phone, or address.
+                        </div>
+                      )}
+
+                      {contractSuggestions.length > 0 && (
+                        <div className="space-y-1.5">
+                          <span className="text-[11px] font-semibold text-slate-600 block">
+                            Suggested Contract Matches:
+                          </span>
+                          <div className="flex flex-col gap-1.5">
+                            {contractSuggestions.map((sg: any) => {
+                              const isPicked = sg.id === draftMatchedContractId;
+                              return (
+                                <button
+                                  key={sg.id}
+                                  type="button"
+                                  onClick={() => handleSelectDraftContract(sg)}
+                                  className={`w-full text-left flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs transition ${
+                                    isPicked
+                                      ? 'border-blue-500 bg-blue-50'
+                                      : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono text-[11px] font-bold text-blue-800">
+                                        {sg.contract_number}
+                                      </span>
+                                      <span className="font-semibold text-slate-900 truncate">
+                                        {sg.project_name}
+                                      </span>
+                                      {sg.suggestedContractor && (
+                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold">
+                                          {sg.suggestedContractor}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 truncate">
+                                      {sg.reasons?.join(' • ')}
+                                    </div>
+                                  </div>
+                                  <span className="text-[11px] font-semibold text-blue-700 shrink-0">
+                                    {isPicked ? 'Selected ✓' : 'Select'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={contractSearchQuery}
+                          onChange={(e) => setContractSearchQuery(e.target.value)}
+                          placeholder="Search Contracts or Contractors by BID-26-XXXX, project, GC, contact name, phone, or city..."
+                          className="w-full h-8 pl-8 pr-3 rounded-md border border-slate-300 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                        {contractSearchResults.length > 0 && (
+                          <div className="mt-1 border border-slate-200 rounded-lg bg-white shadow-sm divide-y divide-slate-100 max-h-48 overflow-y-auto">
+                            {contractSearchResults.map((c: any) => (
+                              <button
+                                key={c.id}
+                                type="button"
+                                onClick={() => handleSelectDraftContract(c)}
+                                className="w-full text-left px-3 py-2 hover:bg-blue-50 text-xs flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-mono font-bold text-blue-700 mr-2">
+                                    {c.contract_number}
+                                  </span>
+                                  <span className="font-semibold text-slate-900">{c.project_name}</span>
+                                  {c.contractors?.length > 0 && (
+                                    <span className="text-[11px] text-slate-500 ml-2">
+                                      ({c.contractors.join(', ')})
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[11px] font-semibold text-blue-700 shrink-0">
+                                  Use Contract →
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {!isOutcomeMode && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100 text-xs">
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              Extended / Updated Due Date (optional)
+                            </label>
+                            <input
+                              type="date"
+                              value={draftDueDate}
+                              onChange={(e) => setDraftDueDate(e.target.value)}
+                              className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              Updated Due Time (optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={draftDueTime}
+                              onChange={(e) => setDraftDueTime(e.target.value)}
+                              placeholder="2:00 PM"
+                              className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              Addendum / Reminder Note
+                            </label>
+                            <input
+                              type="text"
+                              value={draftScopeSummary}
+                              onChange={(e) => setDraftScopeSummary(e.target.value)}
+                              placeholder="Summary of addendum / update..."
+                              className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
                         </div>
                       )}
                     </div>
-                  </div>
-                )}
-              </div>
-
-              {/* 3. Editable Extracted Job Details Card */}
-              <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold text-slate-900">
-                    Verify Extracted Job &amp; Bid Details
-                  </h3>
-                  {selectedItem.matchedBidNumber && (
-                    <span className="text-[11px] text-purple-700 font-medium inline-flex items-center gap-1">
-                      <LinkIcon className="w-3 h-3" />
-                      Linked Bid: {selectedItem.matchedBidNumber}
-                    </span>
+                  );
+                })()
+              ) : (
+                <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5 shadow-2xs text-xs">
+                  {!draftCategory ? (
+                    <>
+                      <div className="font-bold text-slate-900">
+                        Select a Classification Label Above
+                      </div>
+                      <p className="text-[11px] text-slate-600">
+                        Choose <span className="font-semibold">ITB</span> to open the full Job, Contact, and Address entry form, or choose{' '}
+                        <span className="font-semibold">Addendum / RFI</span>,{' '}
+                        <span className="font-semibold">Date Reminder</span>,{' '}
+                        <span className="font-semibold">Won</span>, or{' '}
+                        <span className="font-semibold">Lost</span> to match directly to an existing Contract &amp; Contractor Bid.
+                      </p>
+                      {(draftProjectName || draftClientCompany || draftClientName || draftDueDate) && (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px] text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                          <div>
+                            <span className="text-slate-400 block">Detected Project</span>
+                            <span className="font-semibold">{draftProjectName || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">Contractor / GC</span>
+                            <span className="font-semibold">{draftClientCompany || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">Contact</span>
+                            <span className="font-semibold">{draftClientName || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">Due Date</span>
+                            <span className="font-semibold">{draftDueDate || '—'}</span>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  ) : draftCategory === 'Spam' ? (
+                    <div className="flex items-center justify-between gap-2 text-slate-600">
+                      <span>
+                        Classified as <strong className="text-slate-900">Spam</strong>. Click{' '}
+                        <strong>Confirm &amp; Approve</strong> to archive without creating a Contract or Bid.
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="font-bold text-slate-900">
+                        General Inquiry — Notes &amp; Optional Contract Reference
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={draftScopeSummary}
+                        onChange={(e) => setDraftScopeSummary(e.target.value)}
+                        placeholder="Optional summary or note..."
+                        className="w-full p-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
                   )}
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Project / Bid Name
-                    </label>
-                    <input
-                      type="text"
-                      value={draftProjectName}
-                      onChange={(e) => setDraftProjectName(e.target.value)}
-                      placeholder="Project name..."
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Customer / GC
-                    </label>
-                    <input
-                      type="text"
-                      value={draftClientCompany}
-                      onChange={(e) => setDraftClientCompany(e.target.value)}
-                      placeholder="General Contractor..."
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        Due Date
-                      </label>
-                      <input
-                        type="date"
-                        value={draftDueDate}
-                        onChange={(e) => setDraftDueDate(e.target.value)}
-                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        Due Time
-                      </label>
-                      <input
-                        type="text"
-                        value={draftDueTime}
-                        onChange={(e) => setDraftDueTime(e.target.value)}
-                        placeholder="2:00 PM"
-                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Contact Name
-                    </label>
-                    <input
-                      type="text"
-                      value={draftClientName}
-                      onChange={(e) => setDraftClientName(e.target.value)}
-                      placeholder="Contact name..."
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Contact Phone
-                    </label>
-                    <input
-                      type="text"
-                      value={draftClientPhone}
-                      onChange={(e) => setDraftClientPhone(e.target.value)}
-                      placeholder="Phone number..."
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Assign Estimator
-                    </label>
-                    <select
-                      value={draftEstimator}
-                      onChange={(e) => setDraftEstimator(e.target.value)}
-                      className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    >
-                      <option value="">Unassigned</option>
-                      {estimatorsList.map((est) => (
-                        <option key={est} value={est}>
-                          {est}
-                        </option>
-                      ))}
-                      <option value="Not Bidding">Not Bidding</option>
-                    </select>
-                  </div>
-
-                  <div className="sm:col-span-2 grid grid-cols-6 gap-2">
-                    <div className="col-span-3">
-                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        Street Address
-                      </label>
-                      <input
-                        type="text"
-                        value={draftStreet}
-                        onChange={(e) => setDraftStreet(e.target.value)}
-                        placeholder="Street..."
-                        className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-                    <div className="col-span-1">
-                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        City
-                      </label>
-                      <input
-                        type="text"
-                        value={draftCity}
-                        onChange={(e) => setDraftCity(e.target.value)}
-                        placeholder="City"
-                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-                    <div className="col-span-1">
-                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        State
-                      </label>
-                      <input
-                        type="text"
-                        value={draftState}
-                        onChange={(e) => setDraftState(e.target.value)}
-                        placeholder="State"
-                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-                    <div className="col-span-1">
-                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        ZIP
-                      </label>
-                      <input
-                        type="text"
-                        value={draftZip}
-                        onChange={(e) => setDraftZip(e.target.value)}
-                        placeholder="ZIP"
-                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Google Drive Folder / Linked Bid #
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      <input
-                        type="url"
-                        value={draftDriveUrl}
-                        onChange={(e) => setDraftDriveUrl(e.target.value)}
-                        placeholder="Drive folder URL..."
-                        className="col-span-2 h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                      <input
-                        type="text"
-                        value={draftMatchedBidNumber}
-                        onChange={(e) => setDraftMatchedBidNumber(e.target.value)}
-                        placeholder="Bid #"
-                        className="col-span-1 h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="sm:col-span-2 xl:col-span-3">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Scope Summary
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={draftScopeSummary}
-                      onChange={(e) => setDraftScopeSummary(e.target.value)}
-                      placeholder="Extracted scope summary..."
-                      className="w-full p-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                </div>
-              </div>
+              )}
 
               {/* 3. Full Email Document Viewer */}
               <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">

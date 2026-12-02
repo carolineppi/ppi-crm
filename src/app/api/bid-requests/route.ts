@@ -77,6 +77,7 @@ export async function GET(request: NextRequest) {
       calendar_confirmed_at:raw_payload->>calendar_confirmed_at,
       calendar_confirmed_by:raw_payload->>calendar_confirmed_by,
       intent_confidence,
+      matched_bid_id,
       matched_bid_number,
       match_confidence,
       match_reason,

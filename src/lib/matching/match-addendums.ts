@@ -1,12 +1,25 @@
 import { SupabaseClient } from '@supabase/supabase-js';
+import {
+  normalizeCompanyName,
+  normalizeDueDateDay,
+  normalizePersonName,
+  normalizePhoneDigits,
+  normalizeStreet,
+} from '@/lib/contracts/contractManager';
 
 export interface ActiveBidCandidate {
   id: string;
+  contract_id?: string | null;
   bid_number: string;
   email_subject?: string | null;
   project_name?: string | null;
   job_code?: string | null;
   client_company?: string | null;
+  client_name?: string | null;
+  client_phone?: string | null;
+  sender_email?: string | null;
+  sender_name?: string | null;
+  bid_due_date?: string | null;
   project_address_street?: string | null;
   project_address_city?: string | null;
   project_address_state?: string | null;
@@ -22,8 +35,14 @@ export interface AddendumCandidate {
   project_name?: string | null;
   job_code?: string | null;
   client_company?: string | null;
+  client_name?: string | null;
+  client_phone?: string | null;
   sender_name?: string | null;
   sender_email?: string | null;
+  bid_due_date?: string | null;
+  project_address_street?: string | null;
+  project_address_city?: string | null;
+  project_address_state?: string | null;
   duplicate_group_id?: string | null;
   matched_bid_number?: string | null;
   raw_payload?: any;
@@ -33,6 +52,7 @@ export interface MatchResult {
   addendumId: string;
   matchedBidNumber: string;
   matchedBidId: string;
+  contractId?: string | null;
   targetGroupId?: string | null;
   score: number;
   reasons: string[];
@@ -173,10 +193,60 @@ export function findBestBidMatchForAddendum(
     }
 
     // 5. Client company correlation bonus
-    const itbGc = cleanString(itb.client_company).toLowerCase();
-    if (addGc && itbGc && addGc === itbGc) {
+    const addNormGc = normalizeCompanyName(addendum.client_company);
+    const itbNormGc = normalizeCompanyName(itb.client_company);
+    if (addNormGc.length >= 3 && itbNormGc.length >= 3) {
+      if (addNormGc === itbNormGc) {
+        score += 0.25;
+        reasons.push(`Same GC: ${itb.client_company}`);
+      } else if (addNormGc.includes(itbNormGc) || itbNormGc.includes(addNormGc)) {
+        score += 0.18;
+        reasons.push(`Similar GC: ${itb.client_company}`);
+      }
+    }
+
+    // 6. Contact name, phone, sender email, address & due date signals (vital for non-platform emails)
+    const addPhone = normalizePhoneDigits(addendum.client_phone);
+    const itbPhone = normalizePhoneDigits(itb.client_phone);
+    if (addPhone && itbPhone && addPhone === itbPhone) {
+      score += 0.45;
+      reasons.push(`Matching phone: ${itb.client_phone}`);
+    }
+
+    const addEmail = cleanString(addendum.sender_email).toLowerCase();
+    const itbEmail = cleanString(itb.sender_email).toLowerCase();
+    if (addEmail && itbEmail && addEmail === itbEmail) {
+      score += 0.4;
+      reasons.push(`Same sender email`);
+    }
+
+    const addContact = normalizePersonName(addendum.client_name || addendum.sender_name);
+    const itbContact = normalizePersonName(itb.client_name || itb.sender_name);
+    if (
+      addContact.length >= 4 &&
+      itbContact.length >= 4 &&
+      (addContact === itbContact || addContact.includes(itbContact) || itbContact.includes(addContact))
+    ) {
+      score += 0.3;
+      reasons.push(`Matching contact: ${itb.client_name || itb.sender_name}`);
+    }
+
+    const addStreet = normalizeStreet(addendum.project_address_street);
+    const itbStreet = normalizeStreet(itb.project_address_street);
+    if (
+      addStreet &&
+      itbStreet &&
+      (addStreet === itbStreet || addStreet.includes(itbStreet) || itbStreet.includes(addStreet))
+    ) {
+      score += 0.45;
+      reasons.push(`Matching street address`);
+    }
+
+    const addDue = normalizeDueDateDay(addendum.bid_due_date);
+    const itbDue = normalizeDueDateDay(itb.bid_due_date);
+    if (addDue && itbDue && addDue === itbDue) {
       score += 0.15;
-      reasons.push(`Same GC: ${itb.client_company}`);
+      reasons.push(`Same bid due date (${addDue})`);
     }
 
     // Require high threshold (0.65) to eliminate false positives
@@ -196,6 +266,7 @@ export function findBestBidMatchForAddendum(
     addendumId: addendum.id,
     matchedBidNumber: bestMatch.bid_number,
     matchedBidId: bestMatch.id,
+    contractId: bestMatch.contract_id || null,
     targetGroupId: bestMatch.duplicate_group_id || null,
     score: Math.min(1.0, Math.round(highestScore * 100) / 100),
     reasons: matchReasons,
@@ -221,7 +292,7 @@ export async function runBatchAddendumMatcher(
   const { data: itbsData, error: itbErr } = await supabase
     .from('bid_requests')
     .select(
-      'id, bid_number, email_subject, project_name, job_code, client_company, project_address_street, project_address_city, project_address_state, duplicate_group_id, assigned_estimator_id, raw_payload'
+      'id, contract_id, bid_number, email_subject, project_name, job_code, client_company, client_name, client_phone, sender_email, sender_name, bid_due_date, project_address_street, project_address_city, project_address_state, duplicate_group_id, assigned_estimator_id, raw_payload'
     )
     .not('bid_number', 'is', null);
 
@@ -231,11 +302,17 @@ export async function runBatchAddendumMatcher(
 
   const activeBids: ActiveBidCandidate[] = (itbsData || []).map((r: any) => ({
     id: r.id,
+    contract_id: r.contract_id || null,
     bid_number: r.bid_number,
     email_subject: r.email_subject,
     project_name: r.project_name,
     job_code: r.job_code,
     client_company: r.client_company,
+    client_name: r.client_name,
+    client_phone: r.client_phone,
+    sender_email: r.sender_email,
+    sender_name: r.sender_name,
+    bid_due_date: r.bid_due_date,
     project_address_street: r.project_address_street,
     project_address_city: r.project_address_city,
     project_address_state: r.project_address_state,
@@ -249,7 +326,7 @@ export async function runBatchAddendumMatcher(
   let query = supabase
     .from('bid_requests')
     .select(
-      'id, email_subject, sender_name, sender_email, project_name, job_code, client_company, duplicate_group_id, matched_bid_number, raw_payload'
+      'id, email_subject, sender_name, sender_email, project_name, job_code, client_company, client_name, client_phone, bid_due_date, project_address_street, project_address_city, project_address_state, duplicate_group_id, matched_bid_number, raw_payload'
     )
     .or(
       'email_intent.eq.addendum_update,human_label.in.(Addendum,RFI/Forms,RFI / Scope,Scopes of Work,Addendum / RFI)'
@@ -282,6 +359,7 @@ export async function runBatchAddendumMatcher(
       const updates: Record<string, any> = {
         matched_bid_number: match.matchedBidNumber,
         matched_bid_id: match.matchedBidId,
+        ...(match.contractId ? { contract_id: match.contractId } : {}),
         match_status: 'auto_matched',
         match_confidence: match.score,
         match_reason: match.reasons.join(', '),

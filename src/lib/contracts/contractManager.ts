@@ -168,6 +168,71 @@ function projectTokens(normalized: string): Set<string> {
   );
 }
 
+export function normalizePhoneDigits(phone?: string | null): string {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.length >= 10) return digits.slice(-10);
+  return digits.length >= 7 ? digits : '';
+}
+
+export function normalizePersonName(name?: string | null): string {
+  return (name || '')
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeDueDateDay(dateStr?: string | null): string {
+  const s = (dateStr || '').trim();
+  if (!s) return '';
+  const isoMatch = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  const parsed = new Date(s);
+  if (!isNaN(parsed.getTime())) {
+    return parsed.toISOString().slice(0, 10);
+  }
+  return '';
+}
+
+function getCorporateDomain(email?: string | null): string {
+  const m = (email || '').toLowerCase().trim().match(/@([a-z0-9.-]+)$/);
+  if (!m) return '';
+  const dom = m[1];
+  const freeDomains = new Set([
+    'gmail.com',
+    'yahoo.com',
+    'outlook.com',
+    'hotmail.com',
+    'icloud.com',
+    'aol.com',
+    'buildingconnected.com',
+    'procore.com',
+    'smartbidnet.com',
+    'pipelinesuite.com',
+    'panteratools.com',
+    'downtobid.com',
+    'reproconnect.com',
+    'tradetapp.com',
+    'planhub.com',
+  ]);
+  return freeDomains.has(dom) ? '' : dom;
+}
+
+export interface ContractorBidOption {
+  id: string;
+  bid_number: string;
+  client_company: string | null;
+  client_name: string | null;
+  client_phone: string | null;
+  sender_email: string | null;
+  sender_name: string | null;
+  bid_due_date: string | null;
+  estimator_status: string | null;
+  assigned_estimator_id: string | null;
+  assigned_estimator_name: string | null;
+  duplicate_group_id: string | null;
+}
+
 export interface ContractMatchCandidate {
   id: string;
   contract_number: string;
@@ -182,29 +247,188 @@ export interface ContractMatchCandidate {
   score: number;
   reasons: string[];
   contractors: string[];
+  contractorBids: ContractorBidOption[];
+  suggestedBidId: string | null;
+  suggestedBidNumber: string | null;
+  suggestedContractor: string | null;
+}
+
+function scoreProjectTextPair(
+  rawA?: string | null,
+  rawB?: string | null
+): { score: number; reason: string | null } {
+  const normA = normalizeProjectTitle(rawA);
+  const normB = normalizeProjectTitle(rawB);
+  if (normA.length < 4 || normB.length < 4) return { score: 0, reason: null };
+
+  if (normA === normB) {
+    return { score: 0.75, reason: 'Exact normalized project name match' };
+  }
+  if (normA.includes(normB) || normB.includes(normA)) {
+    return { score: 0.6, reason: 'Project name containment match' };
+  }
+  const tokA = projectTokens(normA);
+  const tokB = projectTokens(normB);
+  if (tokA.size > 0 && tokB.size > 0) {
+    let shared = 0;
+    for (const t of tokA) {
+      if (tokB.has(t)) shared++;
+    }
+    const union = new Set([...tokA, ...tokB]).size;
+    const jaccard = union > 0 ? shared / union : 0;
+    if (shared >= 2 && jaccard >= 0.45) {
+      return {
+        score: Math.min(0.55, jaccard),
+        reason: `Shared project keywords (${Math.round(jaccard * 100)}%)`,
+      };
+    }
+    if (shared >= 2 && jaccard >= 0.25) {
+      return {
+        score: 0.35,
+        reason: `Partial project keyword overlap (${shared} words)`,
+      };
+    }
+  }
+  return { score: 0, reason: null };
+}
+
+function scoreContractorBidSignals(
+  input: {
+    clientCompany?: string | null;
+    contactName?: string | null;
+    contactPhone?: string | null;
+    senderEmail?: string | null;
+    bidDueDate?: string | null;
+    subject?: string | null;
+    projectName?: string | null;
+  },
+  bid: ContractorBidOption & { project_name?: string | null; email_subject?: string | null }
+): { score: number; contractorOnlyScore: number; reasons: string[]; projectScore: number; projectReason: string | null } {
+  let contractorScore = 0;
+  const reasons: string[] = [];
+
+  const inPhone = normalizePhoneDigits(input.contactPhone);
+  const bidPhone = normalizePhoneDigits(bid.client_phone);
+  if (inPhone && bidPhone && inPhone === bidPhone) {
+    contractorScore += 0.45;
+    reasons.push(`Matching contact phone (${bid.client_phone})`);
+  }
+
+  const inSenderEmail = (input.senderEmail || '').toLowerCase().trim();
+  const bidSenderEmail = (bid.sender_email || '').toLowerCase().trim();
+  if (inSenderEmail && bidSenderEmail && inSenderEmail === bidSenderEmail) {
+    contractorScore += 0.45;
+    reasons.push('Matching sender email');
+  } else {
+    const inDom = getCorporateDomain(inSenderEmail);
+    const bidDom = getCorporateDomain(bidSenderEmail);
+    if (inDom && bidDom && inDom === bidDom) {
+      contractorScore += 0.28;
+      reasons.push(`Same corporate email domain (${bidDom})`);
+    }
+  }
+
+  const inContact = normalizePersonName(input.contactName);
+  const bidContact = normalizePersonName(bid.client_name || bid.sender_name);
+  if (inContact && bidContact && inContact.length >= 4 && bidContact.length >= 4) {
+    if (inContact === bidContact || inContact.includes(bidContact) || bidContact.includes(inContact)) {
+      contractorScore += 0.35;
+      reasons.push(`Matching contact (${bid.client_name || bid.sender_name})`);
+    } else {
+      const cToksA = inContact.split(' ').filter((w) => w.length >= 2);
+      const cToksB = new Set(bidContact.split(' ').filter((w) => w.length >= 2));
+      const matchedTokens = cToksA.filter((w) => cToksB.has(w));
+      if (matchedTokens.length >= 2) {
+        contractorScore += 0.3;
+        reasons.push(`Contact name overlap (${bid.client_name || bid.sender_name})`);
+      }
+    }
+  }
+
+  const inGc = normalizeCompanyName(input.clientCompany);
+  const bidGc = normalizeCompanyName(bid.client_company);
+  if (inGc.length >= 3 && bidGc.length >= 3) {
+    if (inGc === bidGc) {
+      contractorScore += 0.35;
+      reasons.push(`Same GC (${bid.client_company})`);
+    } else if (inGc.includes(bidGc) || bidGc.includes(inGc)) {
+      contractorScore += 0.25;
+      reasons.push(`Similar GC (${bid.client_company})`);
+    }
+  } else if (bidGc.length >= 3 && input.subject) {
+    const normSubj = normalizeCompanyName(input.subject);
+    if (normSubj.includes(bidGc)) {
+      contractorScore += 0.22;
+      reasons.push(`GC named in subject (${bid.client_company})`);
+    }
+  }
+
+  const inDue = normalizeDueDateDay(input.bidDueDate);
+  const bidDue = normalizeDueDateDay(bid.bid_due_date);
+  let dueScore = 0;
+  if (inDue && bidDue && inDue === bidDue) {
+    dueScore = 0.18;
+    reasons.push(`Same bid due date (${inDue})`);
+  }
+
+  const p1 = scoreProjectTextPair(input.projectName, bid.project_name);
+  const p2 = scoreProjectTextPair(input.subject, bid.project_name);
+  const p3 = scoreProjectTextPair(input.subject, bid.email_subject);
+  const bestProj = [p1, p2, p3].sort((a, b) => b.score - a.score)[0];
+
+  return {
+    score: contractorScore + dueScore + (bestProj?.score || 0),
+    contractorOnlyScore: contractorScore + dueScore * 0.5,
+    reasons,
+    projectScore: bestProj?.score || 0,
+    projectReason: bestProj?.reason || null,
+  };
 }
 
 /**
- * Scores existing contracts against an incoming project name / address.
+ * Scores existing contracts (and their confirmed contractor bids) against incoming project/contact signals.
  */
 export async function findMatchingContracts(
   supabase: SupabaseClient,
   input: {
     projectName?: string | null;
+    subject?: string | null;
     street?: string | null;
     city?: string | null;
     state?: string | null;
+    clientCompany?: string | null;
+    contactName?: string | null;
+    contactPhone?: string | null;
+    senderEmail?: string | null;
+    bidDueDate?: string | null;
     excludeContractId?: string | null;
+    minScore?: number;
     limit?: number;
   }
 ): Promise<ContractMatchCandidate[]> {
-  const normIn = normalizeProjectTitle(input.projectName);
-  const inTokens = projectTokens(normIn);
+  const normIn = normalizeProjectTitle(input.projectName || input.subject);
+  const normSubj = normalizeProjectTitle(input.subject);
   const normStreet = normalizeStreet(input.street);
   const normCity = (input.city || '').trim().toLowerCase();
   const normState = (input.state || '').trim().toUpperCase();
+  const inPhone = normalizePhoneDigits(input.contactPhone);
+  const inContact = normalizePersonName(input.contactName);
+  const inGc = normalizeCompanyName(input.clientCompany);
+  const inSender = (input.senderEmail || '').trim();
+  const inDue = normalizeDueDateDay(input.bidDueDate);
 
-  if (!normIn && !normStreet) return [];
+  if (
+    !normIn &&
+    !normSubj &&
+    !normStreet &&
+    !inPhone &&
+    !inContact &&
+    !inGc &&
+    !inSender &&
+    !inDue
+  ) {
+    return [];
+  }
 
   const { data: contracts } = await supabase
     .from('contracts')
@@ -213,95 +437,179 @@ export async function findMatchingContracts(
     )
     .neq('status', 'archived')
     .order('created_at', { ascending: false })
-    .limit(400);
+    .limit(500);
 
   if (!contracts || contracts.length === 0) return [];
 
-  const scored: Array<{ c: any; score: number; reasons: string[] }> = [];
+  const contractIds = contracts.map((c: any) => c.id);
+  const { data: childBids } = await supabase
+    .from('bid_requests')
+    .select(
+      'id, contract_id, bid_number, email_subject, project_name, client_company, client_name, client_phone, sender_email, sender_name, bid_due_date, estimator_status, assigned_estimator_id, duplicate_group_id, email_intent, intent_confidence, is_human_labeled, human_label, raw_payload'
+    )
+    .in('contract_id', contractIds)
+    .not('bid_number', 'is', null)
+    .order('bid_number', { ascending: true });
+
+  const bidsByContract = new Map<
+    string,
+    Array<ContractorBidOption & { project_name?: string | null; email_subject?: string | null }>
+  >();
+
+  for (const row of childBids || []) {
+    if (!row.contract_id || !row.bid_number || !isConfirmedItbRecord(row)) continue;
+    const list = bidsByContract.get(row.contract_id) || [];
+    list.push({
+      id: row.id,
+      bid_number: row.bid_number,
+      client_company: row.client_company || null,
+      client_name: row.client_name || null,
+      client_phone: row.client_phone || null,
+      sender_email: row.sender_email || null,
+      sender_name: row.sender_name || null,
+      bid_due_date: row.bid_due_date || null,
+      estimator_status: row.estimator_status || null,
+      assigned_estimator_id: row.assigned_estimator_id || null,
+      assigned_estimator_name: row.raw_payload?.assigned_estimator_name || null,
+      duplicate_group_id: row.duplicate_group_id || null,
+      project_name: row.project_name || null,
+      email_subject: row.email_subject || null,
+    });
+    bidsByContract.set(row.contract_id, list);
+  }
+
+  const threshold = input.minScore ?? 0.55;
+  const scored: Array<{
+    c: any;
+    score: number;
+    reasons: string[];
+    bids: ContractorBidOption[];
+    suggestedBidId: string | null;
+    suggestedBidNumber: string | null;
+    suggestedContractor: string | null;
+  }> = [];
 
   for (const c of contracts) {
     if (input.excludeContractId && c.id === input.excludeContractId) continue;
 
     let score = 0;
     const reasons: string[] = [];
-    const normCand = normalizeProjectTitle(c.project_name);
 
-    if (normIn.length >= 4 && normCand.length >= 4) {
-      if (normIn === normCand) {
-        score += 0.75;
-        reasons.push('Exact normalized project name match');
-      } else if (normIn.includes(normCand) || normCand.includes(normIn)) {
-        score += 0.6;
-        reasons.push('Project name containment match');
-      } else {
-        const candTokens = projectTokens(normCand);
-        if (inTokens.size > 0 && candTokens.size > 0) {
-          let shared = 0;
-          for (const t of inTokens) {
-            if (candTokens.has(t)) shared++;
-          }
-          const union = new Set([...inTokens, ...candTokens]).size;
-          const jaccard = union > 0 ? shared / union : 0;
-          if (shared >= 2 && jaccard >= 0.45) {
-            score += Math.min(0.55, jaccard);
-            reasons.push(`Shared project keywords (${Math.round(jaccard * 100)}%)`);
-          }
-        }
-      }
-    }
+    const pFromName = scoreProjectTextPair(input.projectName, c.project_name);
+    const pFromSubj = scoreProjectTextPair(input.subject, c.project_name);
+    const contractProj = pFromName.score >= pFromSubj.score ? pFromName : pFromSubj;
+    let bestProjScore = contractProj.score;
+    let bestProjReason = contractProj.reason;
 
     const candStreet = normalizeStreet(c.project_address_street);
     const candCity = (c.project_address_city || '').trim().toLowerCase();
     const candState = (c.project_address_state || '').trim().toUpperCase();
 
-    if (normStreet && candStreet && (normStreet === candStreet || normStreet.includes(candStreet) || candStreet.includes(normStreet))) {
+    if (
+      normStreet &&
+      candStreet &&
+      (normStreet === candStreet || normStreet.includes(candStreet) || candStreet.includes(normStreet))
+    ) {
       score += 0.45;
       reasons.push('Matching street address');
     }
-    if (normCity && candCity && normCity === candCity && (!normState || !candState || normState === candState)) {
+    if (
+      normCity &&
+      candCity &&
+      normCity === candCity &&
+      (!normState || !candState || normState === candState)
+    ) {
       score += 0.15;
       reasons.push(`Same city (${c.project_address_city})`);
     }
 
-    if (score >= 0.55) {
-      scored.push({ c, score: Math.min(1, Math.round(score * 100) / 100), reasons });
+    const contractDue = normalizeDueDateDay(c.bid_due_date);
+    let contractDueMatched = false;
+    if (inDue && contractDue && inDue === contractDue) {
+      contractDueMatched = true;
+      score += 0.18;
+      reasons.push(`Same due date (${inDue})`);
+    }
+
+    // Score child Contractor ITBs on this Contract and find which specific GC bid fits best
+    const cBids = bidsByContract.get(c.id) || [];
+    let bestContractorScore = 0;
+    let bestBid: ContractorBidOption | null = null;
+    let bestBidReasons: string[] = [];
+
+    for (const bid of cBids) {
+      const bEval = scoreContractorBidSignals(input, bid);
+      if (bEval.projectScore > bestProjScore) {
+        bestProjScore = bEval.projectScore;
+        bestProjReason = bEval.projectReason;
+      }
+      if (bEval.contractorOnlyScore > bestContractorScore) {
+        bestContractorScore = bEval.contractorOnlyScore;
+        bestBid = bid;
+        bestBidReasons = bEval.reasons;
+      }
+    }
+
+    if (bestProjScore > 0 && bestProjReason) {
+      score += bestProjScore;
+      reasons.unshift(bestProjReason);
+    }
+
+    if (bestContractorScore > 0) {
+      // Avoid double-counting due date if contract due already counted
+      score += contractDueMatched
+        ? Math.max(0, bestContractorScore - 0.09)
+        : bestContractorScore;
+      for (const r of bestBidReasons) {
+        if (!reasons.includes(r)) reasons.push(r);
+      }
+    }
+
+    if (score >= threshold) {
+      const cleanBids: ContractorBidOption[] = cBids.map(({ project_name: _p, email_subject: _e, ...rest }) => rest);
+      const fallbackBid = bestBid || (cleanBids.length === 1 ? cleanBids[0] : null);
+      scored.push({
+        c,
+        score: Math.min(1, Math.round(score * 100) / 100),
+        reasons,
+        bids: cleanBids,
+        suggestedBidId: fallbackBid?.id || null,
+        suggestedBidNumber: fallbackBid?.bid_number || null,
+        suggestedContractor: fallbackBid?.client_company || fallbackBid?.client_name || null,
+      });
     }
   }
 
   scored.sort((a, b) => b.score - a.score);
   const top = scored.slice(0, input.limit || 8);
-  if (top.length === 0) return [];
 
-  const contractIds = top.map((t) => t.c.id);
-  const { data: childBids } = await supabase
-    .from('bid_requests')
-    .select('contract_id, client_company')
-    .in('contract_id', contractIds)
-    .eq('email_intent', 'invitation_to_bid');
-
-  const contractorMap = new Map<string, string[]>();
-  for (const row of childBids || []) {
-    if (!row.contract_id || !row.client_company) continue;
-    const list = contractorMap.get(row.contract_id) || [];
-    if (!list.includes(row.client_company)) list.push(row.client_company);
-    contractorMap.set(row.contract_id, list);
-  }
-
-  return top.map((t) => ({
-    id: t.c.id,
-    contract_number: t.c.contract_number,
-    project_name: t.c.project_name,
-    project_address_street: t.c.project_address_street,
-    project_address_city: t.c.project_address_city,
-    project_address_state: t.c.project_address_state,
-    project_address_zip: t.c.project_address_zip,
-    assigned_estimator_name: t.c.assigned_estimator_name,
-    bid_due_date: t.c.bid_due_date,
-    status: t.c.status,
-    score: t.score,
-    reasons: t.reasons,
-    contractors: contractorMap.get(t.c.id) || [],
-  }));
+  return top.map((t) => {
+    const contractors: string[] = [];
+    for (const b of t.bids) {
+      if (b.client_company && !contractors.includes(b.client_company)) {
+        contractors.push(b.client_company);
+      }
+    }
+    return {
+      id: t.c.id,
+      contract_number: t.c.contract_number,
+      project_name: t.c.project_name,
+      project_address_street: t.c.project_address_street,
+      project_address_city: t.c.project_address_city,
+      project_address_state: t.c.project_address_state,
+      project_address_zip: t.c.project_address_zip,
+      assigned_estimator_name: t.c.assigned_estimator_name,
+      bid_due_date: t.c.bid_due_date,
+      status: t.c.status,
+      score: t.score,
+      reasons: t.reasons,
+      contractors,
+      contractorBids: t.bids,
+      suggestedBidId: t.suggestedBidId,
+      suggestedBidNumber: t.suggestedBidNumber,
+      suggestedContractor: t.suggestedContractor,
+    };
+  });
 }
 
 export async function allocateNextContractNumber(supabase: SupabaseClient): Promise<string> {
@@ -638,11 +946,12 @@ export async function resolveContractWinLoss(
   // Close out sibling open contractor bids on this Contract as Lost (awarded to another GC)
   const { data: siblings } = await supabase
     .from('bid_requests')
-    .select('id, estimator_status, raw_payload')
+    .select('id, bid_number, estimator_status, raw_payload')
     .eq('contract_id', opts.contractId)
     .neq('id', opts.winningBidId);
 
   for (const sib of siblings || []) {
+    if (!sib.bid_number) continue;
     if (
       sib.estimator_status &&
       ['won', 'lost', 'no_bid', 'declined'].includes(sib.estimator_status)
