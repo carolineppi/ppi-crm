@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { requireApiAuth } from '@/lib/auth/rbac';
 import { upsertCustomerContact } from '@/lib/customers/matchCustomer';
+import {
+  allocateContractBidNumber,
+  createContractRecord,
+  syncContractSummary,
+} from '@/lib/contracts/contractManager';
 
 export async function GET(request: NextRequest) {
   const { ctx, errorResponse } = await requireApiAuth();
@@ -24,6 +29,16 @@ export async function GET(request: NextRequest) {
 
     const selectQuery = `
       id,
+      contract_id,
+      contract:contract_id (
+        id,
+        contract_number,
+        project_name,
+        status,
+        assigned_estimator_name,
+        bid_due_date,
+        bid_due_time
+      ),
       bid_number,
       email_subject,
       sender_email,
@@ -237,21 +252,6 @@ export async function POST(request: NextRequest) {
 
     const supabase = createServerSupabaseClient();
 
-    // Generate sequential BID-YY-XXXX
-    let bidNumber: string | null = null;
-    const { data: nextNum } = await supabase.rpc('get_next_bid_number');
-    if (nextNum) {
-      bidNumber = nextNum;
-    } else {
-      const currentYear = new Date().getFullYear().toString().slice(-2);
-      const { count } = await supabase
-        .from('bid_requests')
-        .select('id', { count: 'exact', head: true })
-        .not('bid_number', 'is', null);
-      const seq = (count || 0) + 1;
-      bidNumber = `BID-${currentYear}-${seq.toString().padStart(4, '0')}`;
-    }
-
     const assignedEstimator = typeof body.assignedEstimator === 'string' && body.assignedEstimator.trim()
       ? body.assignedEstimator.trim()
       : null;
@@ -261,6 +261,30 @@ export async function POST(request: NextRequest) {
       typeof body.bidDueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.bidDueDate.trim())
         ? `${body.bidDueDate.trim()}T17:00:00.000Z`
         : null;
+
+    // Attach or create Contract (`BID-YY-XXXX`) + allocate contractor suffix (`BID-YY-XXXX-1`)
+    let targetContractId =
+      typeof body.contractId === 'string' && body.contractId.trim()
+        ? body.contractId.trim()
+        : null;
+    if (!targetContractId) {
+      const newContract = await createContractRecord(supabase, {
+        projectName,
+        street: body.projectAddressStreet?.trim() || null,
+        city: body.projectAddressCity?.trim() || null,
+        state: body.projectAddressState?.trim() || null,
+        zip: body.projectAddressZip?.trim() || null,
+        scopeSummary: body.scopeSummary?.trim() || null,
+        bidDueDate,
+        bidDueTime: body.bidDueTime?.trim() || null,
+        assignedEstimatorName: assignedEstimator && !isNotBidding ? assignedEstimator : null,
+        googleDriveFolderUrl: body.googleDriveFolderUrl?.trim() || null,
+        estimatorNotes: body.notes?.trim() || null,
+      });
+      targetContractId = newContract.id;
+    }
+
+    const bidNumber = await allocateContractBidNumber(supabase, targetContractId);
 
     const nowIso = new Date().toISOString();
     const inviteSource =
@@ -305,6 +329,7 @@ export async function POST(request: NextRequest) {
     );
 
     const record = {
+      contract_id: targetContractId,
       bid_number: bidNumber,
       email_subject: projectName,
       sender_email: contactEmail || 'manual@calendar-manager.local',
@@ -359,6 +384,10 @@ export async function POST(request: NextRequest) {
     if (error) {
       console.error('Error creating manual bid request:', error);
       return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    if (targetContractId) {
+      await syncContractSummary(supabase, targetContractId).catch(() => {});
     }
 
     if (customerId) {

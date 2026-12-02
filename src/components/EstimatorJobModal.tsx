@@ -79,6 +79,7 @@ interface AggregatedAttachment {
 
 interface PrimaryJobDetails {
   id: string;
+  contractId?: string | null;
   bidNumber?: string | null;
   projectName: string;
   clientCompany: string;
@@ -109,11 +110,15 @@ export default function EstimatorJobModal({
 }: EstimatorJobModalProps) {
   const [loading, setLoading] = useState(true);
   const [job, setJob] = useState<PrimaryJobDetails | null>(null);
+  const [contractInfo, setContractInfo] = useState<any | null>(null);
+  const [contractorBids, setContractorBids] = useState<any[]>([]);
+  const [wonOverrideBid, setWonOverrideBid] = useState<any | null>(null);
+  const [updatingContractorId, setUpdatingContractorId] = useState<string | null>(null);
   const [emails, setEmails] = useState<RelatedEmail[]>([]);
   const [attachments, setAttachments] = useState<AggregatedAttachment[]>([]);
   const [quoteCarts, setQuoteCarts] = useState<any[]>([]);
   const [activePrintCart, setActivePrintCart] = useState<any | null>(null);
-  const [activeTab, setActiveTab] = useState<'attachments' | 'emails' | 'scope' | 'quote'>('attachments');
+  const [activeTab, setActiveTab] = useState<'contractors' | 'attachments' | 'emails' | 'scope' | 'quote'>('attachments');
   const [attachmentCategory, setAttachmentCategory] = useState<string>('ALL');
   const [expandedEmailId, setExpandedEmailId] = useState<string | null>(null);
   const [status, setStatus] = useState<string>('assigned');
@@ -137,6 +142,9 @@ export default function EstimatorJobModal({
           setStatus(data.primaryBid.estimatorStatus || 'assigned');
           setNotes(data.primaryBid.estimatorNotes || '');
         }
+        setContractInfo(data.contract || null);
+        setContractorBids(Array.isArray(data.contractorBids) ? data.contractorBids : []);
+        setWonOverrideBid(null);
         setEmails(data.emails || []);
         setAttachments(data.allAttachments || []);
         setQuoteCarts(Array.isArray(data.quoteCarts) ? data.quoteCarts : []);
@@ -161,6 +169,7 @@ export default function EstimatorJobModal({
   const handleSaveStatusAndNotes = async () => {
     if (!bidId) return;
     if (status === 'won' && job?.estimatorStatus !== 'won') {
+      setWonOverrideBid(null);
       setShowConfirmWon(true);
       return;
     }
@@ -189,6 +198,39 @@ export default function EstimatorJobModal({
     }
   };
 
+  const handleContractorBidAction = async (targetBid: any, nextAction: string) => {
+    if (!targetBid?.id) return;
+    if (nextAction === 'won') {
+      setWonOverrideBid(targetBid);
+      setShowConfirmWon(true);
+      return;
+    }
+    setUpdatingContractorId(targetBid.id);
+    try {
+      const endpoint = contractInfo?.id
+        ? `/api/contracts/${contractInfo.id}`
+        : `/api/bid-requests/${targetBid.id}`;
+      const payload = contractInfo?.id
+        ? { bidAction: nextAction, bidId: targetBid.id }
+        : { estimatorStatus: nextAction };
+      const res = await fetch(endpoint, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const refreshed = await fetch(`/api/bid-requests/${bidId}/related`).then((r) => r.json());
+        if (refreshed?.contractorBids) setContractorBids(refreshed.contractorBids);
+        if (refreshed?.contract) setContractInfo(refreshed.contract);
+        if (onJobUpdated) onJobUpdated();
+      }
+    } catch (err) {
+      console.error('Failed contractor bid update:', err);
+    } finally {
+      setUpdatingContractorId(null);
+    }
+  };
+
   const filteredAttachments = attachments.filter((att) => {
     if (attachmentCategory === 'ALL') return true;
     return att.category === attachmentCategory;
@@ -208,14 +250,19 @@ export default function EstimatorJobModal({
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-400/30">
-                  {job?.bidNumber || 'BID PENDING'}
+                  {contractInfo?.contract_number || job?.bidNumber || 'BID PENDING'}
                 </span>
+                {contractorBids.length > 1 && (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-500/30 text-indigo-200 border border-indigo-400/40">
+                    {contractorBids.length} Contractors
+                  </span>
+                )}
                 {job?.jobCode && (
                   <span className="font-mono text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
                     Code: {job.jobCode}
                   </span>
                 )}
-                <span className="text-xs text-slate-400">• Estimator Job Dossier</span>
+                <span className="text-xs text-slate-400">• Contract &amp; Estimator Dossier</span>
               </div>
               <h2 className="text-lg font-bold text-white tracking-tight truncate max-w-xl">
                 {job?.projectName || 'Loading Project...'}
@@ -335,8 +382,23 @@ export default function EstimatorJobModal({
             </div>
 
             {/* Navigation Tabs */}
-            <div className="px-6 bg-white border-b border-slate-200 flex items-center justify-between">
+            <div className="px-6 bg-white border-b border-slate-200 flex items-center justify-between overflow-x-auto">
               <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setActiveTab('contractors')}
+                  className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all whitespace-nowrap ${
+                    activeTab === 'contractors'
+                      ? 'border-indigo-600 text-indigo-700'
+                      : 'border-transparent text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <Building className="w-3.5 h-3.5" />
+                  <span>Bidding Contractors</span>
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-indigo-100 text-indigo-800 font-mono">
+                    {contractorBids.length || 1}
+                  </span>
+                </button>
+
                 <button
                   onClick={() => setActiveTab('attachments')}
                   className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all ${
@@ -404,6 +466,120 @@ export default function EstimatorJobModal({
 
             {/* Main Content Area */}
             <div className="p-6 overflow-y-auto flex-1 bg-slate-50/60">
+              {/* TAB 0: BIDDING CONTRACTORS ON CONTRACT */}
+              {activeTab === 'contractors' && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3.5 rounded-xl border border-slate-200">
+                    <div>
+                      <h3 className="text-xs font-extrabold text-slate-900">
+                        Bidding Contractors for Contract {contractInfo?.contract_number || job?.bidNumber || ''}
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        1 shared quote price applies across all GCs below. Marking one contractor as <strong>Won</strong> creates the active Job and automatically closes competing GCs as <strong>Lost</strong>.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 text-[10px] uppercase text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="py-2.5 px-4">Bid #</th>
+                          <th className="py-2.5 px-4">Contractor (GC)</th>
+                          <th className="py-2.5 px-4">Due Date</th>
+                          <th className="py-2.5 px-4">Status</th>
+                          <th className="py-2.5 px-4 text-right">Outcome / Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(contractorBids.length > 0
+                          ? contractorBids
+                          : [
+                              {
+                                id: job?.id,
+                                bidNumber: job?.bidNumber,
+                                clientCompany: job?.clientCompany,
+                                bidDueDate: job?.bidDueDate,
+                                estimatorStatus: job?.estimatorStatus,
+                                subject: job?.projectName,
+                              },
+                            ]
+                        ).map((cb: any) => {
+                          const isBusy = updatingContractorId === cb.id;
+                          return (
+                            <tr key={cb.id} className="hover:bg-slate-50/70">
+                              <td className="py-3 px-4 font-mono font-bold text-blue-700 whitespace-nowrap">
+                                {cb.bidNumber || '—'}
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="font-bold text-slate-900">{cb.clientCompany}</div>
+                                <div className="text-[11px] text-slate-500 truncate max-w-xs">
+                                  {cb.subject}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                                {cb.bidDueDate ? formatFriendlyDate(cb.bidDueDate) : '—'}
+                              </td>
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                    cb.estimatorStatus === 'won'
+                                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                      : cb.estimatorStatus === 'lost'
+                                        ? 'bg-rose-100 text-rose-700 border border-rose-200'
+                                        : cb.estimatorStatus === 'bid_submitted'
+                                          ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                                          : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                  }`}
+                                >
+                                  {(cb.estimatorStatus || 'assigned').replace(/_/g, ' ')}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {cb.estimatorStatus !== 'bid_submitted' &&
+                                    cb.estimatorStatus !== 'won' &&
+                                    cb.estimatorStatus !== 'lost' && (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleContractorBidAction(cb, 'bid_submitted')}
+                                        className="px-2 py-1 rounded bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-[11px] font-semibold disabled:opacity-50"
+                                      >
+                                        Submitted
+                                      </button>
+                                    )}
+                                  {cb.estimatorStatus !== 'won' && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => handleContractorBidAction(cb, 'won')}
+                                      className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-50"
+                                    >
+                                      Won
+                                    </button>
+                                  )}
+                                  {cb.estimatorStatus !== 'lost' && cb.estimatorStatus !== 'won' && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => handleContractorBidAction(cb, 'lost')}
+                                      className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold disabled:opacity-50"
+                                    >
+                                      Lost
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               {/* TAB 4: LINKED MATERIAL QUOTE / CART */}
               {activeTab === 'quote' && (
                 <div className="space-y-4">
@@ -897,24 +1073,38 @@ export default function EstimatorJobModal({
       <ConfirmWonJobModal
         isOpen={showConfirmWon}
         bid={
-          job
+          (wonOverrideBid || job)
             ? {
-                id: job.id,
-                bidNumber: job.bidNumber || null,
-                projectName: job.projectName || null,
-                clientCompany: job.clientCompany || null,
-                clientEmail: emails[0]?.senderEmail || null,
-                addressStreet: job.projectAddress || null,
-                scopeOfWork: job.scopeSummary || null,
-                estimatorName: job.assignedEstimator || null,
-                notes: notes || job.estimatorNotes || null,
+                id: wonOverrideBid?.id || job!.id,
+                bidNumber: wonOverrideBid?.bidNumber || job?.bidNumber || null,
+                projectName: job?.projectName || null,
+                clientCompany: wonOverrideBid?.clientCompany || job?.clientCompany || null,
+                clientEmail: emails.find((e: any) => e.id === (wonOverrideBid?.id || job?.id))?.senderEmail || emails[0]?.senderEmail || null,
+                addressStreet: job?.projectAddress || null,
+                scopeOfWork: job?.scopeSummary || null,
+                estimatorName: job?.assignedEstimator || null,
+                notes: notes || job?.estimatorNotes || null,
               }
             : null
         }
-        onClose={() => setShowConfirmWon(false)}
-        onConfirmed={() => {
+        onClose={() => {
           setShowConfirmWon(false);
+          setWonOverrideBid(null);
+        }}
+        onConfirmed={() => {
+          const wonId = wonOverrideBid?.id || job?.id;
+          setShowConfirmWon(false);
+          setWonOverrideBid(null);
           setJob((prev: any) => (prev ? { ...prev, estimatorStatus: 'won' } : prev));
+          setContractorBids((prev) =>
+            prev.map((cb) =>
+              cb.id === wonId
+                ? { ...cb, estimatorStatus: 'won' }
+                : cb.estimatorStatus && !['won', 'lost', 'no_bid'].includes(cb.estimatorStatus)
+                  ? { ...cb, estimatorStatus: 'lost' }
+                  : cb
+            )
+          );
           setSaveSuccess(true);
           setTimeout(() => setSaveSuccess(false), 2500);
           if (onJobUpdated) onJobUpdated();

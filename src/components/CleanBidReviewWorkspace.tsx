@@ -23,6 +23,8 @@ import {
   Download,
   KeyRound,
   Wand2,
+  Building2,
+  Unlink,
 } from 'lucide-react';
 import EmailDocumentViewer from '@/components/EmailDocumentViewer';
 import { formatFriendlyDate, getEstimatorColor, normalizeDateToYyyyMmDd } from '@/lib/date-utils';
@@ -44,6 +46,10 @@ const REVIEW_CATEGORIES = [
 
 interface ReviewEmailItem {
   id: string;
+  contractId: string | null;
+  contractNumber: string | null;
+  contractProjectName: string | null;
+  contractStatus: string | null;
   bidNumber: string | null;
   matchedBidNumber: string | null;
   matchReason: string | null;
@@ -134,6 +140,10 @@ function mapRawBidToReviewItem(r: any): ReviewEmailItem {
 
   return {
     id: r.id,
+    contractId: r.contract_id || r.contract?.id || null,
+    contractNumber: r.contract?.contract_number || null,
+    contractProjectName: r.contract?.project_name || null,
+    contractStatus: r.contract?.status || null,
     bidNumber: r.bid_number || null,
     matchedBidNumber: r.matched_bid_number || null,
     matchReason: r.match_reason || null,
@@ -186,6 +196,14 @@ function getPlatformBadgeClass(platform: PlatformName): string {
       return 'bg-orange-100 text-orange-900 border-orange-200';
     case 'SmartBid':
       return 'bg-teal-100 text-teal-900 border-teal-200';
+    case 'PipelineSuite':
+      return 'bg-indigo-100 text-indigo-900 border-indigo-200';
+    case 'Pantera':
+      return 'bg-amber-100 text-amber-900 border-amber-200';
+    case 'Downtobid':
+      return 'bg-emerald-100 text-emerald-900 border-emerald-200';
+    case 'ReproConnect':
+      return 'bg-cyan-100 text-cyan-900 border-cyan-200';
     case 'TradeTapp':
       return 'bg-slate-200 text-slate-800 border-slate-300';
     default:
@@ -238,6 +256,7 @@ export default function CleanBidReviewWorkspace({
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [platformFilter, setPlatformFilter] = useState<string>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 75;
@@ -261,6 +280,15 @@ export default function CleanBidReviewWorkspace({
   const [draftDriveUrl, setDraftDriveUrl] = useState('');
   const [draftScopeSummary, setDraftScopeSummary] = useState('');
   const [draftMatchedBidNumber, setDraftMatchedBidNumber] = useState('');
+
+  // Contract linking & sibling contractor bids state
+  const [linkedContract, setLinkedContract] = useState<any | null>(null);
+  const [linkedContractorBids, setLinkedContractorBids] = useState<any[]>([]);
+  const [loadingContract, setLoadingContract] = useState(false);
+  const [contractSuggestions, setContractSuggestions] = useState<any[]>([]);
+  const [contractSearchQuery, setContractSearchQuery] = useState('');
+  const [contractSearchResults, setContractSearchResults] = useState<any[]>([]);
+  const [isLinkingContract, setIsLinkingContract] = useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
@@ -357,6 +385,12 @@ export default function CleanBidReviewWorkspace({
       if (categoryFilter !== 'ALL' && categoryFilter !== 'UNLABELED' && item.sticker !== categoryFilter) {
         return false;
       }
+      if (platformFilter === 'NONE' && item.platform) {
+        return false;
+      }
+      if (platformFilter !== 'ALL' && platformFilter !== 'NONE' && item.platform !== platformFilter) {
+        return false;
+      }
       if (!q) return true;
       const hay = [
         item.subject,
@@ -375,7 +409,7 @@ export default function CleanBidReviewWorkspace({
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [items, searchQuery, categoryFilter]);
+  }, [items, searchQuery, categoryFilter, platformFilter]);
 
   // Keep selectedId synced to filtered list
   useEffect(() => {
@@ -507,6 +541,135 @@ export default function CleanBidReviewWorkspace({
         setLoadingBodyId((curr) => (curr === bidId ? null : curr));
       });
   }, [selectedItem]);
+
+  // Fetch linked Contract + Contractor Bids, or suggested matching Contracts
+  const refreshContractContext = useCallback(async (item: ReviewEmailItem | null) => {
+    if (!item) {
+      setLinkedContract(null);
+      setLinkedContractorBids([]);
+      setContractSuggestions([]);
+      return;
+    }
+
+    if (item.contractId) {
+      setLoadingContract(true);
+      try {
+        const res = await fetch(`/api/contracts/${item.contractId}`);
+        const data = await res.json();
+        if (res.ok && data?.contract) {
+          setLinkedContract(data.contract);
+          setLinkedContractorBids(Array.isArray(data.contractorBids) ? data.contractorBids : []);
+        }
+      } catch {
+        // ignore
+      } finally {
+        setLoadingContract(false);
+      }
+      setContractSuggestions([]);
+    } else {
+      setLinkedContract(null);
+      setLinkedContractorBids([]);
+      const params = new URLSearchParams();
+      if (item.projectName) params.set('projectName', item.projectName);
+      if (item.street) params.set('street', item.street);
+      if (item.city) params.set('city', item.city);
+      if (item.state) params.set('state', item.state);
+      if (params.toString()) {
+        fetch(`/api/contracts/suggest?${params.toString()}`)
+          .then((r) => r.json())
+          .then((d) => {
+            setContractSuggestions(Array.isArray(d?.suggestions) ? d.suggestions : []);
+          })
+          .catch(() => setContractSuggestions([]));
+      } else {
+        setContractSuggestions([]);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    setContractSearchQuery('');
+    setContractSearchResults([]);
+    refreshContractContext(selectedItem);
+  }, [selectedItem?.id, selectedItem?.contractId, refreshContractContext]);
+
+  useEffect(() => {
+    const q = contractSearchQuery.trim();
+    if (q.length < 2) {
+      setContractSearchResults([]);
+      return;
+    }
+    const t = setTimeout(() => {
+      fetch(`/api/contracts/suggest?q=${encodeURIComponent(q)}`)
+        .then((r) => r.json())
+        .then((d) => {
+          setContractSearchResults(Array.isArray(d?.suggestions) ? d.suggestions : []);
+        })
+        .catch(() => setContractSearchResults([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [contractSearchQuery]);
+
+  const handleLinkToContract = async (targetContractId: string) => {
+    if (!selectedItem) return;
+    setIsLinkingContract(true);
+    try {
+      const res = await fetch(`/api/bid-requests/${selectedItem.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contractId: targetContractId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(`Failed to link contract: ${data.error || 'Error'}`);
+        return;
+      }
+      const updatedItem = mapRawBidToReviewItem(data.bidRequest);
+      const cached = detailCacheRef.current.get(selectedItem.id);
+      const merged = { ...(cached ? { ...updatedItem, ...cached } : updatedItem), contractId: targetContractId };
+      setItems((prev) => prev.map((it) => (it.id === selectedItem.id ? merged : it)));
+      if (data.bidRequest?.raw_payload?.assigned_estimator_name && !draftEstimator) {
+        setDraftEstimator(data.bidRequest.raw_payload.assigned_estimator_name);
+      }
+      setContractSearchQuery('');
+      setContractSearchResults([]);
+      await refreshContractContext(merged);
+      showToast(`Linked as ${data.bidRequest?.bid_number || 'Contract Bid'}`);
+    } catch (err: any) {
+      showToast(`Error: ${err.message || 'Network error'}`);
+    } finally {
+      setIsLinkingContract(false);
+    }
+  };
+
+  const handleUnlinkContract = async () => {
+    if (!selectedItem || !selectedItem.contractId) return;
+    setIsLinkingContract(true);
+    try {
+      const res = await fetch(`/api/bid-requests/${selectedItem.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ unlinkContract: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(`Failed to unlink contract: ${data.error || 'Error'}`);
+        return;
+      }
+      const updatedItem = mapRawBidToReviewItem(data.bidRequest);
+      const cached = detailCacheRef.current.get(selectedItem.id);
+      const merged = { ...(cached ? { ...updatedItem, ...cached } : updatedItem), contractId: null };
+      setItems((prev) => prev.map((it) => (it.id === selectedItem.id ? merged : it)));
+      setLinkedContract(null);
+      setLinkedContractorBids([]);
+      await refreshContractContext(merged);
+      showToast('Unlinked from Contract.');
+    } catch (err: any) {
+      showToast(`Error: ${err.message || 'Network error'}`);
+    } finally {
+      setIsLinkingContract(false);
+    }
+  };
 
   const totalItems = filteredItems.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
@@ -721,13 +884,34 @@ export default function CleanBidReviewWorkspace({
             ))}
           </select>
 
+          <select
+            value={platformFilter}
+            onChange={(e) => {
+              setPlatformFilter(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            title="Filter emails by bid portal parser"
+          >
+            <option value="ALL">All Portals</option>
+            <option value="NONE">No Parser Yet</option>
+            <option value="BuildingConnected">BuildingConnected</option>
+            <option value="Procore">Procore</option>
+            <option value="SmartBid">SmartBid</option>
+            <option value="PipelineSuite">PipelineSuite</option>
+            <option value="Pantera">Pantera</option>
+            <option value="Downtobid">Downtobid</option>
+            <option value="ReproConnect">ReproConnect</option>
+            <option value="TradeTapp">TradeTapp</option>
+          </select>
+
           {view === 'queue' && (
             <button
               type="button"
               onClick={handleReparsePlatforms}
               disabled={isReparsingPlatforms || isLoading}
               className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
-              title="Extract Procore, BuildingConnected & SmartBid portal links and job details across Nov 12+ emails"
+              title="Extract BuildingConnected, Procore, SmartBid, PipelineSuite, Pantera, Downtobid & ReproConnect portal links and job details across Nov 12+ emails"
             >
               {isReparsingPlatforms ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
@@ -1076,7 +1260,7 @@ export default function CleanBidReviewWorkspace({
                           showToast(`Copied access key: ${effectiveAccessKey}`);
                         }}
                         className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-mono inline-flex items-center gap-1.5"
-                        title="Click to copy SmartBid access key"
+                        title="Click to copy access key"
                       >
                         <KeyRound className="w-3.5 h-3.5 text-teal-700" />
                         <span>Key: {effectiveAccessKey}</span>
@@ -1126,7 +1310,222 @@ export default function CleanBidReviewWorkspace({
                 </div>
               </div>
 
-              {/* 2. Editable Extracted Job Details Card */}
+              {/* 2. Contract & Multi-GC Bids Panel */}
+              <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-blue-600" />
+                    <h3 className="text-xs font-bold text-slate-900">
+                      Contract &amp; Linked Contractor Bids
+                    </h3>
+                    {linkedContract?.contract_number && (
+                      <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                        {linkedContract.contract_number}
+                      </span>
+                    )}
+                    {selectedItem.bidNumber && (
+                      <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                        Bid: {selectedItem.bidNumber}
+                      </span>
+                    )}
+                  </div>
+                  {linkedContract && (
+                    <button
+                      type="button"
+                      onClick={handleUnlinkContract}
+                      disabled={isLinkingContract}
+                      className="text-[11px] text-slate-500 hover:text-rose-600 inline-flex items-center gap-1"
+                      title="Unlink this email from its current Contract"
+                    >
+                      <Unlink className="w-3 h-3" />
+                      <span>Unlink</span>
+                    </button>
+                  )}
+                </div>
+
+                {loadingContract ? (
+                  <div className="text-xs text-slate-500 flex items-center gap-2 py-1">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                    <span>Loading Contract bids...</span>
+                  </div>
+                ) : linkedContract ? (
+                  <div className="space-y-2.5">
+                    <div className="rounded-lg border border-blue-100 bg-blue-50/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="font-bold text-slate-900">{linkedContract.project_name}</span>
+                        {(linkedContract.project_address_city || linkedContract.project_address_state) && (
+                          <span className="text-slate-600 ml-2">
+                            ({[linkedContract.project_address_street, linkedContract.project_address_city, linkedContract.project_address_state].filter(Boolean).join(', ')})
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px]">
+                        {linkedContract.assigned_estimator_name && (
+                          <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
+                            Est: {linkedContract.assigned_estimator_name}
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded-full bg-white border border-blue-200 font-semibold text-blue-800 uppercase">
+                          {linkedContract.status || 'active'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {linkedContractorBids.length > 0 && (
+                      <div className="border border-slate-200 rounded-lg overflow-hidden">
+                        <div className="bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-600 border-b border-slate-200 flex items-center justify-between">
+                          <span>Bidding Contractors on This Contract ({linkedContractorBids.length})</span>
+                          <span>1 Quote Price Shared Across GCs</span>
+                        </div>
+                        <div className="divide-y divide-slate-100">
+                          {linkedContractorBids.map((cb: any) => {
+                            const isCurr = cb.id === selectedItem.id;
+                            return (
+                              <div
+                                key={cb.id}
+                                className={`px-3 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                                  isCurr ? 'bg-blue-50/60' : 'bg-white'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="font-mono text-[11px] font-bold text-slate-700 shrink-0">
+                                    {cb.bidNumber || '—'}
+                                  </span>
+                                  <span className="font-semibold text-slate-900 truncate">
+                                    {cb.clientCompany}
+                                  </span>
+                                  {isCurr && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-600 text-white font-semibold">
+                                      Viewing
+                                    </span>
+                                  )}
+                                  {cb.platform && (
+                                    <span
+                                      className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold ${getPlatformBadgeClass(
+                                        cb.platform
+                                      )}`}
+                                    >
+                                      {cb.platform}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2 text-[11px] text-slate-600 shrink-0">
+                                  {cb.bidDueDate && (
+                                    <span>Due {formatFriendlyDate(cb.bidDueDate)}</span>
+                                  )}
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 capitalize font-medium">
+                                    {(cb.estimatorStatus || 'unassigned').replace(/_/g, ' ')}
+                                  </span>
+                                  {cb.portalUrl && (
+                                    <a
+                                      href={cb.portalUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-blue-600 hover:underline inline-flex items-center gap-0.5"
+                                    >
+                                      Portal <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] text-slate-500">
+                      Not linked to a Contract yet. Link this email to an existing Contract if another GC is bidding the same job, or confirm below to create a new Contract automatically.
+                    </p>
+
+                    {contractSuggestions.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="text-[11px] font-semibold text-amber-800 block">
+                          Suggested Matching Contracts:
+                        </span>
+                        <div className="flex flex-col gap-1.5">
+                          {contractSuggestions.map((sg: any) => (
+                            <div
+                              key={sg.id}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-[11px] font-bold text-amber-900">
+                                    {sg.contract_number}
+                                  </span>
+                                  <span className="font-semibold text-slate-900 truncate">
+                                    {sg.project_name}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-600 truncate">
+                                  {sg.contractors?.length > 0
+                                    ? `GCs: ${sg.contractors.join(', ')}`
+                                    : sg.reasons?.join(' • ')}
+                                  {sg.assigned_estimator_name
+                                    ? ` · Est: ${sg.assigned_estimator_name}`
+                                    : ''}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleLinkToContract(sg.id)}
+                                disabled={isLinkingContract}
+                                className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold shrink-0 disabled:opacity-50"
+                              >
+                                {isLinkingContract ? 'Linking...' : 'Link Contract'}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={contractSearchQuery}
+                        onChange={(e) => setContractSearchQuery(e.target.value)}
+                        placeholder="Search existing Contracts by BID-26-XXXX, project name, street, or city..."
+                        className="w-full h-8 pl-8 pr-3 rounded-md border border-slate-300 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                      {contractSearchResults.length > 0 && (
+                        <div className="mt-1 border border-slate-200 rounded-lg bg-white shadow-sm divide-y divide-slate-100 max-h-44 overflow-y-auto">
+                          {contractSearchResults.map((c: any) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => handleLinkToContract(c.id)}
+                              disabled={isLinkingContract}
+                              className="w-full text-left px-3 py-2 hover:bg-blue-50 text-xs flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-mono font-bold text-blue-700 mr-2">
+                                  {c.contract_number}
+                                </span>
+                                <span className="font-semibold text-slate-900">{c.project_name}</span>
+                                {c.contractors?.length > 0 && (
+                                  <span className="text-[11px] text-slate-500 ml-2">
+                                    ({c.contractors.join(', ')})
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[11px] font-semibold text-blue-700 shrink-0">
+                                Link →
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Editable Extracted Job Details Card */}
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold text-slate-900">

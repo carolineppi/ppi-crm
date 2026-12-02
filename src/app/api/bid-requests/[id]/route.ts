@@ -1,8 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { createOrSyncJobFromBid, JobOverrides } from '@/lib/jobs/createJobFromBid';
+import {
+  allocateContractBidNumber,
+  attachBidToContract,
+  createContractRecord,
+  resolveContractWinLoss,
+  syncContractSummary,
+} from '@/lib/contracts/contractManager';
 
 interface UpdatePayload {
+  contractId?: string | null;
+  unlinkContract?: boolean;
   newSticker?: string;
   matchedBidNumber?: string | null;
   linkToBidNumber?: string | null;
@@ -348,21 +357,40 @@ export async function PATCH(
         updates.triage_status = body.assignedEstimator ? 'assigned' : 'ready_for_assignment';
         updates.estimator_status = body.assignedEstimator ? 'assigned' : 'unassigned';
 
-        // Ensure internal Bid Number exists
-        if (!currentRecord.bid_number) {
+        // Ensure internal Contract & Contractor Bid Number exist (`BID-YY-XXXX` + `-N`)
+        if (!currentRecord.contract_id && !body.contractId && !body.unlinkContract) {
+          const newContract = await createContractRecord(supabase, {
+            projectName:
+              updates.project_name ||
+              currentRecord.project_name ||
+              currentRecord.email_subject ||
+              'Untitled Project',
+            street: updates.project_address_street ?? currentRecord.project_address_street,
+            city: updates.project_address_city ?? currentRecord.project_address_city,
+            state: updates.project_address_state ?? currentRecord.project_address_state,
+            zip: updates.project_address_zip ?? currentRecord.project_address_zip,
+            scopeSummary: updates.scope_summary ?? currentRecord.scope_summary,
+            bidDueDate: updates.bid_due_date ?? currentRecord.bid_due_date,
+            bidDueTime:
+              updates.raw_payload?.bid_due_time ?? currentRecord.raw_payload?.bid_due_time ?? null,
+            assignedEstimatorName:
+              updates.raw_payload?.assigned_estimator_name ??
+              currentRecord.raw_payload?.assigned_estimator_name ??
+              null,
+            googleDriveFolderUrl:
+              updates.google_drive_folder_url ?? currentRecord.google_drive_folder_url,
+            preferredContractNumber: currentRecord.bid_number || null,
+          });
+          updates.contract_id = newContract.id;
+          updates.bid_number = await allocateContractBidNumber(supabase, newContract.id);
+        } else if (currentRecord.contract_id && !currentRecord.bid_number) {
+          updates.bid_number = await allocateContractBidNumber(
+            supabase,
+            currentRecord.contract_id
+          );
+        } else if (!currentRecord.bid_number) {
           const { data: nextNum } = await supabase.rpc('get_next_bid_number');
-          if (nextNum) {
-            updates.bid_number = nextNum;
-          } else {
-            // Fallback sequence query
-            const currentYear = new Date().getFullYear().toString().slice(-2);
-            const { count } = await supabase
-              .from('bid_requests')
-              .select('id', { count: 'exact', head: true })
-              .not('bid_number', 'is', null);
-            const seq = (count || 0) + 1;
-            updates.bid_number = `BID-${currentYear}-${seq.toString().padStart(4, '0')}`;
-          }
+          updates.bid_number = nextNum ? `${nextNum}-1` : currentRecord.bid_number;
         }
       } else if (sticker === 'Addendum / RFI') {
         // CASE B: Reclassified to Addendum / RFI
@@ -518,8 +546,12 @@ export async function PATCH(
       };
     }
 
+    if (body.unlinkContract) {
+      updates.contract_id = null;
+    }
+
     // 4. Execute update in Supabase
-    const { data: updated, error: updateError } = await supabase
+    let { data: updated, error: updateError } = await supabase
       .from('bid_requests')
       .update(updates)
       .eq('id', id)
@@ -534,10 +566,53 @@ export async function PATCH(
       );
     }
 
-    // 5. Cascade Estimator Assignment to all linked Addendums & project records
-    if (body.assignedEstimator !== undefined && (currentRecord.bid_number || currentRecord.duplicate_group_id)) {
+    // 4b. Explicit Contract link on PATCH
+    const previousContractId = currentRecord.contract_id || null;
+    if (body.contractId && !body.unlinkContract && body.contractId !== previousContractId) {
+      const isItb =
+        updated.email_intent === 'invitation_to_bid' ||
+        body.newSticker === 'ITB';
+      await attachBidToContract(supabase, {
+        bidId: id,
+        contractId: body.contractId,
+        isItb,
+      });
+      const { data: reFetched } = await supabase
+        .from('bid_requests')
+        .select('*')
+        .eq('id', id)
+        .single();
+      if (reFetched) updated = reFetched;
+    }
+
+    // 5. Cascade Estimator Assignment across the Contract and linked Addendums / Sibling Bids
+    const activeContractId = updated.contract_id || null;
+    if (body.assignedEstimator !== undefined && activeContractId) {
+      const estName =
+        body.assignedEstimator &&
+        body.assignedEstimator !== 'Not Bidding' &&
+        body.assignedEstimator !== 'No Bid'
+          ? body.assignedEstimator.trim()
+          : null;
+      await supabase
+        .from('contracts')
+        .update({
+          assigned_estimator_name: estName,
+          assigned_estimator_id: updates.assigned_estimator_id || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', activeContractId);
+    }
+
+    if (
+      body.assignedEstimator !== undefined &&
+      (activeContractId || currentRecord.bid_number || currentRecord.duplicate_group_id)
+    ) {
       try {
         const orConditions: string[] = [];
+        if (activeContractId) {
+          orConditions.push(`contract_id.eq.${activeContractId}`);
+        }
         if (currentRecord.bid_number) {
           orConditions.push(`matched_bid_number.eq.${currentRecord.bid_number}`);
           orConditions.push(`matched_bid_id.eq.${id}`);
@@ -548,17 +623,20 @@ export async function PATCH(
 
         const { data: linkedChildren } = await supabase
           .from('bid_requests')
-          .select('id, raw_payload')
+          .select('id, raw_payload, estimator_status')
           .neq('id', id)
           .or(orConditions.join(','));
 
         if (linkedChildren && linkedChildren.length > 0) {
           for (const child of linkedChildren) {
+            const keepChildStatus = ['in_progress', 'quoted', 'bid_submitted', 'won', 'lost'].includes(
+              child.estimator_status || ''
+            );
             await supabase
               .from('bid_requests')
               .update({
                 assigned_estimator_id: updates.assigned_estimator_id,
-                estimator_status: updates.estimator_status,
+                ...(keepChildStatus ? {} : { estimator_status: updates.estimator_status }),
                 triage_status: body.assignedEstimator ? 'assigned' : 'ready_for_assignment',
                 raw_payload: {
                   ...(child.raw_payload || {}),
@@ -586,8 +664,24 @@ export async function PATCH(
             updated.raw_payload?.assigned_estimator_name ??
             'Estimator',
         });
+        if (updated.contract_id) {
+          await resolveContractWinLoss(supabase, {
+            contractId: updated.contract_id,
+            winningBidId: updated.id,
+            jobId: createdJobResult?.job?.id || null,
+            quoteAmount:
+              createdJobResult?.job?.quote_amount ?? body.jobOverrides?.quoteAmount ?? null,
+          });
+        }
       } catch (jobErr) {
         console.error('Failed to auto-create job from won bid:', jobErr);
+      }
+    } else {
+      if (previousContractId && previousContractId !== updated.contract_id) {
+        await syncContractSummary(supabase, previousContractId).catch(() => {});
+      }
+      if (updated.contract_id) {
+        await syncContractSummary(supabase, updated.contract_id).catch(() => {});
       }
     }
 

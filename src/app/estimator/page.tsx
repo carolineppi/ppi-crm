@@ -46,7 +46,16 @@ const ESTIMATORS = [
 
 interface JobItem {
   id: string;
+  contractId?: string | null;
+  contractNumber?: string | null;
   bidNumber?: string | null;
+  contractorBids?: Array<{
+    id: string;
+    bidNumber?: string | null;
+    clientCompany: string;
+    estimatorStatus: string;
+    bidDueDate?: string | null;
+  }>;
   projectName: string;
   clientCompany: string;
   clientName?: string | null;
@@ -152,8 +161,13 @@ export default function EstimatorWorkspacePage() {
       const data = await res.json();
       const cartsData = await cartsRes.json().catch(() => ({ carts: [] }));
       const cartsByBidId: Record<string, any[]> = {};
+      const cartsByContractId: Record<string, any[]> = {};
       if (Array.isArray(cartsData.carts)) {
         cartsData.carts.forEach((c: any) => {
+          if (c.contract_id) {
+            if (!cartsByContractId[c.contract_id]) cartsByContractId[c.contract_id] = [];
+            cartsByContractId[c.contract_id].push(c);
+          }
           if (c.bid_request_id) {
             if (!cartsByBidId[c.bid_request_id]) cartsByBidId[c.bid_request_id] = [];
             cartsByBidId[c.bid_request_id].push(c);
@@ -161,10 +175,18 @@ export default function EstimatorWorkspacePage() {
         });
       }
       if (data.bidRequests && Array.isArray(data.bidRequests)) {
-        // Group child addendums / duplicates count & quote carts by duplicate_group_id
+        // Group emails/bids at Contract level first (fallback to duplicate_group_id)
         const groupCounts: Record<string, number> = {};
         const cartsByGroupId: Record<string, any[]> = {};
         const bestRepByGroup: Record<string, any> = {};
+        const contractorBidsByGroup: Record<string, any[]> = {};
+
+        const getGroupKey = (r: any) =>
+          r.contract_id
+            ? `contract:${r.contract_id}`
+            : r.duplicate_group_id
+              ? `group:${r.duplicate_group_id}`
+              : null;
 
         const scoreRecord = (r: any) => {
           let score = 0;
@@ -176,23 +198,37 @@ export default function EstimatorWorkspacePage() {
         };
 
         data.bidRequests.forEach((r: any) => {
-          if (r.duplicate_group_id) {
-            groupCounts[r.duplicate_group_id] = (groupCounts[r.duplicate_group_id] || 0) + 1;
-            if (cartsByBidId[r.id]?.length) {
-              if (!cartsByGroupId[r.duplicate_group_id]) cartsByGroupId[r.duplicate_group_id] = [];
-              cartsByGroupId[r.duplicate_group_id].push(...cartsByBidId[r.id]);
+          const gk = getGroupKey(r);
+          if (gk) {
+            groupCounts[gk] = (groupCounts[gk] || 0) + 1;
+            if (r.contract_id && cartsByContractId[r.contract_id]?.length) {
+              cartsByGroupId[gk] = cartsByContractId[r.contract_id];
+            } else if (cartsByBidId[r.id]?.length) {
+              if (!cartsByGroupId[gk]) cartsByGroupId[gk] = [];
+              cartsByGroupId[gk].push(...cartsByBidId[r.id]);
             }
-            const existing = bestRepByGroup[r.duplicate_group_id];
+            if (r.email_intent === 'invitation_to_bid' || r.bid_number) {
+              if (!contractorBidsByGroup[gk]) contractorBidsByGroup[gk] = [];
+              contractorBidsByGroup[gk].push({
+                id: r.id,
+                bidNumber: r.bid_number || null,
+                clientCompany: r.client_company || r.ai_analysis?.clientCompany || r.sender_name || 'Direct Client',
+                estimatorStatus: r.estimator_status || 'assigned',
+                bidDueDate: r.bid_due_date || null,
+              });
+            }
+            const existing = bestRepByGroup[gk];
             if (!existing || scoreRecord(r) > scoreRecord(existing)) {
-              bestRepByGroup[r.duplicate_group_id] = r;
+              bestRepByGroup[gk] = r;
             }
           }
         });
 
-        // Deduplicate by duplicate_group_id so each bid only appears ONCE on the Estimator Portal
+        // Deduplicate by Contract (or duplicate_group_id) so each Contract appears ONCE on the Estimator Portal
         const dedupedRows = data.bidRequests.filter((r: any) => {
-          if (!r.duplicate_group_id) return true;
-          return bestRepByGroup[r.duplicate_group_id]?.id === r.id;
+          const gk = getGroupKey(r);
+          if (!gk) return true;
+          return bestRepByGroup[gk]?.id === r.id;
         });
 
         // Filter: Keep anything assigned to an estimator, in an active/submitted/won workflow state, or primary ITB records
@@ -266,12 +302,32 @@ export default function EstimatorWorkspacePage() {
               ? r.raw_payload.attachments
               : [];
 
-            const totalInGroup = r.duplicate_group_id ? groupCounts[r.duplicate_group_id] || 1 : 1;
+            const gk = getGroupKey(r);
+            const totalInGroup = gk ? groupCounts[gk] || 1 : 1;
+            const groupContractorBids = gk ? contractorBidsByGroup[gk] || [] : [];
+            const contractStatusResolved =
+              groupContractorBids.some((cb: any) => cb.estimatorStatus === 'won')
+                ? 'won'
+                : groupContractorBids.length > 0 && groupContractorBids.every((cb: any) => cb.estimatorStatus === 'lost')
+                  ? 'lost'
+                  : r.contract?.status && ['won', 'lost', 'bid_submitted', 'in_progress', 'quoted'].includes(r.contract.status)
+                    ? r.contract.status
+                    : r.estimator_status || 'assigned';
 
             return {
               id: r.id,
+              contractId: r.contract_id || r.contract?.id || null,
+              contractNumber:
+                r.contract?.contract_number ||
+                (r.bid_number ? String(r.bid_number).replace(/-\d+$/, '') : null),
               bidNumber: r.bid_number || null,
-              projectName: r.project_name || r.ai_analysis?.projectName || r.email_subject || 'Untitled Project',
+              contractorBids: groupContractorBids,
+              projectName:
+                r.contract?.project_name ||
+                r.project_name ||
+                r.ai_analysis?.projectName ||
+                r.email_subject ||
+                'Untitled Project',
               clientCompany: r.client_company || r.ai_analysis?.clientCompany || 'Direct Client',
               clientName: r.client_name || null,
               clientPhone: r.client_phone || null,
@@ -282,10 +338,10 @@ export default function EstimatorWorkspacePage() {
               estimatorNotes: r.raw_payload?.estimator_notes || null,
               projectAddress: [r.project_address_city, r.project_address_state].filter(Boolean).join(', ') || null,
               jobCode: r.job_code,
-              assignedEstimator: assignedName,
-              estimatorStatus: r.estimator_status || 'assigned',
-              bidDueDate: r.bid_due_date,
-              bidDueTime: r.bid_due_time || r.raw_payload?.bid_due_time || null,
+              assignedEstimator: assignedName || r.contract?.assigned_estimator_name || null,
+              estimatorStatus: contractStatusResolved,
+              bidDueDate: r.contract?.bid_due_date || r.bid_due_date,
+              bidDueTime: r.contract?.bid_due_time || r.bid_due_time || r.raw_payload?.bid_due_time || null,
               googleDriveFolderUrl: r.google_drive_folder_url || null,
               scopeSummary: r.scope_summary || r.ai_analysis?.scopeSummary || null,
               receivedAt: new Date(r.email_received_at || r.created_at).toLocaleDateString([], {
@@ -300,7 +356,8 @@ export default function EstimatorWorkspacePage() {
               duplicateCount: Math.max(0, totalInGroup - 1),
               quoteSummary: (() => {
                 const list =
-                  (r.duplicate_group_id ? cartsByGroupId[r.duplicate_group_id] : null) ||
+                  (r.contract_id ? cartsByContractId[r.contract_id] : null) ||
+                  (gk ? cartsByGroupId[gk] : null) ||
                   cartsByBidId[r.id] ||
                   [];
                 const validCarts = list.filter((c: any) => Array.isArray(c.items) && c.items.length > 0);
@@ -459,7 +516,14 @@ export default function EstimatorWorkspacePage() {
       const match =
         b.projectName.toLowerCase().includes(q) ||
         b.clientCompany.toLowerCase().includes(q) ||
+        (b.contractNumber && b.contractNumber.toLowerCase().includes(q)) ||
         (b.bidNumber && b.bidNumber.toLowerCase().includes(q)) ||
+        (b.contractorBids &&
+          b.contractorBids.some(
+            (cb) =>
+              cb.clientCompany.toLowerCase().includes(q) ||
+              (cb.bidNumber && cb.bidNumber.toLowerCase().includes(q))
+          )) ||
         (b.jobCode && b.jobCode.toLowerCase().includes(q)) ||
         (b.scopeSummary && b.scopeSummary.toLowerCase().includes(q));
       if (!match) return false;
@@ -778,9 +842,16 @@ export default function EstimatorWorkspacePage() {
                 {/* Card Top Header */}
                 <div className="p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
-                    <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
-                      {job.bidNumber || 'PENDING'}
-                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                        {job.contractNumber || job.bidNumber || 'PENDING'}
+                      </span>
+                      {job.contractorBids && job.contractorBids.length > 1 && (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                          {job.contractorBids.length} Contractors
+                        </span>
+                      )}
+                    </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap justify-end">
                       {job.bidDueTime && (
@@ -804,7 +875,12 @@ export default function EstimatorWorkspacePage() {
                     <div className="flex items-center gap-1 text-xs text-slate-600 mt-1 font-medium truncate">
                       <Building className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
                       <span className="truncate">
-                        {job.isForwarded && job.originalSenderName ? (
+                        {job.contractorBids && job.contractorBids.length > 1 ? (
+                          <span>
+                            {job.contractorBids.length} GCs Bidding:{' '}
+                            <strong>{job.contractorBids.map((cb) => cb.clientCompany).join(', ')}</strong>
+                          </span>
+                        ) : job.isForwarded && job.originalSenderName ? (
                           <>
                             <strong>{job.originalSenderName}</strong>
                             <span className="text-slate-400 text-[11px] font-normal"> (via coworker)</span>
@@ -814,6 +890,20 @@ export default function EstimatorWorkspacePage() {
                         )}
                       </span>
                     </div>
+
+                    {job.contractorBids && job.contractorBids.length > 1 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {job.contractorBids.map((cb) => (
+                          <span
+                            key={cb.id}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-medium text-slate-700"
+                          >
+                            <span className="font-mono font-bold text-blue-700">{cb.bidNumber || '—'}</span>
+                            <span className="truncate max-w-[130px]">{cb.clientCompany}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     {job.projectAddress && (
                       <div className="text-[11px] text-slate-500 mt-0.5 truncate">

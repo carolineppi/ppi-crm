@@ -7,16 +7,35 @@ export async function GET(request: NextRequest) {
   if (errorResponse) return errorResponse;
   try {
     const bidId = request.nextUrl.searchParams.get('bidId');
+    const contractIdParam = request.nextUrl.searchParams.get('contractId');
     const supabase = createServerSupabaseClient();
 
-    if (bidId) {
-      const { data, error } = await supabase
+    if (contractIdParam || bidId) {
+      let resolvedContractId = contractIdParam || null;
+      if (!resolvedContractId && bidId) {
+        const { data: b } = await supabase
+          .from('bid_requests')
+          .select('contract_id')
+          .eq('id', bidId)
+          .maybeSingle();
+        resolvedContractId = b?.contract_id || null;
+      }
+
+      let cartQuery = supabase
         .from('job_quote_carts')
         .select('*')
-        .eq('bid_request_id', bidId)
         .order('updated_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+        .limit(1);
+
+      if (resolvedContractId && bidId) {
+        cartQuery = cartQuery.or(`contract_id.eq.${resolvedContractId},bid_request_id.eq.${bidId}`);
+      } else if (resolvedContractId) {
+        cartQuery = cartQuery.eq('contract_id', resolvedContractId);
+      } else if (bidId) {
+        cartQuery = cartQuery.eq('bid_request_id', bidId);
+      }
+
+      const { data, error } = await cartQuery.maybeSingle();
 
       if (error) {
         return NextResponse.json({ error: error.message }, { status: 500 });
@@ -52,6 +71,7 @@ export async function POST(request: NextRequest) {
     const {
       id,
       bidRequestId,
+      contractId: bodyContractId,
       title,
       markupPercent = 0,
       notes = null,
@@ -63,8 +83,19 @@ export async function POST(request: NextRequest) {
     const now = new Date().toISOString();
     const supabase = createServerSupabaseClient();
 
+    let resolvedContractId: string | null = bodyContractId || null;
+    if (!resolvedContractId && bidRequestId) {
+      const { data: b } = await supabase
+        .from('bid_requests')
+        .select('contract_id')
+        .eq('id', bidRequestId)
+        .maybeSingle();
+      resolvedContractId = b?.contract_id || null;
+    }
+
     const payload: Record<string, any> = {
       bid_request_id: bidRequestId || null,
+      contract_id: resolvedContractId,
       title: (title || 'Untitled Quote').trim(),
       markup_percent: Number(markupPercent) || 0,
       notes: notes ? String(notes).trim() : null,
@@ -91,15 +122,21 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: error.message }, { status: 500 });
       }
       savedCart = data;
-    } else if (bidRequestId) {
-      // Upsert into an existing draft for this bid_request_id, or insert a new record so multiple printed quotes are preserved
-      const { data: existingDraft } = await supabase
+    } else if (resolvedContractId || bidRequestId) {
+      // Upsert into an existing draft for this Contract (or legacy bid_request_id)
+      let draftQuery = supabase
         .from('job_quote_carts')
         .select('id')
-        .eq('bid_request_id', bidRequestId)
         .eq('status', 'draft')
-        .limit(1)
-        .maybeSingle();
+        .limit(1);
+      if (resolvedContractId && bidRequestId) {
+        draftQuery = draftQuery.or(`contract_id.eq.${resolvedContractId},bid_request_id.eq.${bidRequestId}`);
+      } else if (resolvedContractId) {
+        draftQuery = draftQuery.eq('contract_id', resolvedContractId);
+      } else if (bidRequestId) {
+        draftQuery = draftQuery.eq('bid_request_id', bidRequestId);
+      }
+      const { data: existingDraft } = await draftQuery.maybeSingle();
 
       if (existingDraft?.id) {
         const { data, error } = await supabase
@@ -135,23 +172,37 @@ export async function POST(request: NextRequest) {
       savedCart = data;
     }
 
-    // If "quoted" (printed), switch the linked bid (and its duplicate group siblings) to "bid_submitted" status!
-    if (status === 'quoted' && bidRequestId) {
-      const { data: targetBid, error: bidErr } = await supabase
-        .from('bid_requests')
-        .update({ estimator_status: 'bid_submitted' })
-        .eq('id', bidRequestId)
-        .select('id, duplicate_group_id')
-        .single();
-
-      if (bidErr) {
-        console.error('Failed to update bid estimator_status to bid_submitted:', bidErr);
-      } else if (targetBid?.duplicate_group_id) {
+    // If "quoted" (printed), switch the linked bids (across Contract or duplicate group) to "bid_submitted" status!
+    if (status === 'quoted' && (resolvedContractId || bidRequestId)) {
+      if (resolvedContractId) {
+        await supabase
+          .from('contracts')
+          .update({ status: 'bid_submitted', updated_at: now })
+          .eq('id', resolvedContractId)
+          .not('status', 'in', '("won","lost")');
         await supabase
           .from('bid_requests')
+          .update({ estimator_status: 'bid_submitted', bid_submitted_at: now })
+          .eq('contract_id', resolvedContractId)
+          .eq('email_intent', 'invitation_to_bid')
+          .not('estimator_status', 'in', '("won","lost","no_bid")');
+      } else if (bidRequestId) {
+        const { data: targetBid, error: bidErr } = await supabase
+          .from('bid_requests')
           .update({ estimator_status: 'bid_submitted' })
-          .eq('duplicate_group_id', targetBid.duplicate_group_id)
-          .not('estimator_status', 'in', '("won","lost")');
+          .eq('id', bidRequestId)
+          .select('id, duplicate_group_id')
+          .single();
+
+        if (bidErr) {
+          console.error('Failed to update bid estimator_status to bid_submitted:', bidErr);
+        } else if (targetBid?.duplicate_group_id) {
+          await supabase
+            .from('bid_requests')
+            .update({ estimator_status: 'bid_submitted' })
+            .eq('duplicate_group_id', targetBid.duplicate_group_id)
+            .not('estimator_status', 'in', '("won","lost")');
+        }
       }
     }
 

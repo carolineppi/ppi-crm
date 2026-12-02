@@ -66,13 +66,19 @@ export async function createOrSyncJobFromBid(
     overrides.quoteAmount !== undefined ? overrides.quoteAmount : existingJob?.quote_amount ?? null;
 
   if (computedQuoteAmount === null) {
-    const { data: cart } = await supabase
+    let cartQuery = supabase
       .from('job_quote_carts')
       .select('items, sections, markup_percent')
-      .eq('bid_request_id', bid.id)
       .order('updated_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+      .limit(1);
+
+    if (bid.contract_id) {
+      cartQuery = cartQuery.or(`contract_id.eq.${bid.contract_id},bid_request_id.eq.${bid.id}`);
+    } else {
+      cartQuery = cartQuery.eq('bid_request_id', bid.id);
+    }
+
+    const { data: cart } = await cartQuery.maybeSingle();
 
     if (cart && Array.isArray(cart.items) && cart.items.length > 0) {
       const markup = Number(cart.markup_percent) || 0;
@@ -107,6 +113,7 @@ export async function createOrSyncJobFromBid(
 
   const payload = {
     bid_request_id: bid.id,
+    contract_id: existingJob?.contract_id ?? bid.contract_id ?? null,
     customer_id: resolvedCustomerId,
     job_number:
       overrides.jobNumber ??

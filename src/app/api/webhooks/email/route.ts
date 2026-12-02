@@ -12,6 +12,12 @@ import { deconstructEmailThread } from '@/lib/email-parser/thread-cleaner';
 import { parsePlatformEmail } from '@/lib/email-parser/platform-parser';
 import { normalizeDateToYyyyMmDd } from '@/lib/date-utils';
 import { findBestBidMatchForAddendum, extractProjectCandidate } from '@/lib/matching/match-addendums';
+import {
+  allocateContractBidNumber,
+  createContractRecord,
+  findMatchingContracts,
+  syncContractSummary,
+} from '@/lib/contracts/contractManager';
 import type { EmailAttachmentPayload } from '@/types/bid-request';
 
 function extractBidMetadata(
@@ -321,6 +327,7 @@ export async function POST(request: NextRequest) {
     let matchConfidence: number = ai.matchConfidence || 0;
     let matchReason: string | null = ai.matchReason || null;
     let targetGroupId: string | null = null;
+    let contractId: string | null = null;
     let assignedEstimatorId: string | null = null;
     let assignedEstimatorName: string | null = null;
     let isAutoDispatched = false;
@@ -328,12 +335,13 @@ export async function POST(request: NextRequest) {
     if (matchedBidNumber) {
       const { data: matchedBidRecord } = await supabase
         .from('bid_requests')
-        .select('id, duplicate_group_id, estimator_status, assigned_estimator_id, raw_payload')
+        .select('id, contract_id, duplicate_group_id, estimator_status, assigned_estimator_id, raw_payload')
         .eq('bid_number', matchedBidNumber)
         .maybeSingle();
 
       if (matchedBidRecord) {
         matchedBidId = matchedBidRecord.id;
+        contractId = matchedBidRecord.contract_id || null;
         targetGroupId = matchedBidRecord.duplicate_group_id;
         assignedEstimatorId = matchedBidRecord.assigned_estimator_id || null;
         assignedEstimatorName = matchedBidRecord.raw_payload?.assigned_estimator_name || null;
@@ -357,7 +365,7 @@ export async function POST(request: NextRequest) {
       const { data: allActiveBids } = await supabase
         .from('bid_requests')
         .select(
-          'id, bid_number, email_subject, project_name, job_code, client_company, duplicate_group_id, assigned_estimator_id, raw_payload'
+          'id, contract_id, bid_number, email_subject, project_name, job_code, client_company, duplicate_group_id, assigned_estimator_id, raw_payload'
         )
         .not('bid_number', 'is', null);
 
@@ -388,6 +396,8 @@ export async function POST(request: NextRequest) {
         if (match) {
           matchedBidNumber = match.matchedBidNumber;
           matchedBidId = match.matchedBidId;
+          const matchedRow = allActiveBids.find((b: any) => b.id === match.matchedBidId);
+          contractId = matchedRow?.contract_id || null;
           matchConfidence = match.score;
           matchReason = match.reasons.join(', ');
           targetGroupId = match.targetGroupId || null;
@@ -456,26 +466,61 @@ export async function POST(request: NextRequest) {
       General: 'general_inquiry',
     };
 
-    // Generate a bid_number for new non-duplicate ITBs so Addendums/RFIs can auto-match to them
+    // Assign Contract (`BID-YY-XXXX`) + Contractor Bid Number (`BID-YY-XXXX-1`, `-2`, ...) for ITBs
+    const isMultiGcSibling =
+      duplicateEvaluation.isDuplicate &&
+      duplicateEvaluation.reasons.some((r) => r.includes('Multi-GC Sibling'));
+    const isSameGcDuplicate = duplicateEvaluation.isDuplicate && !isMultiGcSibling;
+
     let generatedBidNumber: string | null = null;
-    if (ai.sticker === 'ITB' && !duplicateEvaluation.isDuplicate) {
-      const { data: nextNum } = await supabase.rpc('get_next_bid_number');
-      if (nextNum) {
-        generatedBidNumber = nextNum;
+    if (ai.sticker === 'ITB' && !isSameGcDuplicate) {
+      const normalizedDue = normalizeDateToYyyyMmDd(ai.bidDueDate || payload.bidDueDate);
+      const dueIso = normalizedDue ? new Date(`${normalizedDue}T17:00:00Z`).toISOString() : null;
+
+      // Check existing Contracts first (to link Multi-GC Siblings onto the same Contract)
+      const matchingContracts = await findMatchingContracts(supabase, {
+        projectName: effectiveProjectName,
+        street: ai.projectAddressStreet,
+        city: ai.projectAddressCity,
+        state: ai.projectAddressState,
+        limit: 1,
+      });
+
+      if (matchingContracts.length > 0 && matchingContracts[0].score >= 0.7) {
+        const matchedContract = matchingContracts[0];
+        contractId = matchedContract.id;
+        if (matchedContract.assigned_estimator_name && !assignedEstimatorName) {
+          assignedEstimatorName = matchedContract.assigned_estimator_name;
+          isAutoDispatched = true;
+          triageStatus = needsCalendarManagerReview ? triageStatus : 'assigned';
+          estimatorStatus = 'assigned';
+        }
+      } else if (!contractId && hasHighConfidenceLabel) {
+        const createdContract = await createContractRecord(supabase, {
+          projectName: effectiveProjectName || 'Untitled Project',
+          street: ai.projectAddressStreet || null,
+          city: ai.projectAddressCity || null,
+          state: ai.projectAddressState || null,
+          zip: ai.projectAddressZip || null,
+          scopeSummary: ai.scopeSummary || null,
+          bidDueDate: dueIso,
+          bidDueTime: ai.bidDueTime || null,
+        });
+        contractId = createdContract.id;
+      }
+
+      if (contractId) {
+        generatedBidNumber = await allocateContractBidNumber(supabase, contractId);
       } else {
-        const currentYear = new Date().getFullYear().toString().slice(-2);
-        const { count } = await supabase
-          .from('bid_requests')
-          .select('id', { count: 'exact', head: true })
-          .not('bid_number', 'is', null);
-        const seq = (count || 0) + 1;
-        generatedBidNumber = `BID-${currentYear}-${seq.toString().padStart(4, '0')}`;
+        const { data: nextNum } = await supabase.rpc('get_next_bid_number');
+        generatedBidNumber = nextNum ? `${nextNum}-1` : null;
       }
     }
 
     // 7. Insert Record into Supabase
     const bidRequestRecord = {
       source_email_id: payload.messageId || null,
+      contract_id: contractId,
       bid_number: generatedBidNumber,
       sender_email: effectiveSenderEmail,
       sender_name: effectiveSenderName,
@@ -524,7 +569,7 @@ export async function POST(request: NextRequest) {
 
       // Grouping
       duplicate_group_id: finalGroupId,
-      is_flagged_duplicate: ai.sticker !== 'Addendum / RFI' && duplicateEvaluation.isDuplicate,
+      is_flagged_duplicate: ai.sticker !== 'Addendum / RFI' && isSameGcDuplicate,
       duplicate_of_id: matchedBidId || duplicateEvaluation.duplicateOfId,
       duplicate_confidence: duplicateEvaluation.confidence,
       duplicate_reasons: duplicateEvaluation.reasons,
@@ -586,10 +631,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (contractId) {
+      await syncContractSummary(supabase, contractId).catch(() => {});
+    }
+
     return NextResponse.json(
       {
         success: true,
         bidRequestId: inserted.id,
+        contractId,
         bidNumber: inserted.bid_number,
         sticker: ai.sticker,
         matchedBidNumber: inserted.matched_bid_number,

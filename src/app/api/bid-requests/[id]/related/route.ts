@@ -47,6 +47,7 @@ export async function GET(
 
     const relatedSelect = `
       id,
+      contract_id,
       bid_number,
       project_name,
       client_company,
@@ -99,7 +100,8 @@ export async function GET(
       return NextResponse.json({ error: 'Bid request not found' }, { status: 404 });
     }
 
-    // 2. Fetch all related records (group members, child addendums, matched bid numbers)
+    // 2. Fetch all related records (Contract siblings, group members, child addendums, matched bid numbers)
+    const contractId = (primary as any).contract_id || null;
     const groupId = (primary as any).duplicate_group_id;
     const bidNumber = (primary as any).bid_number;
     const duplicateOfId = (primary as any).duplicate_of_id;
@@ -110,6 +112,9 @@ export async function GET(
 
     // Build OR filters
     const orConditions: string[] = [`id.eq.${id}`];
+    if (contractId) {
+      orConditions.push(`contract_id.eq.${contractId}`);
+    }
     if (groupId) {
       orConditions.push(`duplicate_group_id.eq.${groupId}`);
     }
@@ -230,10 +235,17 @@ export async function GET(
       return (b.size || 0) - (a.size || 0);
     });
 
-    // 5. Fetch any linked quote carts for this bid or its group siblings
+    // 5. Fetch any linked quote carts for this Contract, bid, or its group siblings
     const relatedRecordIds = records.map((r: any) => r.id).filter(Boolean);
     let quoteCarts: any[] = [];
-    if (relatedRecordIds.length > 0) {
+    if (contractId && relatedRecordIds.length > 0) {
+      const { data: carts } = await supabase
+        .from('job_quote_carts')
+        .select('*')
+        .or(`contract_id.eq.${contractId},bid_request_id.in.(${relatedRecordIds.join(',')})`)
+        .order('updated_at', { ascending: false });
+      quoteCarts = carts || [];
+    } else if (relatedRecordIds.length > 0) {
       const { data: carts } = await supabase
         .from('job_quote_carts')
         .select('*')
@@ -242,9 +254,35 @@ export async function GET(
       quoteCarts = carts || [];
     }
 
+    let contractRecord: any = null;
+    if (contractId) {
+      const { data: cRow } = await supabase
+        .from('contracts')
+        .select('*')
+        .eq('id', contractId)
+        .maybeSingle();
+      contractRecord = cRow || null;
+    }
+
+    const contractorBids = records
+      .filter((r: any) => r.email_intent === 'invitation_to_bid' || Boolean(r.bid_number))
+      .map((r: any) => ({
+        id: r.id,
+        bidNumber: r.bid_number,
+        clientCompany: r.client_company || r.ai_client_company || r.sender_name || 'Unknown GC',
+        bidDueDate: r.bid_due_date,
+        estimatorStatus: r.estimator_status || 'unassigned',
+        assignedEstimator: r.assigned_estimator_name || null,
+        subject: r.email_subject,
+        receivedAt: r.email_received_at || r.created_at,
+      }));
+
     return NextResponse.json({
+      contract: contractRecord,
+      contractorBids,
       primaryBid: {
         id: primary.id,
+        contractId,
         bidNumber: primary.bid_number,
         projectName: primary.project_name || primary.ai_project_name || 'Untitled Project',
         clientCompany: primary.client_company || primary.ai_client_company || 'Unknown GC',
