@@ -50,8 +50,18 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    if (scope === 'estimator' && (!estimator || estimator === 'ALL')) {
-      query = query.or('assigned_estimator_name.not.is.null,status.in.(in_progress,quoted,bid_submitted,won,lost)');
+    if (scope === 'estimator') {
+      const cutoffDate = new Date();
+      cutoffDate.setHours(0, 0, 0, 0);
+      cutoffDate.setDate(cutoffDate.getDate() - 7);
+      const cutoffIso = cutoffDate.toISOString();
+
+      if (!estimator || estimator === 'ALL') {
+        query = query.or('assigned_estimator_name.not.is.null,status.in.(in_progress,quoted,bid_submitted,won,lost)');
+      }
+      query = query
+        .or(`bid_due_date.gte.${cutoffIso},bid_due_date.is.null`)
+        .not('status', 'in', '(no_bid,declined,archived)');
     }
 
     if (status && status !== 'ALL') {

@@ -132,13 +132,46 @@ export async function GET(request: NextRequest) {
         query = query.is('raw_payload->>calendar_confirmed_at', null);
       }
     } else if (scope === 'estimator') {
+      const cutoffDate = new Date();
+      cutoffDate.setHours(0, 0, 0, 0);
+      cutoffDate.setDate(cutoffDate.getDate() - 7);
+      const cutoffIso = cutoffDate.toISOString();
+
+      // Automatically assign No-Bid to active jobs overdue by more than 1 week so they drop off the queue
+      if (offset === 0 && !q) {
+        await Promise.all([
+          supabase
+            .from('bid_requests')
+            .update({
+              estimator_status: 'no_bid',
+              triage_status: 'archived',
+            })
+            .lt('bid_due_date', cutoffIso)
+            .in('estimator_status', ['unassigned', 'assigned', 'in_progress', 'quoted']),
+          supabase
+            .from('contracts')
+            .update({
+              status: 'no_bid',
+              updated_at: new Date().toISOString(),
+            })
+            .lt('bid_due_date', cutoffIso)
+            .in('status', ['active', 'in_progress', 'quoted']),
+        ]);
+      }
+
       if (estimatorFilter && estimatorFilter !== 'ALL') {
         query = query.eq('raw_payload->>assigned_estimator_name', estimatorFilter);
       } else {
         query = query.or(
-          'estimator_status.in.(in_progress,quoted,bid_submitted,won,lost,declined),raw_payload->>assigned_estimator_name.not.is.null'
+          'estimator_status.in.(in_progress,quoted,bid_submitted,won,lost),raw_payload->>assigned_estimator_name.not.is.null'
         );
       }
+
+      // Only show future jobs or jobs overdue within 1 week; exclude no-bid / declined & discarded duplicates
+      query = query
+        .or(`bid_due_date.gte.${cutoffIso},bid_due_date.is.null`)
+        .or('estimator_status.is.null,estimator_status.not.in.(no_bid,declined)')
+        .is('raw_payload->>dismissed_duplicate_at', null);
     }
 
     if (q) {
@@ -148,9 +181,14 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const orderColumn = scope === 'review_queue' ? 'email_received_at' : 'created_at';
+    const orderColumn =
+      scope === 'review_queue'
+        ? 'email_received_at'
+        : scope === 'estimator'
+        ? 'bid_due_date'
+        : 'created_at';
     const { data, count, error } = await query
-      .order(orderColumn, { ascending: false })
+      .order(orderColumn, { ascending: scope === 'estimator', nullsFirst: false })
       .range(offset, offset + limit - 1);
 
     if (error) {

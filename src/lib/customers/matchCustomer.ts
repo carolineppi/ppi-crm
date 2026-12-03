@@ -234,7 +234,16 @@ export async function upsertCustomerContact(
     .eq('customer_id', customerId);
 
   const list = (existing || []) as CustomerContactRecord[];
+  const isBillingTarget =
+    fullName?.toLowerCase() === 'billing' || contact.role?.trim().toLowerCase() === 'billing';
   const matched = list.find((c) => {
+    if (
+      isBillingTarget &&
+      (c.full_name?.trim().toLowerCase() === 'billing' ||
+        c.role?.trim().toLowerCase() === 'billing')
+    ) {
+      return true;
+    }
     if (email && c.email && c.email.trim().toLowerCase() === email.toLowerCase()) return true;
     if (fullName && c.full_name && c.full_name.trim().toLowerCase() === fullName.toLowerCase()) {
       if (!email || !c.email) return true;

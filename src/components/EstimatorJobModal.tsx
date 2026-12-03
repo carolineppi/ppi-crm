@@ -273,9 +273,11 @@ export default function EstimatorJobModal({
           <div className="flex items-center gap-2">
             {bidId && (
               <a
-                href={`/pricing?bidId=${bidId}`}
+                href={`/pricing?bidId=${encodeURIComponent(bidId)}${
+                  job?.contractId ? `&contractId=${encodeURIComponent(job.contractId)}` : ''
+                }`}
                 className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors flex items-center gap-1.5"
-                title="Open Price Book & Quote Cart linked to this job"
+                title="Open Price Book & Quote Cart linked to this Contract / Job"
               >
                 <span>🛒 Build Quote</span>
               </a>
@@ -593,7 +595,9 @@ export default function EstimatorJobModal({
                       </p>
                     </div>
                     <a
-                      href={`/pricing?bidId=${job?.id}`}
+                      href={`/pricing?bidId=${encodeURIComponent(job?.id || bidId || '')}${
+                        job?.contractId ? `&contractId=${encodeURIComponent(job.contractId)}` : ''
+                      }`}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
                     >
                       Open / Build Quote in Price Book

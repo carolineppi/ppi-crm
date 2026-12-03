@@ -115,6 +115,17 @@ export default function PricingPage() {
   const [cartId, setCartId] = useState<string | null>(null);
   const [cartItems, setCartItems] = useState<QuoteCartItem[]>([]);
   const [linkedBidId, setLinkedBidId] = useState<string>('');
+  const [linkedContractId, setLinkedContractId] = useState<string>('');
+  const [linkedBidDirect, setLinkedBidDirect] = useState<{
+    id: string;
+    contract_id?: string | null;
+    bid_number: string | null;
+    project_name: string | null;
+    email_subject: string;
+    client_company: string | null;
+    estimator_status: string | null;
+    assigned_estimator_name?: string | null;
+  } | null>(null);
   const [cartTitle, setCartTitle] = useState('Job Material Quote');
   const [cartMarkup, setCartMarkup] = useState<string>('0');
   const [cartNotes, setCartNotes] = useState<string>('');
@@ -122,7 +133,7 @@ export default function PricingPage() {
   const [cartHydrated, setCartHydrated] = useState(false);
   const [cartTab, setCartTab] = useState<'active' | 'saved'>('active');
   const [isParsingPdf, setIsParsingPdf] = useState(false);
-  const [bidsList, setBidsList] = useState<Array<{ id: string; bid_number: string | null; project_name: string | null; email_subject: string; client_company: string | null; estimator_status: string | null; assigned_estimator_name?: string | null }>>([]);
+  const [bidsList, setBidsList] = useState<Array<{ id: string; contract_id?: string | null; bid_number: string | null; project_name: string | null; email_subject: string; client_company: string | null; estimator_status: string | null; assigned_estimator_name?: string | null }>>([]);
   const [savedCarts, setSavedCarts] = useState<any[]>([]);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [bidSwitchedToQuoted, setBidSwitchedToQuoted] = useState(false);
@@ -203,7 +214,7 @@ export default function PricingPage() {
   const fetchBidsAndCarts = useCallback(async () => {
     try {
       const [bidsRes, cartsRes] = await Promise.all([
-        fetch('/api/bid-requests?summary=1'),
+        fetch('/api/bid-requests?summary=1&scope=estimator&limit=1000'),
         fetch('/api/pricing/cart'),
       ]);
       const bidsData = await bidsRes.json();
@@ -232,15 +243,26 @@ export default function PricingPage() {
       })
       .catch(() => {});
     if (typeof window !== 'undefined') {
-      const bidIdParam = new URLSearchParams(window.location.search).get('bidId');
-      if (bidIdParam) {
-        setLinkedBidId(bidIdParam);
+      const sp = new URLSearchParams(window.location.search);
+      const bidIdParam = sp.get('bidId');
+      const contractIdParam = sp.get('contractId');
+      if (bidIdParam || contractIdParam) {
+        if (bidIdParam) setLinkedBidId(bidIdParam);
+        if (contractIdParam) setLinkedContractId(contractIdParam);
         setShowCartDrawer(true);
-        fetch(`/api/pricing/cart?bidId=${encodeURIComponent(bidIdParam)}`)
+
+        const cartParams = new URLSearchParams();
+        if (bidIdParam) cartParams.set('bidId', bidIdParam);
+        if (contractIdParam) cartParams.set('contractId', contractIdParam);
+
+        // Fetch existing cart + resolve exact Bid/Contract record directly (even if older than recent list)
+        const cartPromise = fetch(`/api/pricing/cart?${cartParams.toString()}`)
           .then((r) => r.json())
           .then((d) => {
             if (d.cart) {
               setCartId(d.cart.id);
+              if (d.cart.contract_id) setLinkedContractId(d.cart.contract_id);
+              if (d.cart.bid_request_id && !bidIdParam) setLinkedBidId(d.cart.bid_request_id);
               setCartTitle(d.cart.title || 'Job Material Quote');
               const mk = Number(d.cart.markup_percent ?? 0);
               setCartMarkup(String(mk));
@@ -254,6 +276,70 @@ export default function PricingPage() {
               setCartSections(loadedSections);
               setActiveSectionName(loadedSections[0].name);
             }
+            return d.cart || null;
+          });
+
+        const detailPromise = bidIdParam
+          ? fetch(`/api/bid-requests/${encodeURIComponent(bidIdParam)}`)
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d) => d?.bidRequest || null)
+              .catch(() => null)
+          : Promise.resolve(null);
+
+        const contractPromise = contractIdParam
+          ? fetch(`/api/contracts/${encodeURIComponent(contractIdParam)}`)
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          : Promise.resolve(null);
+
+        Promise.all([cartPromise, detailPromise, contractPromise])
+          .then(([loadedCart, fetchedBid, fetchedContractData]) => {
+            const cObj = fetchedContractData?.contract || null;
+            const cBids: any[] = Array.isArray(fetchedContractData?.contractorBids)
+              ? fetchedContractData.contractorBids
+              : [];
+            const fallbackBid = fetchedBid || cBids[0] || null;
+            if (fallbackBid) {
+              setLinkedBidDirect({
+                id: fallbackBid.id,
+                contract_id: fallbackBid.contract_id || cObj?.id || contractIdParam || null,
+                bid_number: fallbackBid.bid_number || cObj?.contract_number || null,
+                project_name: cObj?.project_name || fallbackBid.project_name || null,
+                email_subject: fallbackBid.email_subject || cObj?.project_name || 'Contract Bid',
+                client_company:
+                  fallbackBid.client_company ||
+                  (cBids.length > 0 ? cBids.map((cb: any) => cb.clientCompany).filter(Boolean).join(', ') : null),
+                estimator_status: fallbackBid.estimator_status || cObj?.status || null,
+                assigned_estimator_name:
+                  cObj?.assigned_estimator_name ||
+                  fallbackBid.raw_payload?.assigned_estimator_name ||
+                  null,
+              });
+              if (!bidIdParam && fallbackBid.id) {
+                setLinkedBidId(fallbackBid.id);
+              }
+              if ((fallbackBid.contract_id || cObj?.id) && !contractIdParam) {
+                setLinkedContractId(fallbackBid.contract_id || cObj?.id);
+              }
+              if (!loadedCart) {
+                const titleProj = cObj?.project_name || fallbackBid.project_name || fallbackBid.email_subject;
+                if (titleProj) setCartTitle(titleProj);
+              }
+            } else if (cObj) {
+              setLinkedBidDirect({
+                id: cObj.id,
+                contract_id: cObj.id,
+                bid_number: cObj.contract_number || null,
+                project_name: cObj.project_name || null,
+                email_subject: cObj.project_name || 'Contract',
+                client_company: null,
+                estimator_status: cObj.status || null,
+                assigned_estimator_name: cObj.assigned_estimator_name || null,
+              });
+              if (!loadedCart && cObj.project_name) {
+                setCartTitle(cObj.project_name);
+              }
+            }
           })
           .finally(() => setCartHydrated(true));
       } else {
@@ -264,6 +350,7 @@ export default function PricingPage() {
             if (parsed && typeof parsed === 'object') {
               if (parsed.cartId) setCartId(parsed.cartId);
               if (parsed.linkedBidId) setLinkedBidId(parsed.linkedBidId);
+              if (parsed.linkedContractId) setLinkedContractId(parsed.linkedContractId);
               if (parsed.cartTitle) setCartTitle(parsed.cartTitle);
               if (parsed.cartMarkup !== undefined) setCartMarkup(String(parsed.cartMarkup));
               if (parsed.cartNotes !== undefined) setCartNotes(parsed.cartNotes);
@@ -290,6 +377,7 @@ export default function PricingPage() {
         JSON.stringify({
           cartId,
           linkedBidId,
+          linkedContractId,
           cartTitle,
           cartMarkup,
           cartNotes,
@@ -611,10 +699,13 @@ export default function PricingPage() {
       : cartSections;
     const targetId = overrideCart ? overrideCart.id : cartId;
     const targetBidId = overrideCart ? overrideCart.bid_request_id || '' : linkedBidId;
+    const targetContractId = overrideCart
+      ? overrideCart.contract_id || ''
+      : linkedContractId || linkedBid?.contract_id || '';
     const targetTitle = overrideCart ? overrideCart.title || 'Job Material Quote' : cartTitle;
     const targetMarkup = overrideCart ? Number(overrideCart.markup_percent ?? 0) : Number(cartMarkup) || 0;
     const targetNotes = overrideCart ? overrideCart.notes || '' : cartNotes;
-    const targetBid = bidsList.find((b) => b.id === targetBidId);
+    const targetBid = bidsList.find((b) => b.id === targetBidId) || (linkedBidDirect?.id === targetBidId ? linkedBidDirect : null);
 
     setIsSavingCart(true);
     setBidSwitchedToQuoted(false);
@@ -625,6 +716,7 @@ export default function PricingPage() {
         body: JSON.stringify({
           id: targetId,
           bidRequestId: targetBidId || null,
+          contractId: targetContractId || null,
           title: targetTitle,
           markupPercent: targetMarkup,
           notes: targetNotes,
@@ -739,8 +831,14 @@ export default function PricingPage() {
   );
 
   const linkedBid = useMemo(
-    () => bidsList.find((b) => b.id === linkedBidId) || null,
-    [bidsList, linkedBidId]
+    () =>
+      bidsList.find((b) => b.id === linkedBidId) ||
+      (linkedBidDirect &&
+      (linkedBidDirect.id === linkedBidId ||
+        (linkedContractId && linkedBidDirect.contract_id === linkedContractId))
+        ? linkedBidDirect
+        : null),
+    [bidsList, linkedBidId, linkedBidDirect, linkedContractId]
   );
 
   const filteredBidsForLink = useMemo(() => {
@@ -1515,6 +1613,8 @@ export default function PricingPage() {
                       type="button"
                       onClick={() => {
                         setLinkedBidId('');
+                        setLinkedContractId('');
+                        setLinkedBidDirect(null);
                         setBidLinkSearch('');
                       }}
                       className="px-2 py-1 rounded-lg bg-white border border-blue-200 text-[11px] font-bold text-blue-800 hover:bg-blue-100 flex-shrink-0"
@@ -1556,6 +1656,8 @@ export default function PricingPage() {
                             type="button"
                             onClick={() => {
                               setLinkedBidId(b.id);
+                              setLinkedContractId(b.contract_id || '');
+                              setLinkedBidDirect(null);
                               setCartTitle(b.project_name || b.email_subject || 'Job Material Quote');
                               setBidLinkSearch('');
                             }}

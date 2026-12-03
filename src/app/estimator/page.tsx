@@ -129,27 +129,22 @@ export default function EstimatorWorkspacePage() {
   const handleSelectEstimator = (name: string) => {
     setSelectedEstimator(name);
     localStorage.setItem('ppi_current_estimator', name);
-    fetchBids(name);
   };
 
   const fetchBids = async (
-    estimatorOverride?: string | unknown,
+    _estimatorOverride?: string | unknown,
     opts?: { q?: string; offset?: number; append?: boolean }
   ) => {
     const append = Boolean(opts?.append);
     if (append) setIsLoadingMore(true);
     else setIsLoading(true);
     try {
-      const est = typeof estimatorOverride === 'string' ? estimatorOverride : selectedEstimator;
       const params = new URLSearchParams({
         summary: '1',
         scope: 'estimator',
-        limit: append ? '500' : '250',
+        limit: '1000',
         offset: String(opts?.offset ?? 0),
       });
-      if (est && est !== 'ALL') {
-        params.set('estimator', est);
-      }
       const qVal = (opts?.q ?? searchQuery).trim();
       if (qVal) {
         params.set('q', qVal);
@@ -246,10 +241,27 @@ export default function EstimatorWorkspacePage() {
           return bestRepByGroup[gk]?.id === r.id;
         });
 
-        // Filter: Keep anything assigned to an estimator, in an active/submitted/won workflow state, or primary ITB records
+        // Filter: Keep active assigned contracts that are future or overdue within 7 days (never no_bid / >7d overdue)
+        const sevenDaysAgoMs = (() => {
+          const d = new Date();
+          d.setHours(0, 0, 0, 0);
+          d.setDate(d.getDate() - 7);
+          return d.getTime();
+        })();
+
         const mapped: JobItem[] = dedupedRows
           .filter((r: any) => {
-            const activeStatuses = new Set(['in_progress', 'quoted', 'bid_submitted', 'won', 'lost', 'declined']);
+            if (r.estimator_status === 'no_bid' || r.estimator_status === 'declined') {
+              return false;
+            }
+            const effectiveDue = r.contract?.bid_due_date || r.bid_due_date;
+            if (effectiveDue) {
+              const ymd = normalizeDateToYyyyMmDd(effectiveDue);
+              if (ymd && new Date(`${ymd}T00:00:00`).getTime() < sevenDaysAgoMs) {
+                return false;
+              }
+            }
+            const activeStatuses = new Set(['in_progress', 'quoted', 'bid_submitted', 'won', 'lost']);
             if (r.estimator_status && activeStatuses.has(r.estimator_status)) {
               return true;
             }

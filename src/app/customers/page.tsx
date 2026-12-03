@@ -18,6 +18,7 @@ import {
   X,
   Briefcase,
   CheckCircle2,
+  Upload,
 } from 'lucide-react';
 
 interface CustomerContact {
@@ -79,8 +80,7 @@ export default function CustomersPage() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   // Add Contact form
-  const [newContactFirst, setNewContactFirst] = useState('');
-  const [newContactLast, setNewContactLast] = useState('');
+  const [newContactName, setNewContactName] = useState('');
   const [newContactEmail, setNewContactEmail] = useState('');
   const [newContactPhone, setNewContactPhone] = useState('');
   const [newContactRole, setNewContactRole] = useState('Point of Contact');
@@ -94,10 +94,10 @@ export default function CustomersPage() {
   const [newCustEmail, setNewCustEmail] = useState('');
   const [newCustCity, setNewCustCity] = useState('');
   const [newCustState, setNewCustState] = useState('');
-  const [newCustPocFirst, setNewCustPocFirst] = useState('');
-  const [newCustPocLast, setNewCustPocLast] = useState('');
+  const [newCustPocName, setNewCustPocName] = useState('');
   const [newCustPocEmail, setNewCustPocEmail] = useState('');
   const [newCustPocPhone, setNewCustPocPhone] = useState('');
+  const [isImportingCsv, setIsImportingCsv] = useState(false);
 
   // Merge Customers modal
   const [showMergeModal, setShowMergeModal] = useState(false);
@@ -166,15 +166,14 @@ export default function CustomersPage() {
   const handleAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedId) return;
-    if (!newContactFirst.trim() && !newContactLast.trim() && !newContactEmail.trim()) return;
+    if (!newContactName.trim() && !newContactEmail.trim() && !newContactPhone.trim()) return;
     const res = await fetch(`/api/customers/${selectedId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'add_contact',
         contact: {
-          firstName: newContactFirst.trim(),
-          lastName: newContactLast.trim(),
+          fullName: newContactName.trim(),
           email: newContactEmail.trim(),
           phone: newContactPhone.trim(),
           role: newContactRole.trim() || 'Point of Contact',
@@ -184,8 +183,7 @@ export default function CustomersPage() {
     const data = await res.json();
     if (res.ok && data.customer) {
       setSelectedCustomer(data.customer);
-      setNewContactFirst('');
-      setNewContactLast('');
+      setNewContactName('');
       setNewContactEmail('');
       setNewContactPhone('');
       setNewContactRole('Point of Contact');
@@ -236,10 +234,9 @@ export default function CustomersPage() {
         addressCity: newCustCity.trim() || null,
         addressState: newCustState.trim() || null,
         initialContact:
-          newCustPocFirst.trim() || newCustPocLast.trim() || newCustPocEmail.trim()
+          newCustPocName.trim() || newCustPocEmail.trim() || newCustPocPhone.trim()
             ? {
-                firstName: newCustPocFirst.trim(),
-                lastName: newCustPocLast.trim(),
+                fullName: newCustPocName.trim(),
                 email: newCustPocEmail.trim(),
                 phone: newCustPocPhone.trim(),
                 role: 'Primary POC',
@@ -255,8 +252,7 @@ export default function CustomersPage() {
       setNewCustEmail('');
       setNewCustCity('');
       setNewCustState('');
-      setNewCustPocFirst('');
-      setNewCustPocLast('');
+      setNewCustPocName('');
       setNewCustPocEmail('');
       setNewCustPocPhone('');
       await fetchCustomers();
@@ -290,6 +286,35 @@ export default function CustomersPage() {
       }
     } finally {
       setIsMerging(false);
+    }
+  };
+
+  const handleImportBillingCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsImportingCsv(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/customers/import-billing', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`Billing CSV import error: ${data.error || 'Failed'}`);
+        return;
+      }
+      setStatusMsg(
+        `Billing CSV imported: ${data.contactsCreated} created, ${data.contactsUpdated} updated across ${data.matchedCustomers} matched customers.`
+      );
+      await fetchCustomers();
+      if (selectedId) await loadCustomerDetail(selectedId);
+    } catch (err: any) {
+      setStatusMsg(`Billing CSV import error: ${err?.message || 'Network error'}`);
+    } finally {
+      setIsImportingCsv(false);
     }
   };
 
@@ -329,6 +354,17 @@ export default function CustomersPage() {
             <Link href="/suppliers" className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700">
               Suppliers
             </Link>
+            <label className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 font-bold flex items-center gap-1.5 cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
+              <span>{isImportingCsv ? 'Importing...' : 'Import Billing CSV'}</span>
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                onChange={handleImportBillingCsv}
+                disabled={isImportingCsv}
+                className="hidden"
+              />
+            </label>
             <button
               type="button"
               onClick={() => {
@@ -730,19 +766,12 @@ export default function CustomersPage() {
                     <div className="text-[10px] font-bold uppercase text-slate-500">
                       + Add New Point of Contact to {selectedCustomer.name}
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                       <input
                         type="text"
-                        value={newContactFirst}
-                        onChange={(e) => setNewContactFirst(e.target.value)}
-                        placeholder="First Name"
-                        className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
-                      />
-                      <input
-                        type="text"
-                        value={newContactLast}
-                        onChange={(e) => setNewContactLast(e.target.value)}
-                        placeholder="Last Name"
+                        value={newContactName}
+                        onChange={(e) => setNewContactName(e.target.value)}
+                        placeholder="Name / Department"
                         className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
                       />
                       <input
@@ -892,17 +921,10 @@ export default function CustomersPage() {
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="text"
-                    value={newCustPocFirst}
-                    onChange={(e) => setNewCustPocFirst(e.target.value)}
-                    placeholder="First Name"
-                    className="px-3 py-2 rounded-lg border border-slate-300"
-                  />
-                  <input
-                    type="text"
-                    value={newCustPocLast}
-                    onChange={(e) => setNewCustPocLast(e.target.value)}
-                    placeholder="Last Name"
-                    className="px-3 py-2 rounded-lg border border-slate-300"
+                    value={newCustPocName}
+                    onChange={(e) => setNewCustPocName(e.target.value)}
+                    placeholder="Name / Department"
+                    className="col-span-2 px-3 py-2 rounded-lg border border-slate-300"
                   />
                   <input
                     type="email"
