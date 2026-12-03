@@ -10,6 +10,8 @@ import {
   Check,
   UserPlus,
   MapPin,
+  Building2,
+  Link as LinkIcon,
 } from 'lucide-react';
 import { AssignmentRule, matchAssignmentRules } from '@/lib/assignment-rules';
 import AssignmentRuleOverlay from './AssignmentRuleOverlay';
@@ -174,8 +176,14 @@ export default function CalendarAddBidModal({
   // Other fields
   const [googleDriveFolderUrl, setGoogleDriveFolderUrl] = useState('');
   const [scopeSummary, setScopeSummary] = useState('');
-  const [notes, setNotes] = useState('');
   const [assignedEstimator, setAssignedEstimator] = useState('');
+
+  // Optional parent Contract linking
+  const [selectedContract, setSelectedContract] = useState<any | null>(null);
+  const [contractQuery, setContractQuery] = useState('');
+  const [contractResults, setContractResults] = useState<any[]>([]);
+  const [loadingContracts, setLoadingContracts] = useState(false);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -364,9 +372,68 @@ export default function CalendarAddBidModal({
     setShowManualAddressParts(false);
     setGoogleDriveFolderUrl('');
     setScopeSummary('');
-    setNotes('');
     setAssignedEstimator('');
+    setSelectedContract(null);
+    setContractQuery('');
+    setContractResults([]);
     setError(null);
+  };
+
+  // Search or suggest parent Contracts
+  useEffect(() => {
+    if (!isOpen || selectedContract) return;
+    const q = contractQuery.trim();
+    const pName = projectName.trim();
+    if (q.length < 2 && pName.length < 4 && street.trim().length < 5) {
+      setContractResults([]);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setLoadingContracts(true);
+      try {
+        const params = new URLSearchParams();
+        if (q.length >= 2) {
+          params.set('q', q);
+        } else {
+          if (pName) params.set('projectName', pName);
+          if (street.trim()) params.set('street', street.trim());
+          if (city.trim()) params.set('city', city.trim());
+          if (stateCode.trim()) params.set('state', stateCode.trim());
+        }
+        const res = await fetch(`/api/contracts/suggest?${params.toString()}`);
+        const data = await res.json();
+        setContractResults(Array.isArray(data?.suggestions) ? data.suggestions : []);
+      } catch {
+        setContractResults([]);
+      } finally {
+        setLoadingContracts(false);
+      }
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [isOpen, selectedContract, contractQuery, projectName, street, city, stateCode]);
+
+  const handleBrowseContracts = async () => {
+    setLoadingContracts(true);
+    try {
+      const res = await fetch('/api/contracts/suggest?browse=1');
+      const data = await res.json();
+      setContractResults(Array.isArray(data?.suggestions) ? data.suggestions : []);
+    } catch {
+      setContractResults([]);
+    } finally {
+      setLoadingContracts(false);
+    }
+  };
+
+  const handleSelectParentContract = (c: any) => {
+    setSelectedContract(c);
+    setContractQuery('');
+    setContractResults([]);
+    if (c.assigned_estimator_name && !assignedEstimator) {
+      setAssignedEstimator(c.assigned_estimator_name);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -412,7 +479,8 @@ export default function CalendarAddBidModal({
           assignedEstimator: assignedEstimator || null,
           googleDriveFolderUrl: googleDriveFolderUrl.trim() || null,
           scopeSummary: scopeSummary.trim() || null,
-          notes: notes.trim() || null,
+          notes: scopeSummary.trim() || null,
+          contractId: selectedContract?.id || null,
         }),
       });
 
@@ -799,30 +867,120 @@ export default function CalendarAddBidModal({
             </div>
           </div>
 
-          {/* Row 4: Scope Summary | Notes */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Row 4: Scope Summary & Notes (left) | Link to Contract (right) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                Scope Summary
+                Scope Summary &amp; Notes
               </label>
               <textarea
                 rows={5}
                 value={scopeSummary}
                 onChange={(e) => setScopeSummary(e.target.value)}
-                placeholder="e.g. Toilet partitions, lockers, and washroom accessories..."
+                placeholder="Scope (e.g. toilet partitions, lockers), phone call details, portal link, walk-in plans..."
                 className="w-full p-3 rounded-md border border-slate-300 bg-slate-100 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">Notes</label>
-              <textarea
-                rows={5}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Phone call details, portal link, walk-in plans..."
-                className="w-full p-3 rounded-md border border-slate-300 bg-slate-100 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
-              />
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Link to Existing Contract (optional)</span>
+                </label>
+                {selectedContract ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedContract(null)}
+                    className="text-[11px] font-medium text-rose-600 hover:underline"
+                  >
+                    Clear (New Contract)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleBrowseContracts}
+                    className="text-[11px] font-medium text-blue-700 hover:underline"
+                  >
+                    Browse recent
+                  </button>
+                )}
+              </div>
+
+              {selectedContract ? (
+                <div className="rounded-md border border-blue-200 bg-blue-50/70 p-2.5 space-y-1 text-xs">
+                  <div className="flex items-center gap-2">
+                    <LinkIcon className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                    <span className="font-mono font-bold text-blue-800">
+                      {selectedContract.contract_number}
+                    </span>
+                    <span className="font-semibold text-slate-900 truncate">
+                      {selectedContract.project_name}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    {selectedContract.contractors?.length > 0
+                      ? `Existing GCs: ${selectedContract.contractors.join(', ')}`
+                      : 'No other contractor bids yet'}
+                    {selectedContract.assigned_estimator_name
+                      ? ` · Est: ${selectedContract.assigned_estimator_name}`
+                      : ''}
+                  </p>
+                  <p className="text-[11px] font-medium text-blue-900">
+                    This bid will be added as {selectedContract.contract_number}-# under this parent Contract.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <p className="text-[11px] text-slate-500">
+                    Leave blank to automatically create a new parent Contract (BID-YY-XXXX-1), or pick an existing Contract if another GC is bidding the same job.
+                  </p>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={contractQuery}
+                      onChange={(e) => setContractQuery(e.target.value)}
+                      placeholder="Search by BID-26-XXXX, project name, GC, or address..."
+                      className="w-full h-8 pl-8 pr-3 rounded-md border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    {loadingContracts ? (
+                      <Loader2 className="w-3.5 h-3.5 text-slate-400 animate-spin absolute left-2.5 top-2.5 pointer-events-none" />
+                    ) : (
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                    )}
+                  </div>
+
+                  {contractResults.length > 0 && (
+                    <div className="border border-slate-200 rounded-md bg-white divide-y divide-slate-100 max-h-32 overflow-y-auto shadow-xs">
+                      {contractResults.map((c: any) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => handleSelectParentContract(c)}
+                          className="w-full text-left px-2.5 py-1.5 hover:bg-blue-50 text-xs flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-mono font-bold text-blue-700 mr-1.5">
+                              {c.contract_number}
+                            </span>
+                            <span className="font-semibold text-slate-900 truncate">
+                              {c.project_name}
+                            </span>
+                            {c.contractors?.length > 0 && (
+                              <span className="text-[10px] text-slate-500 ml-1.5">
+                                ({c.contractors.join(', ')})
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] font-semibold text-blue-700 shrink-0">
+                            Link →
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           </div>
 

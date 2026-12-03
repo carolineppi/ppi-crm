@@ -214,7 +214,7 @@ export async function PATCH(
       updates.filter_status = body.filterStatus;
     }
     if (body.moveToDuplicates) {
-      updates.filter_status = 'duplicate_folder';
+      updates.filter_status = 'archived';
       updates.duplicate_resolution = 'confirmed_duplicate';
       updates.is_flagged_duplicate = true;
       updates.triage_status = 'archived';

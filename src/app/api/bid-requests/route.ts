@@ -120,11 +120,11 @@ export async function GET(request: NextRequest) {
         `bid_due_date.gte.${thirtyDaysAgo},triage_status.in.(pending_triage,in_triage,ready_for_assignment),created_at.gte.${fortyFiveDaysAgo}`
       );
     } else if (scope === 'review_queue') {
-      // Actual incoming emails from Nov 12, 2026 onward (exclude bulk imported Google Calendar entries & dismissed duplicates)
+      // Actual incoming emails from Nov 12, 2026 onward (exclude bulk imported Google Calendar entries & discarded duplicates)
       query = query
         .gte('email_received_at', '2026-11-12T00:00:00Z')
         .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
-        .or('filter_status.is.null,filter_status.neq.duplicate_folder');
+        .is('raw_payload->>dismissed_duplicate_at', null);
 
       if (approvedFilter === '1') {
         query = query.not('raw_payload->>calendar_confirmed_at', 'is', null);
@@ -214,14 +214,14 @@ export async function GET(request: NextRequest) {
           .select('id', { count: 'exact', head: true })
           .gte('email_received_at', '2026-11-12T00:00:00Z')
           .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
-          .or('filter_status.is.null,filter_status.neq.duplicate_folder')
+          .is('raw_payload->>dismissed_duplicate_at', null)
           .is('raw_payload->>calendar_confirmed_at', null),
         supabase
           .from('bid_requests')
           .select('id', { count: 'exact', head: true })
           .gte('email_received_at', '2026-11-12T00:00:00Z')
           .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
-          .or('filter_status.is.null,filter_status.neq.duplicate_folder')
+          .is('raw_payload->>dismissed_duplicate_at', null)
           .not('raw_payload->>calendar_confirmed_at', 'is', null),
       ]);
       queueCount = qRes.count ?? undefined;
@@ -266,12 +266,33 @@ export async function POST(request: NextRequest) {
         ? `${body.bidDueDate.trim()}T17:00:00.000Z`
         : null;
 
-    // Attach or create Contract (`BID-YY-XXXX`) + allocate contractor suffix (`BID-YY-XXXX-1`)
+    // Attach or create Contract (`BID-YY-XXXX`) + allocate contractor suffix (`BID-YY-XXXX-1`, `-2`, ...)
     let targetContractId =
       typeof body.contractId === 'string' && body.contractId.trim()
         ? body.contractId.trim()
         : null;
-    if (!targetContractId) {
+    let effectiveEstimator = assignedEstimator;
+    let inheritedEstimatorId: string | null = null;
+    let effectiveDriveUrl = body.googleDriveFolderUrl?.trim() || null;
+
+    if (targetContractId) {
+      const { data: parentContract } = await supabase
+        .from('contracts')
+        .select('id, assigned_estimator_id, assigned_estimator_name, google_drive_folder_url')
+        .eq('id', targetContractId)
+        .maybeSingle();
+
+      if (!parentContract) {
+        return NextResponse.json({ error: 'Selected Contract not found' }, { status: 404 });
+      }
+      if (!effectiveEstimator && parentContract.assigned_estimator_name) {
+        effectiveEstimator = parentContract.assigned_estimator_name;
+        inheritedEstimatorId = parentContract.assigned_estimator_id || null;
+      }
+      if (!effectiveDriveUrl && parentContract.google_drive_folder_url) {
+        effectiveDriveUrl = parentContract.google_drive_folder_url;
+      }
+    } else {
       const newContract = await createContractRecord(supabase, {
         projectName,
         street: body.projectAddressStreet?.trim() || null,
@@ -281,12 +302,15 @@ export async function POST(request: NextRequest) {
         scopeSummary: body.scopeSummary?.trim() || null,
         bidDueDate,
         bidDueTime: body.bidDueTime?.trim() || null,
-        assignedEstimatorName: assignedEstimator && !isNotBidding ? assignedEstimator : null,
-        googleDriveFolderUrl: body.googleDriveFolderUrl?.trim() || null,
+        assignedEstimatorName: effectiveEstimator && !isNotBidding ? effectiveEstimator : null,
+        googleDriveFolderUrl: effectiveDriveUrl,
         estimatorNotes: body.notes?.trim() || null,
       });
       targetContractId = newContract.id;
     }
+
+    const effectiveIsNotBidding =
+      effectiveEstimator === 'Not Bidding' || effectiveEstimator === 'No Bid';
 
     const bidNumber = await allocateContractBidNumber(supabase, targetContractId);
 
@@ -353,7 +377,7 @@ export async function POST(request: NextRequest) {
       project_address_zip: body.projectAddressZip?.trim() || null,
       scope_summary: body.scopeSummary?.trim() || null,
       bid_due_date: bidDueDate,
-      google_drive_folder_url: body.googleDriveFolderUrl?.trim() || null,
+      google_drive_folder_url: effectiveDriveUrl,
       email_intent: 'invitation_to_bid',
       intent_confidence: 1.0,
       intent_explanation: `Manually entered by Calendar Manager (${inviteSource})`,
@@ -361,8 +385,14 @@ export async function POST(request: NextRequest) {
       human_label: 'ITB',
       human_labeled_at: nowIso,
       filter_status: 'inbox',
-      triage_status: assignedEstimator && !isNotBidding ? 'assigned' : 'ready_for_assignment',
-      estimator_status: isNotBidding ? 'no_bid' : assignedEstimator ? 'assigned' : 'unassigned',
+      assigned_estimator_id: inheritedEstimatorId,
+      triage_status:
+        effectiveEstimator && !effectiveIsNotBidding ? 'assigned' : 'ready_for_assignment',
+      estimator_status: effectiveIsNotBidding
+        ? 'no_bid'
+        : effectiveEstimator
+        ? 'assigned'
+        : 'unassigned',
       duplicate_group_id: crypto.randomUUID(),
       is_flagged_duplicate: false,
       raw_payload: {
@@ -370,7 +400,7 @@ export async function POST(request: NextRequest) {
         invite_source: inviteSource,
         customer_id: customerId,
         secondary_contact: hasSecondary ? secondaryContact : null,
-        assigned_estimator_name: assignedEstimator,
+        assigned_estimator_name: effectiveEstimator,
         bid_due_time: body.bidDueTime?.trim() || null,
         estimator_notes: body.notes?.trim() || null,
         is_labeled: true,
