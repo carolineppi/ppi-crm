@@ -866,6 +866,7 @@ export async function syncContractSummary(supabase: SupabaseClient, contractId: 
         dueTs,
         receivedTs: isNaN(receivedTs) ? 0 : receivedTs,
         time: b.raw_payload?.bid_due_time || null,
+        isRevised: Boolean(b.is_due_date_revised || b.revised_due_date),
         isUpdate:
           b.email_intent === 'addendum_update' ||
           b.email_intent === 'date_reminder' ||
@@ -875,6 +876,7 @@ export async function syncContractSummary(supabase: SupabaseClient, contractId: 
     })
     .filter((d) => !isNaN(d.dueTs))
     .sort((a, b) => {
+      if (a.isRevised !== b.isRevised) return Number(b.isRevised) - Number(a.isRevised);
       if (b.receivedTs !== a.receivedTs) return b.receivedTs - a.receivedTs;
       return Number(b.isUpdate) - Number(a.isUpdate);
     });

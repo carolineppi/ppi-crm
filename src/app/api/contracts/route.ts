@@ -87,21 +87,33 @@ export async function GET(request: NextRequest) {
 
     const contractIds = rows.map((c: any) => c.id);
 
-    const [{ data: childBids }, { data: carts }] = await Promise.all([
-      supabase
-        .from('bid_requests')
-        .select(
-          'id, contract_id, bid_number, client_company, client_name, client_phone, sender_name, sender_email, original_sender_name, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, created_at, bid_due_date, revised_due_date, is_due_date_revised, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, scope_summary, estimator_notes, intent_explanation, raw_payload'
-        )
-        .in('contract_id', contractIds)
-        .order('bid_number', { ascending: true, nullsFirst: false })
-        .order('email_received_at', { ascending: true }),
-      supabase
-        .from('job_quote_carts')
-        .select('id, contract_id, bid_request_id, title, status, markup_percent, items, sections, updated_at')
-        .in('contract_id', contractIds)
-        .order('updated_at', { ascending: false }),
-    ]);
+    // Fetch all linked bid_requests & quote carts in chunks so PostgREST's 1000-row cap never drops later contracts
+    const CHUNK_SIZE = 40;
+    const childBids: any[] = [];
+    const carts: any[] = [];
+
+    for (let i = 0; i < contractIds.length; i += CHUNK_SIZE) {
+      const chunk = contractIds.slice(i, i + CHUNK_SIZE);
+      const [{ data: chunkBids }, { data: chunkCarts }] = await Promise.all([
+        supabase
+          .from('bid_requests')
+          .select(
+            'id, contract_id, bid_number, client_company, client_name, client_phone, sender_name, sender_email, original_sender_name, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, created_at, bid_due_date, revised_due_date, is_due_date_revised, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, scope_summary, estimator_notes, intent_explanation, raw_payload'
+          )
+          .in('contract_id', chunk)
+          .order('bid_number', { ascending: true, nullsFirst: false })
+          .order('email_received_at', { ascending: true })
+          .limit(1000),
+        supabase
+          .from('job_quote_carts')
+          .select('id, contract_id, bid_request_id, title, status, markup_percent, items, sections, updated_at')
+          .in('contract_id', chunk)
+          .order('updated_at', { ascending: false })
+          .limit(500),
+      ]);
+      if (chunkBids) childBids.push(...chunkBids);
+      if (chunkCarts) carts.push(...chunkCarts);
+    }
 
     const bidsByContract = new Map<string, any[]>();
     for (const b of childBids || []) {
@@ -152,9 +164,20 @@ export async function GET(request: NextRequest) {
       }
 
       // Resolve most recent due date & time from Addendums / Date Reminders / latest email
+      // Note: matched Addendums often have is_flagged_duplicate=true, so we must include them here.
       const datedEmails = allLinked
-        .filter((b: any) => !b.is_flagged_duplicate && (b.revised_due_date || b.bid_due_date))
+        .filter((b: any) => {
+          const isUpdate =
+            b.email_intent === 'addendum_update' ||
+            b.email_intent === 'date_reminder' ||
+            Boolean(b.is_due_date_revised) ||
+            Boolean(b.revised_due_date);
+          return (!b.is_flagged_duplicate || isUpdate) && (b.revised_due_date || b.bid_due_date);
+        })
         .sort((a: any, b: any) => {
+          const aRev = Boolean(a.is_due_date_revised || a.revised_due_date);
+          const bRev = Boolean(b.is_due_date_revised || b.revised_due_date);
+          if (aRev !== bRev) return Number(bRev) - Number(aRev);
           const ta = new Date(a.email_received_at || a.created_at || 0).getTime();
           const tb = new Date(b.email_received_at || b.created_at || 0).getTime();
           return tb - ta;
