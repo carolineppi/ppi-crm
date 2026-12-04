@@ -74,6 +74,7 @@ interface ContractRecord {
   google_drive_folder_url: string | null;
   created_at: string;
   updated_at: string;
+  allGcs?: string[];
   contractorBids: ContractorBidSummary[];
   contractorCount: number;
   updatesCount: number;
@@ -100,6 +101,9 @@ const DEFAULT_ESTIMATORS = [
 type QueueFilter = 'needs_estimator' | 'all_active' | 'assigned' | 'no_bid' | 'all';
 
 function getContractGcs(c: ContractRecord): string[] {
+  if (Array.isArray(c.allGcs) && c.allGcs.length > 0) {
+    return c.allGcs;
+  }
   const names: string[] = [];
   const seen = new Set<string>();
   for (const b of c.contractorBids || []) {
@@ -909,14 +913,10 @@ export default function BidCalendarContractsPage() {
                                   </span>
                                 )}
                               </div>
-                              <div className="flex items-center gap-1.5 text-xs text-slate-600 mt-0.5">
-                                <Building2 className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-                                <span className="truncate font-medium">
-                                  {gcs.length === 0
-                                    ? 'No GC listed'
-                                    : gcs.length === 1
-                                      ? gcs[0]
-                                      : `${gcs[0]} (+${gcs.length - 1} more)`}
+                              <div className="flex items-start gap-1.5 text-xs text-slate-600 mt-0.5">
+                                <Building2 className="w-3.5 h-3.5 text-slate-400 flex-shrink-0 mt-0.5" />
+                                <span className="font-medium leading-snug">
+                                  {gcs.length === 0 ? 'No GC listed' : gcs.join(', ')}
                                 </span>
                               </div>
                             </div>

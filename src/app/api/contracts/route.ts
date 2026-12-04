@@ -91,7 +91,7 @@ export async function GET(request: NextRequest) {
       supabase
         .from('bid_requests')
         .select(
-          'id, contract_id, bid_number, client_company, client_name, client_phone, sender_name, sender_email, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, bid_due_date, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, scope_summary, estimator_notes, intent_explanation, raw_payload'
+          'id, contract_id, bid_number, client_company, client_name, client_phone, sender_name, sender_email, original_sender_name, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, created_at, bid_due_date, revised_due_date, is_due_date_revised, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, scope_summary, estimator_notes, intent_explanation, raw_payload'
         )
         .in('contract_id', contractIds)
         .order('bid_number', { ascending: true, nullsFirst: false })
@@ -129,9 +129,60 @@ export async function GET(request: NextRequest) {
         0
       );
 
+      // Collect all distinct GCs from numbered ITBs first, then any non-duplicate linked emails
+      const allGcs: string[] = [];
+      const seenGcs = new Set<string>();
+      const gcCandidates = [
+        ...contractorBids,
+        ...allLinked.filter((b: any) => !b.is_flagged_duplicate),
+      ];
+      for (const b of gcCandidates) {
+        const gcName = (
+          b.client_company ||
+          b.original_sender_name ||
+          b.sender_name ||
+          ''
+        ).trim();
+        if (!gcName || /^(unknown|unknown contractor|estimating|bids)$/i.test(gcName)) continue;
+        const key = gcName.toLowerCase();
+        if (!seenGcs.has(key)) {
+          seenGcs.add(key);
+          allGcs.push(gcName);
+        }
+      }
+
+      // Resolve most recent due date & time from Addendums / Date Reminders / latest email
+      const datedEmails = allLinked
+        .filter((b: any) => !b.is_flagged_duplicate && (b.revised_due_date || b.bid_due_date))
+        .sort((a: any, b: any) => {
+          const ta = new Date(a.email_received_at || a.created_at || 0).getTime();
+          const tb = new Date(b.email_received_at || b.created_at || 0).getTime();
+          return tb - ta;
+        });
+      const latestDatedEmail = datedEmails[0] || null;
+      const hasDateUpdateEmail = datedEmails.some(
+        (b: any) =>
+          b.email_intent === 'addendum_update' ||
+          b.email_intent === 'date_reminder' ||
+          Boolean(b.is_due_date_revised) ||
+          Boolean(b.revised_due_date)
+      );
+      const effectiveBidDueDate =
+        hasDateUpdateEmail && latestDatedEmail
+          ? latestDatedEmail.revised_due_date || latestDatedEmail.bid_due_date
+          : c.bid_due_date || latestDatedEmail?.revised_due_date || latestDatedEmail?.bid_due_date || null;
+      const effectiveBidDueTime =
+        (hasDateUpdateEmail && latestDatedEmail?.raw_payload?.bid_due_time) ||
+        c.bid_due_time ||
+        latestDatedEmail?.raw_payload?.bid_due_time ||
+        null;
+
       const cart = cartByContract.get(c.id) || null;
       return {
         ...c,
+        bid_due_date: effectiveBidDueDate,
+        bid_due_time: effectiveBidDueTime,
+        allGcs,
         contractorBids: contractorBids.map((b: any) => ({
           id: b.id,
           bidNumber: b.bid_number,

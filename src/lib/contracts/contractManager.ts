@@ -846,7 +846,7 @@ export async function syncContractSummary(supabase: SupabaseClient, contractId: 
   const { data: bids } = await supabase
     .from('bid_requests')
     .select(
-      'id, email_intent, intent_confidence, is_human_labeled, human_label, bid_due_date, raw_payload, assigned_estimator_id, estimator_status, google_drive_folder_url, project_address_street, project_address_city, project_address_state, project_address_zip, scope_summary'
+      'id, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, created_at, bid_due_date, revised_due_date, is_due_date_revised, raw_payload, assigned_estimator_id, estimator_status, google_drive_folder_url, project_address_street, project_address_city, project_address_state, project_address_zip, scope_summary'
     )
     .eq('contract_id', contractId);
 
@@ -855,18 +855,31 @@ export async function syncContractSummary(supabase: SupabaseClient, contractId: 
   const itbBids = bids.filter((b: any) => isConfirmedItbRecord(b));
   const pool = itbBids.length > 0 ? itbBids : bids;
 
-  // Compute nearest upcoming due date (or latest if all in past)
-  const dated = pool
-    .map((b: any) => ({
-      iso: b.bid_due_date as string | null,
-      ts: b.bid_due_date ? new Date(b.bid_due_date).getTime() : NaN,
-      time: b.raw_payload?.bid_due_time || null,
-    }))
-    .filter((d) => !isNaN(d.ts));
+  // Use the most recently received email (including Addendums / Date Reminders) that has a due date
+  const dated = bids
+    .map((b: any) => {
+      const effectiveIso = (b.revised_due_date || b.bid_due_date) as string | null;
+      const dueTs = effectiveIso ? new Date(effectiveIso).getTime() : NaN;
+      const receivedTs = new Date(b.email_received_at || b.created_at || 0).getTime();
+      return {
+        iso: effectiveIso,
+        dueTs,
+        receivedTs: isNaN(receivedTs) ? 0 : receivedTs,
+        time: b.raw_payload?.bid_due_time || null,
+        isUpdate:
+          b.email_intent === 'addendum_update' ||
+          b.email_intent === 'date_reminder' ||
+          Boolean(b.is_due_date_revised) ||
+          Boolean(b.revised_due_date),
+      };
+    })
+    .filter((d) => !isNaN(d.dueTs))
+    .sort((a, b) => {
+      if (b.receivedTs !== a.receivedTs) return b.receivedTs - a.receivedTs;
+      return Number(b.isUpdate) - Number(a.isUpdate);
+    });
 
-  const nowTs = Date.now();
-  const futureDates = dated.filter((d) => d.ts >= nowTs - 86400000).sort((a, b) => a.ts - b.ts);
-  const chosenDue = futureDates[0] || dated.sort((a, b) => b.ts - a.ts)[0] || null;
+  const chosenDue = dated[0] || null;
 
   // Derive contract status from bids unless already locked won with job_id
   let nextStatus = contract.status || 'active';
@@ -893,7 +906,7 @@ export async function syncContractSummary(supabase: SupabaseClient, contractId: 
   };
 
   if (chosenDue?.iso) updates.bid_due_date = chosenDue.iso;
-  if (chosenDue?.time && !contract.bid_due_time) updates.bid_due_time = chosenDue.time;
+  if (chosenDue?.time) updates.bid_due_time = chosenDue.time;
 
   // Fill blank address/drive/estimator fields from child bids
   const firstWithAddr = bids.find((b: any) => b.project_address_street || b.project_address_city);
