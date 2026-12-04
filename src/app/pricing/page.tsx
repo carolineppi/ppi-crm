@@ -536,9 +536,18 @@ export default function PricingPage() {
   };
 
   const removeScopeSection = (sectionName: string) => {
-    if (cartSections.length <= 1) return;
     const remaining = cartSections.filter((s) => s.name !== sectionName);
-    const fallbackName = remaining[0]?.name || 'General';
+    if (remaining.length === 0) {
+      const hasItemsInSection = cartItems.some(
+        (it) => (it.section || cartSections[0]?.name) === sectionName
+      );
+      if (hasItemsInSection) return;
+      setCartSections([]);
+      setActiveSectionName('');
+      setExpandedSectionId(null);
+      return;
+    }
+    const fallbackName = remaining[0].name;
     setCartSections(remaining);
     setCartItems((prev) =>
       prev.map((it) => (it.section === sectionName ? { ...it, section: fallbackName } : it))
@@ -584,9 +593,20 @@ export default function PricingPage() {
     );
   };
 
+  const ensureScopeSectionExists = (sectionName: string) => {
+    setCartSections((prev) => {
+      if (prev.some((s) => s.name.toLowerCase() === sectionName.toLowerCase())) return prev;
+      return [...prev, createDefaultSection(sectionName, Number(cartMarkup) || 0)];
+    });
+    if (!activeSectionName) {
+      setActiveSectionName(sectionName);
+    }
+  };
+
   const addToCart = (item: PriceItem) => {
     const unitCost = Number(item.effective_net_price ?? item.list_price ?? 0);
     const targetSection = activeSectionName || cartSections[0]?.name || 'Toilet Accessories';
+    ensureScopeSectionExists(targetSection);
     setCartItems((prev) => {
       const idx = prev.findIndex(
         (c) => c.priceItemId === item.id && (c.section || targetSection) === targetSection
@@ -637,6 +657,8 @@ export default function PricingPage() {
     const mfg = customItemMfg.trim() || 'Custom';
     const sku = customItemSku.trim() || 'CUSTOM';
     const customId = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const targetSection = activeSectionName || cartSections[0]?.name || 'Toilet Accessories';
+    ensureScopeSectionExists(targetSection);
 
     setCartItems((prev) => [
       ...prev,
@@ -647,7 +669,7 @@ export default function PricingPage() {
         description: desc,
         quantity: qty,
         unitCost,
-        section: activeSectionName || cartSections[0]?.name || 'Toilet Accessories',
+        section: targetSection,
         unitLabel: customItemUnitLabel.trim() || undefined,
       },
     ]);
@@ -1715,28 +1737,53 @@ export default function PricingPage() {
                     Scope Sections (Active target for + Add)
                   </span>
                   <span className="text-[10px] font-semibold text-blue-700">
-                    Adding to: <strong>{activeSectionName}</strong>
+                    Adding to: <strong>{activeSectionName || 'None'}</strong>
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
+                  {cartSections.length === 0 && (
+                    <span className="text-[10px] text-slate-400 italic">
+                      No scope selected — click a preset below or add a custom scope.
+                    </span>
+                  )}
                   {cartSections.map((sec) => {
                     const isActive = sec.name === activeSectionName;
                     const secCount = cartItems.filter(
                       (it) => (it.section || cartSections[0]?.name) === sec.name
                     ).length;
+                    const canRemove = cartSections.length > 1 || secCount === 0;
                     return (
-                      <button
+                      <div
                         key={sec.id}
-                        type="button"
-                        onClick={() => setActiveSectionName(sec.name)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                        className={`inline-flex items-center rounded-lg text-[11px] font-bold border transition ${
                           isActive
                             ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                             : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                         }`}
                       >
-                        {sec.name} ({secCount})
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveSectionName(sec.name)}
+                          className="px-2.5 py-1 rounded-l-lg text-left"
+                        >
+                          {sec.name} ({secCount})
+                        </button>
+                        {canRemove && (
+                          <button
+                            type="button"
+                            onClick={() => removeScopeSection(sec.name)}
+                            className={`pr-2 pl-1 py-1 rounded-r-lg transition ${
+                              isActive
+                                ? 'text-blue-100 hover:text-white'
+                                : 'text-slate-400 hover:text-rose-600'
+                            }`}
+                            title={`Remove ${sec.name} scope section`}
+                            aria-label={`Remove ${sec.name} scope section`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>

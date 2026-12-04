@@ -201,8 +201,9 @@ export async function PATCH(
     // Assign estimator across the Contract & sync to linked bids
     if (body.assignedEstimator !== undefined) {
       const estName = body.assignedEstimator ? String(body.assignedEstimator).trim() : null;
+      const isNoBid = estName === 'Not Bidding' || estName === 'No Bid';
       let estId: string | null = null;
-      if (estName) {
+      if (estName && !isNoBid) {
         const { data: prof } = await supabase
           .from('user_profiles')
           .select('id')
@@ -212,6 +213,9 @@ export async function PATCH(
       }
       updates.assigned_estimator_name = estName;
       updates.assigned_estimator_id = estId;
+      if (body.status === undefined) {
+        updates.status = isNoBid ? 'no_bid' : estName ? 'assigned' : 'open';
+      }
 
       const { data: linkedBids } = await supabase
         .from('bid_requests')
@@ -219,8 +223,9 @@ export async function PATCH(
         .eq('contract_id', id);
 
       for (const b of linkedBids || []) {
-        const nextStatus =
-          !estName
+        const nextStatus = isNoBid
+          ? 'no_bid'
+          : !estName
             ? 'unassigned'
             : b.estimator_status && ['in_progress', 'quoted', 'bid_submitted', 'won', 'lost'].includes(b.estimator_status)
               ? b.estimator_status
@@ -230,7 +235,7 @@ export async function PATCH(
           .update({
             assigned_estimator_id: estId,
             estimator_status: nextStatus,
-            triage_status: estName ? 'assigned' : 'ready_for_assignment',
+            triage_status: isNoBid ? 'ready_for_assignment' : estName ? 'assigned' : 'ready_for_assignment',
             raw_payload: {
               ...(b.raw_payload || {}),
               assigned_estimator_name: estName,

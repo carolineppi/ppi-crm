@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
       const { data, error } = await supabase
         .from('bid_requests')
         .select(
-          'id, sender_email, sender_name, email_subject, email_body_text, email_body_html, email_intent, intent_confidence, is_human_labeled, human_label, project_name, client_company, client_name, client_phone, project_address_street, project_address_city, project_address_state, project_address_zip, bid_due_date, scope_summary, intent_explanation, raw_payload'
+          'id, sender_email, sender_name, email_subject, email_body_text, email_body_html, email_received_at, email_intent, intent_confidence, is_human_labeled, human_label, project_name, client_company, client_name, client_phone, project_address_street, project_address_city, project_address_state, project_address_zip, bid_due_date, scope_summary, intent_explanation, raw_payload'
         )
         .gte('email_received_at', '2026-11-12T00:00:00Z')
         .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
@@ -56,6 +56,7 @@ export async function POST(request: NextRequest) {
         subject: r.email_subject,
         bodyText: r.email_body_text,
         bodyHtml: r.email_body_html,
+        receivedAt: r.email_received_at,
       });
 
       if (!parsed.platform) continue;

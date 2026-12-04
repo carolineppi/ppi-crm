@@ -28,7 +28,7 @@ import {
   Copy,
 } from 'lucide-react';
 import EmailDocumentViewer from '@/components/EmailDocumentViewer';
-import { formatFriendlyDate, getEstimatorColor, normalizeDateToYyyyMmDd } from '@/lib/date-utils';
+import { formatFriendlyDate, getEstimatorColor, getYearFromIsoOrDate, normalizeDateToYyyyMmDd } from '@/lib/date-utils';
 import {
   parsePlatformEmail,
   type PlatformName,
@@ -131,9 +131,10 @@ function mapRawBidToReviewItem(r: any): ReviewEmailItem {
   }
 
   const aiAnalysis = r.ai_analysis || r.raw_payload?.ai_analysis || {};
+  const itbSentYear = getYearFromIsoOrDate(r.email_received_at || r.created_at);
   const dueDate =
-    normalizeDateToYyyyMmDd(r.bid_due_date) ||
-    normalizeDateToYyyyMmDd(aiAnalysis?.bidDueDate) ||
+    normalizeDateToYyyyMmDd(r.bid_due_date, itbSentYear) ||
+    normalizeDateToYyyyMmDd(aiAnalysis?.bidDueDate, itbSentYear) ||
     '';
 
   const attachmentsList = Array.isArray(r.attachments)

@@ -3,6 +3,7 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { z } from 'zod';
 import { deconstructEmailThread, DeconstructedEmail } from './thread-cleaner';
 import { evaluatePrecedenceRules, PrecedenceEvaluation } from './precedence-rules';
+import { getYearFromIsoOrDate } from '@/lib/date-utils';
 
 export const aiEmailAnalysisSchema = z.object({
   // 1. Quick Categorization Stickers
@@ -143,6 +144,7 @@ export async function analyzeEmailWithAI(input: {
   bodyText: string;
   senderEmail: string;
   senderName?: string | null;
+  receivedAt?: string | null;
   attachmentFilenames?: string[];
   activeBids?: ActiveBidSummary[];
   mlPrediction?: {
@@ -191,6 +193,8 @@ export async function analyzeEmailWithAI(input: {
     ? `\n*** FIRST-ROUND ML CLASSIFICATION (SECOND-ROUND CONFIRMATION REQUIRED) ***\nThe ML model classified this email as: "${input.mlPrediction.sticker}" (class: "${input.mlPrediction.predictedClass}", ${input.mlPrediction.confidence}% confidence).\nConfirm if you agree (set agreesWithMl: true and match the sticker) OR if you disagree, set agreesWithMl: false, pick the correct sticker, and explain why in reasoning.\n*****************************************************************************\n`
     : '';
 
+  const sentYear = getYearFromIsoOrDate(input.receivedAt);
+
   const prompt = `You are an expert commercial construction estimating assistant.
 Your job is to categorize this incoming email and extract structured project data.
 
@@ -210,7 +214,7 @@ ${activeBidsContext}
 
 IMPORTANT EXTRACTION RULES:
 - Extract the job site address carefully into projectAddress, projectAddressStreet, projectAddressCity, projectAddressState (2-letter code), and projectAddressZip whenever mentioned in the email subject or body.
-- Extract the bid due date into bidDueDate in YYYY-MM-DD format (and bidDueTime like "2:00 PM" if present). Look for "Bid Date", "Due Date", "Bids Due", "Submit By", "Proposal Due", etc.
+- Extract the bid due date into bidDueDate in YYYY-MM-DD format (and bidDueTime like "2:00 PM" if present). Look for "Bid Date", "Due Date", "Bids Due", "Submit By", "Proposal Due", etc. If a due date only specifies a month and day without a year (e.g., "Nov 20" or "11/20"), assume the year is ${sentYear} (the year the ITB was sent).
 
 =======================================================
 FEW-SHOT EXAMPLES:
@@ -242,6 +246,7 @@ Body: "Gilbane Building Co invites your firm to bid on toilet partitions and acc
 EMAIL TO EVALUATE:
 =======================================================
 Immediate Sender: ${input.senderName ? `${input.senderName} <${input.senderEmail}>` : input.senderEmail}
+Email Sent / Received Date: ${input.receivedAt || 'Unknown'}
 Clean Subject: ${deconstructed.cleanSubject}
 Original Subject (if fwd): ${deconstructed.originalSubject || deconstructed.cleanSubject}
 Attachments: ${input.attachmentFilenames?.join(', ') || 'None'}

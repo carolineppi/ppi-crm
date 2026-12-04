@@ -91,7 +91,7 @@ export async function GET(request: NextRequest) {
       supabase
         .from('bid_requests')
         .select(
-          'id, contract_id, bid_number, client_company, client_name, client_phone, sender_name, sender_email, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, bid_due_date, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, raw_payload'
+          'id, contract_id, bid_number, client_company, client_name, client_phone, sender_name, sender_email, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, bid_due_date, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, scope_summary, estimator_notes, intent_explanation, raw_payload'
         )
         .in('contract_id', contractIds)
         .order('bid_number', { ascending: true, nullsFirst: false })
@@ -148,6 +148,10 @@ export async function GET(request: NextRequest) {
           accessKey: b.raw_payload?.access_key || null,
           subject: b.email_subject,
           receivedAt: b.email_received_at,
+          scopeSummary: b.scope_summary || null,
+          estimatorNotes: b.estimator_notes || b.raw_payload?.estimator_notes || null,
+          aiReasoning: b.intent_explanation || null,
+          googleDriveFolderUrl: b.google_drive_folder_url || null,
         })),
         contractorCount: contractorBids.length,
         updatesCount,

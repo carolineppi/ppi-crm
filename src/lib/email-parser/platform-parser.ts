@@ -1,4 +1,4 @@
-import { normalizeDateToYyyyMmDd } from '@/lib/date-utils';
+import { getYearFromIsoOrDate, normalizeDateToYyyyMmDd } from '@/lib/date-utils';
 
 export type PlatformName =
   | 'BuildingConnected'
@@ -149,7 +149,10 @@ function parseAddressParts(raw: string | null | undefined): {
   };
 }
 
-function extractDateAndTime(raw: string | null | undefined): {
+function extractDateAndTime(
+  raw: string | null | undefined,
+  fallbackYear?: number
+): {
   date: string | null;
   time: string | null;
 } {
@@ -169,7 +172,9 @@ function extractDateAndTime(raw: string | null | undefined): {
     .replace(/\b(?:Eastern|Central|Mountain|Pacific|EST|EDT|CST|CDT|PST|PDT)\b/gi, '')
     .trim();
 
-  const date = normalizeDateToYyyyMmDd(datePart) || normalizeDateToYyyyMmDd(clean);
+  const date =
+    normalizeDateToYyyyMmDd(datePart, fallbackYear) ||
+    normalizeDateToYyyyMmDd(clean, fallbackYear);
   return { date, time };
 }
 
@@ -254,7 +259,8 @@ function parseBuildingConnected(
   senderName: string,
   subject: string,
   text: string,
-  urls: string[]
+  urls: string[],
+  fallbackYear?: number
 ): PlatformParseResult {
   const res = emptyResult('BuildingConnected');
   const normText = text.replace(/\*/g, '').replace(/\r/g, '');
@@ -336,7 +342,7 @@ function parseBuildingConnected(
   // Bid Due date inside Project Details
   const dueMatch = normText.match(/\bBid\s*Due:\s*\n+([^\n]+)/i);
   if (dueMatch) {
-    const dt = extractDateAndTime(dueMatch[1]);
+    const dt = extractDateAndTime(dueMatch[1], fallbackYear);
     res.bidDueDate = dt.date;
     res.bidDueTime = dt.time;
   }
@@ -380,7 +386,8 @@ function parseProcore(
   senderName: string,
   subject: string,
   text: string,
-  urls: string[]
+  urls: string[],
+  fallbackYear?: number
 ): PlatformParseResult {
   const res = emptyResult('Procore');
   const normText = text.replace(/\*/g, '').replace(/\r/g, '');
@@ -420,7 +427,7 @@ function parseProcore(
   // Due date & time
   const dueMatch = normText.match(/\bBID\s*DUE(?:\s+in\s+about\s+[^:]+)?:\s*([^\n]+)/i);
   if (dueMatch) {
-    const dt = extractDateAndTime(dueMatch[1]);
+    const dt = extractDateAndTime(dueMatch[1], fallbackYear);
     res.bidDueDate = dt.date;
     res.bidDueTime = dt.time;
   }
@@ -491,7 +498,8 @@ function parseSmartBid(
   senderEmail: string,
   subject: string,
   text: string,
-  urls: string[]
+  urls: string[],
+  fallbackYear?: number
 ): PlatformParseResult {
   const res = emptyResult('SmartBid');
   const normText = text.replace(/\r/g, '');
@@ -537,7 +545,7 @@ function parseSmartBid(
   // Bid Due Date
   const dueMatch = cleanText.match(/\bBid\s*Due\s*Date:\s*\n*\s*([^\n]+)/i);
   if (dueMatch) {
-    const dt = extractDateAndTime(dueMatch[1]);
+    const dt = extractDateAndTime(dueMatch[1], fallbackYear);
     res.bidDueDate = dt.date;
     res.bidDueTime = dt.time;
   }
@@ -602,7 +610,8 @@ function parsePipelineSuite(
   senderEmail: string,
   subject: string,
   text: string,
-  urls: string[]
+  urls: string[],
+  fallbackYear?: number
 ): PlatformParseResult {
   const res = emptyResult('PipelineSuite');
   const cleanSubject = subject.replace(/^(?:(?:fwd?|re)\s*:\s*)+/i, '').trim();
@@ -711,7 +720,7 @@ function parsePipelineSuite(
     cleanText.match(/\bBid\s*(?:Due|Date):\s*([^\n]+)/i) ||
     cleanText.match(/\bBids\s+are\s+due\s+by:\s*([^\n]+)/i);
   if (dueMatch) {
-    const dt = extractDateAndTime(dueMatch[1]);
+    const dt = extractDateAndTime(dueMatch[1], fallbackYear);
     res.bidDueDate = dt.date;
     res.bidDueTime = dt.time;
   }
@@ -818,7 +827,8 @@ function parsePantera(
   senderEmail: string,
   subject: string,
   text: string,
-  urls: string[]
+  urls: string[],
+  fallbackYear?: number
 ): PlatformParseResult {
   const res = emptyResult('Pantera');
   const cleanSubject = subject.replace(/^(?:(?:fwd?|re)\s*:\s*)+/i, '').trim();
@@ -999,7 +1009,7 @@ function parsePantera(
     compactText.match(/SUBCONTRACTOR BIDS DUE NO LATER THAN\s+([^\n.]+)/i);
   if (dueMatch) {
     const combinedDue = dueMatch[2] ? `${dueMatch[1]} ${dueMatch[2]}` : dueMatch[1];
-    const dt = extractDateAndTime(combinedDue);
+    const dt = extractDateAndTime(combinedDue, fallbackYear);
     res.bidDueDate = dt.date;
     res.bidDueTime = dt.time;
   }
@@ -1071,7 +1081,8 @@ function parseDowntobid(
   senderEmail: string,
   subject: string,
   text: string,
-  urls: string[]
+  urls: string[],
+  fallbackYear?: number
 ): PlatformParseResult {
   const res = emptyResult('Downtobid');
   const cleanSubject = subject.replace(/^(?:(?:fwd?|re)\s*:\s*)+/i, '').trim();
@@ -1156,7 +1167,7 @@ function parseDowntobid(
   }
 
   if (dueMatch) {
-    const dt = extractDateAndTime(dueMatch[1]);
+    const dt = extractDateAndTime(dueMatch[1], fallbackYear);
     res.bidDueDate = dt.date;
     res.bidDueTime = dt.time;
   }
@@ -1185,7 +1196,8 @@ function parseReproConnect(
   senderName: string,
   subject: string,
   text: string,
-  urls: string[]
+  urls: string[],
+  fallbackYear?: number
 ): PlatformParseResult {
   const res = emptyResult('ReproConnect');
   const cleanSubject = subject.replace(/^(?:(?:fwd?|re)\s*:\s*)+/i, '').trim();
@@ -1266,7 +1278,7 @@ function parseReproConnect(
     cleanText.match(/^Bids\s*Due:\s*([^\n]+)/im) ||
     cleanText.match(/\bBids\s+due\s+(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?(?:\s+(?:by|at)\s+[^\n.]+)?)/i);
   if (dueMatch) {
-    const dt = extractDateAndTime(dueMatch[1]);
+    const dt = extractDateAndTime(dueMatch[1], fallbackYear);
     res.bidDueDate = dt.date;
     res.bidDueTime = dt.time;
   }
@@ -1280,7 +1292,9 @@ export function parsePlatformEmail(input: {
   subject?: string | null;
   bodyText?: string | null;
   bodyHtml?: string | null;
+  receivedAt?: string | null;
 }): PlatformParseResult {
+  const fallbackYear = getYearFromIsoOrDate(input.receivedAt);
   const senderEmail = (input.senderEmail || '').trim().toLowerCase();
   const senderName = decodeEntities(input.senderName || '').trim();
   const subject = decodeEntities(input.subject || '').trim();
@@ -1312,7 +1326,7 @@ export function parsePlatformEmail(input: {
     fullHaystack.includes('buildingconnected.com') ||
     combined.includes('buildingconnected')
   ) {
-    return parseBuildingConnected(senderName, subject, text, urls);
+    return parseBuildingConnected(senderName, subject, text, urls, fallbackYear);
   }
 
   if (
@@ -1321,7 +1335,7 @@ export function parsePlatformEmail(input: {
     fullHaystack.includes('procore.com') ||
     fullHaystack.includes('sent from procore')
   ) {
-    return parseProcore(senderName, subject, text, urls);
+    return parseProcore(senderName, subject, text, urls, fallbackYear);
   }
 
   if (
@@ -1330,7 +1344,7 @@ export function parsePlatformEmail(input: {
     fullHaystack.includes('smartbidnet.com') ||
     fullHaystack.includes('constructconnect')
   ) {
-    return parseSmartBid(senderName, senderEmail, subject, text, urls);
+    return parseSmartBid(senderName, senderEmail, subject, text, urls, fallbackYear);
   }
 
   if (
@@ -1339,7 +1353,7 @@ export function parsePlatformEmail(input: {
     fullHaystack.includes('preconsuite bid management') ||
     fullHaystack.includes('ehpipelinesubs')
   ) {
-    return parsePipelineSuite(senderName, senderEmail, subject, text, urls);
+    return parsePipelineSuite(senderName, senderEmail, subject, text, urls, fallbackYear);
   }
 
   if (
@@ -1349,7 +1363,7 @@ export function parsePlatformEmail(input: {
     /plans\.com\/optout/i.test(fullHaystack) ||
     /\?accesskey=[A-Za-z0-9]+#projects\/\d+/i.test(fullHaystack)
   ) {
-    return parsePantera(senderName, senderEmail, subject, text, urls);
+    return parsePantera(senderName, senderEmail, subject, text, urls, fallbackYear);
   }
 
   if (
@@ -1357,7 +1371,7 @@ export function parsePlatformEmail(input: {
     fullHaystack.includes('downtobid.com/') ||
     fullHaystack.includes('assets.downtobid.com')
   ) {
-    return parseDowntobid(senderName, senderEmail, subject, text, urls);
+    return parseDowntobid(senderName, senderEmail, subject, text, urls, fallbackYear);
   }
 
   if (
@@ -1366,7 +1380,7 @@ export function parsePlatformEmail(input: {
     fullHaystack.includes('planroom.com/go?invite_code=') ||
     fullHaystack.includes('mdplanroom.com')
   ) {
-    return parseReproConnect(senderName, subject, text, urls);
+    return parseReproConnect(senderName, subject, text, urls, fallbackYear);
   }
 
   return emptyResult(null);

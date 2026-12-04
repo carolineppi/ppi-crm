@@ -10,7 +10,7 @@ import { classifyEmailWithML } from '@/lib/ml/classifier';
 import { analyzeEmailWithAI } from '@/lib/email-parser/ai-classifier';
 import { deconstructEmailThread } from '@/lib/email-parser/thread-cleaner';
 import { parsePlatformEmail } from '@/lib/email-parser/platform-parser';
-import { normalizeDateToYyyyMmDd } from '@/lib/date-utils';
+import { getYearFromIsoOrDate, normalizeDateToYyyyMmDd } from '@/lib/date-utils';
 import { findBestBidMatchForAddendum, extractProjectCandidate } from '@/lib/matching/match-addendums';
 import {
   allocateContractBidNumber,
@@ -26,7 +26,8 @@ function extractBidMetadata(
   subject: string,
   bodyText: string,
   senderName: string | null,
-  senderEmail: string
+  senderEmail: string,
+  fallbackYear?: number
 ): {
   projectName: string | null;
   clientCompany: string | null;
@@ -43,11 +44,11 @@ function extractBidMetadata(
   const gcMatch = combined.match(/(?:General\s*Contractor|GC|Contractor|Company|From\s*Company)\s*:\s*([^\r\n]{2,80})/i);
   const clientCompany = gcMatch?.[1]?.trim() || senderName || senderEmail.split('@')[0] || null;
 
-  // 3. Bid Due Date: "Bid Date:", "Due Date:", "Bids Due:", etc.
+  // 3. Bid Due Date: "Bid Date:", "Due Date:", "Bids Due:", etc. (supports month/day with or without year)
   const dateMatch = combined.match(
-    /(?:Bid\s*(?:Due\s*)?Date|Due\s*Date|Bids\s*Due|Proposal\s*Due|Submit\s*By)\s*[:\-]?\s*([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{2}-\d{2})/i
+    /(?:Bid\s*(?:Due\s*)?Date|Due\s*Date|Bids\s*Due|Proposal\s*Due|Submit\s*By)\s*[:\-]?\s*([A-Za-z]{3,9}\s+\d{1,2}(?:,?\s+\d{4})?|\d{1,2}[\/\-]\d{1,2}(?:[\/\-]\d{2,4})?|\d{4}-\d{2}-\d{2})/i
   );
-  const bidDueDate = dateMatch?.[1] ? normalizeDateToYyyyMmDd(dateMatch[1]) : null;
+  const bidDueDate = dateMatch?.[1] ? normalizeDateToYyyyMmDd(dateMatch[1], fallbackYear) : null;
 
   // 4. Bid Due Time: "at 2:00 PM", "Bid Time: 10:30 AM", etc.
   const timeMatch = combined.match(
@@ -199,11 +200,14 @@ export async function POST(request: NextRequest) {
       attachments: attachmentFilenames,
     });
 
+    const itbSentYear = getYearFromIsoOrDate(payload.receivedAt);
+
     const extractedMeta = extractBidMetadata(
       deconstructed.originalSubject || payload.subject,
       bodyText,
       deconstructed.originalSenderName || directSenderName,
-      deconstructed.originalSenderEmail || directSenderEmail
+      deconstructed.originalSenderEmail || directSenderEmail,
+      itbSentYear
     );
 
     const platformData = parsePlatformEmail({
@@ -212,6 +216,7 @@ export async function POST(request: NextRequest) {
       subject: deconstructed.originalSubject || payload.subject,
       bodyText,
       bodyHtml,
+      receivedAt: payload.receivedAt,
     });
 
     // 2. Second-Round LLM Confirmation & Address/Due-Date Extraction
@@ -220,6 +225,7 @@ export async function POST(request: NextRequest) {
       bodyText,
       senderEmail: directSenderEmail,
       senderName: directSenderName,
+      receivedAt: payload.receivedAt,
       attachmentFilenames,
       mlPrediction: {
         predictedClass: ml.predictedClass,
@@ -380,7 +386,7 @@ export async function POST(request: NextRequest) {
         )
         .not('bid_number', 'is', null);
 
-      const normalizedDueInput = normalizeDateToYyyyMmDd(ai.bidDueDate || payload.bidDueDate);
+      const normalizedDueInput = normalizeDateToYyyyMmDd(ai.bidDueDate || payload.bidDueDate, itbSentYear);
 
       if (allActiveBids && allActiveBids.length > 0) {
         const candidateBids = allActiveBids.map((b: any) => ({
@@ -565,7 +571,7 @@ export async function POST(request: NextRequest) {
 
     let generatedBidNumber: string | null = null;
     if (ai.sticker === 'ITB' && !isSameGcDuplicate && hasHighConfidenceLabel) {
-      const normalizedDue = normalizeDateToYyyyMmDd(ai.bidDueDate || payload.bidDueDate);
+      const normalizedDue = normalizeDateToYyyyMmDd(ai.bidDueDate || payload.bidDueDate, itbSentYear);
       const dueIso = normalizedDue ? new Date(`${normalizedDue}T17:00:00Z`).toISOString() : null;
 
       // Check existing Contracts first (to link Multi-GC Siblings onto the same Contract)
@@ -659,7 +665,7 @@ export async function POST(request: NextRequest) {
       job_code: effectiveJobCode,
       bid_due_date: (() => {
         const rawDate = ai.bidDueDate || payload.bidDueDate;
-        const normalized = normalizeDateToYyyyMmDd(rawDate);
+        const normalized = normalizeDateToYyyyMmDd(rawDate, itbSentYear);
         return normalized ? new Date(`${normalized}T17:00:00Z`).toISOString() : null;
       })(),
 
@@ -706,7 +712,7 @@ export async function POST(request: NextRequest) {
       is_due_date_revised: Boolean(ai.isDueDateRevised),
       revised_due_date: (() => {
         if (!ai.revisedDueDate) return null;
-        const norm = normalizeDateToYyyyMmDd(ai.revisedDueDate);
+        const norm = normalizeDateToYyyyMmDd(ai.revisedDueDate, itbSentYear);
         return norm ? new Date(`${norm}T17:00:00Z`).toISOString() : null;
       })(),
       is_gc_won_prime: Boolean(ai.isGcWonPrime || (ai.sticker === 'Won' && !ai.matchedBidNumber)),

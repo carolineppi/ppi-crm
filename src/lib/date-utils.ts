@@ -3,18 +3,46 @@
  */
 
 /**
+ * Extracts the 4-digit year from an ISO timestamp, date string, or Date object.
+ * Parses leading YYYY-MM-DD directly when present to avoid UTC-to-local midnight shifts.
+ */
+export function getYearFromIsoOrDate(
+  dateValue: string | Date | null | undefined,
+  defaultYear = new Date().getFullYear()
+): number {
+  if (!dateValue) return defaultYear;
+  if (dateValue instanceof Date) {
+    return !isNaN(dateValue.getTime()) ? dateValue.getFullYear() : defaultYear;
+  }
+  const trimmed = String(dateValue).trim();
+  if (!trimmed) return defaultYear;
+
+  const leadingYearMatch = trimmed.match(/^(\d{4})(?:[-/T]|$)/);
+  if (leadingYearMatch) {
+    const y = parseInt(leadingYearMatch[1], 10);
+    if (y >= 1900 && y <= 2100) return y;
+  }
+
+  const parsed = new Date(trimmed);
+  if (!isNaN(parsed.getTime())) {
+    return parsed.getFullYear();
+  }
+  return defaultYear;
+}
+
+/**
  * Normalizes varied natural-language date strings extracted by AI into a valid YYYY-MM-DD format.
  * Examples:
  * - "November 25, 2026" -> "2026-11-25"
  * - "Wednesday, November 18th by 3:00 PM" -> "2026-11-18"
  * - "11/10/2026" -> "2026-11-10"
- * - "11/17" -> "2026-11-17"
+ * - "11/17" -> "<fallbackYear>-11-17"
  * - "Thursday, 03 December 2026" -> "2026-12-03"
  * - "2026-11-11T12:00:00Z" -> "2026-11-11"
  */
 export function normalizeDateToYyyyMmDd(
   rawDate: string | null | undefined,
-  fallbackYear = 2026
+  fallbackYear = new Date().getFullYear()
 ): string | null {
   if (!rawDate || !rawDate.trim()) return null;
   const cleaned = rawDate.trim();
@@ -30,8 +58,35 @@ export function normalizeDateToYyyyMmDd(
     return isoMatch[1];
   }
 
+  // Handle MM/DD or MM-DD (e.g. "11/17", "11-17") without a year before Date.parse
+  const mmddMatch = cleaned.match(/^(\d{1,2})[\/\-](\d{1,2})$/);
+  if (mmddMatch) {
+    const month = parseInt(mmddMatch[1], 10);
+    const day = parseInt(mmddMatch[2], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${fallbackYear}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  // Handle MM/DD/YYYY or MM/DD/YY (and dash-separated equivalents)
+  const slashMatch = cleaned.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  if (slashMatch) {
+    const month = parseInt(slashMatch[1], 10);
+    const day = parseInt(slashMatch[2], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      let y = parseInt(slashMatch[3], 10);
+      if (y < 100) y = 2000 + y;
+      return `${y}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  // Detect whether the string explicitly includes a year
+  const hasExplicitYear =
+    /\b(?:19|20)\d{2}\b/.test(cleaned) ||
+    /\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/.test(cleaned);
+
   // Clean common phrases like "Wednesday, ", "by 3:00 PM", "at 12:00 PM", "Central", ordinals "18th"
-  let sanitized = cleaned
+  const sanitized = cleaned
     .replace(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)[,\s]+/i, '')
     .replace(/(\d+)(st|nd|rd|th)/gi, '$1')
     .replace(/(\d+)(am|pm)/gi, '$1 $2')
@@ -41,34 +96,27 @@ export function normalizeDateToYyyyMmDd(
     .replace(/\s+/g, ' ')
     .trim();
 
+  // If no explicit year was present, try parsing with fallbackYear first
+  if (!hasExplicitYear) {
+    const withFallbackTs = Date.parse(`${sanitized} ${fallbackYear}`);
+    if (!isNaN(withFallbackTs)) {
+      const d = new Date(withFallbackTs);
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${fallbackYear}-${m}-${day}`;
+    }
+  }
+
   // Try standard parse
   const parsedTs = Date.parse(sanitized);
   if (!isNaN(parsedTs)) {
     const d = new Date(parsedTs);
-    // If year was omitted or parsed into 2001/current, force fallbackYear if reasonable
+    // If year was omitted or parsed out of range, force fallbackYear
     let y = d.getFullYear();
-    if (y < 2020 || y > 2035) y = fallbackYear;
+    if (!hasExplicitYear || y < 2020 || y > 2035) y = fallbackYear;
     const m = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     return `${y}-${m}-${day}`;
-  }
-
-  // Handle MM/DD (e.g. "11/17")
-  const mmddMatch = cleaned.match(/^(\d{1,2})\/(\d{1,2})$/);
-  if (mmddMatch) {
-    const m = String(parseInt(mmddMatch[1], 10)).padStart(2, '0');
-    const d = String(parseInt(mmddMatch[2], 10)).padStart(2, '0');
-    return `${fallbackYear}-${m}-${d}`;
-  }
-
-  // Handle MM/DD/YYYY or MM/DD/YY
-  const slashMatch = cleaned.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
-  if (slashMatch) {
-    const m = String(parseInt(slashMatch[1], 10)).padStart(2, '0');
-    const d = String(parseInt(slashMatch[2], 10)).padStart(2, '0');
-    let y = parseInt(slashMatch[3], 10);
-    if (y < 100) y = 2000 + y;
-    return `${y}-${m}-${d}`;
   }
 
   return null;
