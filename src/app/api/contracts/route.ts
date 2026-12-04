@@ -94,11 +94,11 @@ export async function GET(request: NextRequest) {
 
     for (let i = 0; i < contractIds.length; i += CHUNK_SIZE) {
       const chunk = contractIds.slice(i, i + CHUNK_SIZE);
-      const [{ data: chunkBids }, { data: chunkCarts }] = await Promise.all([
+      const [{ data: chunkBids, error: chunkBidsErr }, { data: chunkCarts }] = await Promise.all([
         supabase
           .from('bid_requests')
           .select(
-            'id, contract_id, bid_number, client_company, client_name, client_phone, sender_name, sender_email, original_sender_name, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, created_at, bid_due_date, revised_due_date, is_due_date_revised, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, scope_summary, estimator_notes, intent_explanation, raw_payload'
+            'id, contract_id, bid_number, client_company, client_name, client_phone, sender_name, sender_email, original_sender_name, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, created_at, bid_due_date, revised_due_date, is_due_date_revised, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, scope_summary, intent_explanation, raw_payload'
           )
           .in('contract_id', chunk)
           .order('bid_number', { ascending: true, nullsFirst: false })
@@ -111,6 +111,10 @@ export async function GET(request: NextRequest) {
           .order('updated_at', { ascending: false })
           .limit(500),
       ]);
+      if (chunkBidsErr) {
+        console.error('Error loading contract child bids:', chunkBidsErr);
+        return NextResponse.json({ error: chunkBidsErr.message }, { status: 500 });
+      }
       if (chunkBids) childBids.push(...chunkBids);
       if (chunkCarts) carts.push(...chunkCarts);
     }
@@ -223,7 +227,7 @@ export async function GET(request: NextRequest) {
           subject: b.email_subject,
           receivedAt: b.email_received_at,
           scopeSummary: b.scope_summary || null,
-          estimatorNotes: b.estimator_notes || b.raw_payload?.estimator_notes || null,
+          estimatorNotes: b.raw_payload?.estimator_notes || null,
           aiReasoning: b.intent_explanation || null,
           googleDriveFolderUrl: b.google_drive_folder_url || null,
         })),
