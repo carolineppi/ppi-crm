@@ -26,6 +26,7 @@ import {
   Building2,
   Unlink,
   Copy,
+  AlertCircle,
 } from 'lucide-react';
 import EmailDocumentViewer from '@/components/EmailDocumentViewer';
 import { formatFriendlyDate, getEstimatorColor, getYearFromIsoOrDate, normalizeDateToYyyyMmDd } from '@/lib/date-utils';
@@ -85,6 +86,10 @@ interface ReviewEmailItem {
   isHumanLabeled: boolean;
   calendarConfirmedAt: string | null;
   calendarConfirmedBy: string | null;
+  detachedIncorrectContractAt: string | null;
+  detachedIncorrectContractBy: string | null;
+  detachedFromContractNumber: string | null;
+  detachedFromProjectName: string | null;
   platform: PlatformName;
   portalUrl: string | null;
   downloadUrl: string | null;
@@ -187,6 +192,22 @@ function mapRawBidToReviewItem(r: any): ReviewEmailItem {
       r.calendar_confirmed_at || r.raw_payload?.calendar_confirmed_at || null,
     calendarConfirmedBy:
       r.calendar_confirmed_by || r.raw_payload?.calendar_confirmed_by || null,
+    detachedIncorrectContractAt:
+      r.detached_incorrect_contract_at ||
+      r.raw_payload?.detached_incorrect_contract_at ||
+      null,
+    detachedIncorrectContractBy:
+      r.detached_incorrect_contract_by ||
+      r.raw_payload?.detached_incorrect_contract_by ||
+      null,
+    detachedFromContractNumber:
+      r.detached_from_contract_number ||
+      r.raw_payload?.detached_from_contract_number ||
+      null,
+    detachedFromProjectName:
+      r.detached_from_project_name ||
+      r.raw_payload?.detached_from_project_name ||
+      null,
     platform: (r.platform || r.raw_payload?.platform || null) as PlatformName,
     portalUrl: r.portal_url || r.raw_payload?.portal_url || null,
     downloadUrl: r.download_url || r.raw_payload?.download_url || null,
@@ -1404,6 +1425,12 @@ export default function CleanBidReviewWorkspace({
                         </span>
                       )}
 
+                      {item.detachedIncorrectContractAt && (
+                        <span className="text-[10px] font-bold bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded border border-rose-300">
+                          ⚠ Wrong Contract
+                        </span>
+                      )}
+
                       {item.assignedEstimator && (() => {
                         const c = getEstimatorColor(item.assignedEstimator);
                         return (
@@ -1663,6 +1690,28 @@ export default function CleanBidReviewWorkspace({
                   })}
                 </div>
               </div>
+
+              {selectedItem.detachedIncorrectContractAt && (
+                <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs text-rose-900 flex items-start gap-2.5 shadow-2xs">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-bold">
+                      Detached from incorrect contract
+                      {selectedItem.detachedFromContractNumber
+                        ? ` (${selectedItem.detachedFromContractNumber})`
+                        : ''}
+                    </div>
+                    <div className="text-[11px] text-rose-800 mt-0.5">
+                      {selectedItem.detachedFromProjectName
+                        ? `Previously attached to "${selectedItem.detachedFromProjectName}". `
+                        : ''}
+                      Returned to Email Intake by{' '}
+                      <strong>{selectedItem.detachedIncorrectContractBy || 'Estimator'}</strong> for
+                      re-triage.
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* 2 & 3. Dynamic Workflow Form by Classification */}
               {draftCategory === 'ITB' ? (

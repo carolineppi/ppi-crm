@@ -25,6 +25,8 @@ import {
   FolderArchive,
   Printer,
   ShoppingCart,
+  Unlink,
+  Trash2,
 } from 'lucide-react';
 import EmailDocumentViewer from './EmailDocumentViewer';
 import BidDocumentManager from './BidDocumentManager';
@@ -114,6 +116,8 @@ export default function EstimatorJobModal({
   const [contractorBids, setContractorBids] = useState<any[]>([]);
   const [wonOverrideBid, setWonOverrideBid] = useState<any | null>(null);
   const [updatingContractorId, setUpdatingContractorId] = useState<string | null>(null);
+  const [detachingEmailId, setDetachingEmailId] = useState<string | null>(null);
+  const [deletingAttachmentKey, setDeletingAttachmentKey] = useState<string | null>(null);
   const [emails, setEmails] = useState<RelatedEmail[]>([]);
   const [attachments, setAttachments] = useState<AggregatedAttachment[]>([]);
   const [quoteCarts, setQuoteCarts] = useState<any[]>([]);
@@ -231,6 +235,92 @@ export default function EstimatorJobModal({
     }
   };
 
+  const handleDetachIncorrectEmail = async (emailItem: RelatedEmail) => {
+    if (!emailItem?.id) return;
+    const confirmed = window.confirm(
+      `Detach "${emailItem.subject}" from this contract and send it back to Email Intake flagged as attached to an incorrect contract?`
+    );
+    if (!confirmed) return;
+
+    setDetachingEmailId(emailItem.id);
+    try {
+      const targetContractId = contractInfo?.id || job?.contractId;
+      const res = targetContractId
+        ? await fetch(`/api/contracts/${targetContractId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              unlinkBidId: emailItem.id,
+              detachIncorrectContract: true,
+            }),
+          })
+        : await fetch(`/api/bid-requests/${emailItem.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ detachIncorrectContract: true }),
+          });
+
+      if (res.ok) {
+        const remainingEmails = emails.filter((e) => e.id !== emailItem.id);
+        setEmails(remainingEmails);
+        if (onJobUpdated) onJobUpdated();
+
+        if (remainingEmails.length === 0) {
+          onClose();
+          return;
+        }
+        const nextBidId = remainingEmails[0].id;
+        const refreshed = await fetch(`/api/bid-requests/${nextBidId}/related`).then((r) =>
+          r.json()
+        );
+        if (refreshed?.contractorBids) setContractorBids(refreshed.contractorBids);
+        if (refreshed?.contract) setContractInfo(refreshed.contract);
+        if (Array.isArray(refreshed?.emails)) setEmails(refreshed.emails);
+      }
+    } catch (err) {
+      console.error('Failed to detach email:', err);
+    } finally {
+      setDetachingEmailId(null);
+    }
+  };
+
+  const handleDeleteAttachment = async (att: AggregatedAttachment) => {
+    if (!att?.filename) return;
+    if (!window.confirm(`Delete "${att.filename}" from this job?`)) return;
+    const targetBidId = att.fromBidId || bidId;
+    if (!targetBidId) return;
+    const key = `${targetBidId}:${att.filename}`;
+    setDeletingAttachmentKey(key);
+    try {
+      const res = await fetch(`/api/bid-requests/${targetBidId}/documents`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: att.filename }),
+      });
+      if (res.ok) {
+        setAttachments((prev) =>
+          prev.filter(
+            (a) => !(a.filename === att.filename && (a.fromBidId || bidId) === targetBidId)
+          )
+        );
+        if (bidId) {
+          const refreshed = await fetch(`/api/bid-requests/${bidId}/related`).then((r) =>
+            r.json()
+          );
+          if (refreshed?.allAttachments) setAttachments(refreshed.allAttachments);
+        }
+        if (onJobUpdated) onJobUpdated();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(`Failed to delete file: ${err.error || 'Server error'}`);
+      }
+    } catch (err: any) {
+      alert(`Error deleting file: ${err?.message || 'Network error'}`);
+    } finally {
+      setDeletingAttachmentKey(null);
+    }
+  };
+
   const filteredAttachments = attachments.filter((att) => {
     if (attachmentCategory === 'ALL') return true;
     return att.category === attachmentCategory;
@@ -242,7 +332,7 @@ export default function EstimatorJobModal({
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150">
       <div className="relative w-full max-w-5xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
         {/* Modal Top Header */}
-        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
+        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-600/30 border border-blue-400/30 flex items-center justify-center text-blue-400 font-bold">
               📂
@@ -274,7 +364,9 @@ export default function EstimatorJobModal({
             {bidId && (
               <a
                 href={`/pricing?bidId=${encodeURIComponent(bidId)}${
-                  job?.contractId ? `&contractId=${encodeURIComponent(job.contractId)}` : ''
+                  contractInfo?.id || job?.contractId
+                    ? `&contractId=${encodeURIComponent(contractInfo?.id || job?.contractId || '')}`
+                    : ''
                 }`}
                 className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors flex items-center gap-1.5"
                 title="Open Price Book & Quote Cart linked to this Contract / Job"
@@ -300,7 +392,7 @@ export default function EstimatorJobModal({
         ) : (
           <>
             {/* Meta & Estimator Workflow Bar */}
-            <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+            <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4 shrink-0">
               {/* Left Details */}
               <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
                 <div className="flex items-center gap-1.5 font-semibold text-slate-900">
@@ -384,11 +476,11 @@ export default function EstimatorJobModal({
             </div>
 
             {/* Navigation Tabs */}
-            <div className="px-6 bg-white border-b border-slate-200 flex items-center justify-between overflow-x-auto">
+            <div className="px-6 bg-white border-b border-slate-200 flex items-center justify-between overflow-x-auto shrink-0">
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setActiveTab('contractors')}
-                  className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all whitespace-nowrap ${
+                  className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all whitespace-nowrap shrink-0 ${
                     activeTab === 'contractors'
                       ? 'border-indigo-600 text-indigo-700'
                       : 'border-transparent text-slate-500 hover:text-slate-900'
@@ -403,7 +495,7 @@ export default function EstimatorJobModal({
 
                 <button
                   onClick={() => setActiveTab('attachments')}
-                  className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all ${
+                  className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all whitespace-nowrap shrink-0 ${
                     activeTab === 'attachments'
                       ? 'border-blue-600 text-blue-700'
                       : 'border-transparent text-slate-500 hover:text-slate-900'
@@ -418,7 +510,7 @@ export default function EstimatorJobModal({
 
                 <button
                   onClick={() => setActiveTab('emails')}
-                  className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all ${
+                  className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all whitespace-nowrap shrink-0 ${
                     activeTab === 'emails'
                       ? 'border-blue-600 text-blue-700'
                       : 'border-transparent text-slate-500 hover:text-slate-900'
@@ -433,7 +525,7 @@ export default function EstimatorJobModal({
 
                 <button
                   onClick={() => setActiveTab('scope')}
-                  className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all ${
+                  className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all whitespace-nowrap shrink-0 ${
                     activeTab === 'scope'
                       ? 'border-blue-600 text-blue-700'
                       : 'border-transparent text-slate-500 hover:text-slate-900'
@@ -445,7 +537,7 @@ export default function EstimatorJobModal({
 
                 <button
                   onClick={() => setActiveTab('quote')}
-                  className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all ${
+                  className={`py-3 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-all whitespace-nowrap shrink-0 ${
                     activeTab === 'quote'
                       ? 'border-emerald-600 text-emerald-700'
                       : 'border-transparent text-slate-500 hover:text-slate-900'
@@ -467,7 +559,7 @@ export default function EstimatorJobModal({
             </div>
 
             {/* Main Content Area */}
-            <div className="p-6 overflow-y-auto flex-1 bg-slate-50/60">
+            <div className="p-6 overflow-y-auto flex-1 min-h-0 bg-slate-50/60">
               {/* TAB 0: BIDDING CONTRACTORS ON CONTRACT */}
               {activeTab === 'contractors' && (
                 <div className="space-y-4">
@@ -596,7 +688,9 @@ export default function EstimatorJobModal({
                     </div>
                     <a
                       href={`/pricing?bidId=${encodeURIComponent(job?.id || bidId || '')}${
-                        job?.contractId ? `&contractId=${encodeURIComponent(job.contractId)}` : ''
+                        contractInfo?.id || job?.contractId
+                          ? `&contractId=${encodeURIComponent(contractInfo?.id || job?.contractId || '')}`
+                          : ''
                       }`}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
                     >
@@ -845,6 +939,17 @@ export default function EstimatorJobModal({
                               >
                                 <Download className="w-3.5 h-3.5" />
                               </a>
+                              <button
+                                type="button"
+                                disabled={
+                                  deletingAttachmentKey === `${att.fromBidId || bidId}:${att.filename}`
+                                }
+                                onClick={() => handleDeleteAttachment(att)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors border border-transparent hover:border-rose-200 disabled:opacity-40"
+                                title="Delete file"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           </div>
                         );
@@ -936,6 +1041,19 @@ export default function EstimatorJobModal({
                             </div>
 
                             <div className="flex items-center gap-2 flex-shrink-0">
+                              <button
+                                type="button"
+                                disabled={detachingEmailId === em.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDetachIncorrectEmail(em);
+                                }}
+                                title="Detach email from this contract and send back to Email Intake as incorrect contract"
+                                className="px-2 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                              >
+                                <Unlink className="w-3 h-3" />
+                                <span>{detachingEmailId === em.id ? 'Detaching...' : 'Wrong Contract'}</span>
+                              </button>
                               <span className="text-[11px] text-slate-400">
                                 {isExpanded ? 'Collapse' : 'View Email'}
                               </span>

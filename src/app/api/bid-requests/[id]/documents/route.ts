@@ -304,7 +304,7 @@ export async function DELETE(
     const supabase = createServerSupabaseClient();
     const { data: bid, error: fetchErr } = await supabase
       .from('bid_requests')
-      .select('id, attachments, bid_documents')
+      .select('id, attachments, bid_documents, raw_payload')
       .eq('id', id)
       .single();
 
@@ -314,6 +314,9 @@ export async function DELETE(
 
     const existingAttachments = Array.isArray(bid.attachments) ? bid.attachments : [];
     const existingDocs = Array.isArray(bid.bid_documents) ? bid.bid_documents : [];
+    const existingRawAttachments = Array.isArray(bid.raw_payload?.attachments)
+      ? bid.raw_payload.attachments
+      : null;
 
     const updatedAttachments = existingAttachments.filter(
       (a: any) => a.filename !== filenameToDelete
@@ -322,13 +325,23 @@ export async function DELETE(
       (a: any) => a.filename !== filenameToDelete
     );
 
+    const updatePayload: Record<string, any> = {
+      attachments: updatedAttachments,
+      bid_documents: updatedDocs,
+      updated_at: new Date().toISOString(),
+    };
+    if (existingRawAttachments) {
+      updatePayload.raw_payload = {
+        ...(bid.raw_payload || {}),
+        attachments: existingRawAttachments.filter(
+          (a: any) => a.filename !== filenameToDelete
+        ),
+      };
+    }
+
     const { error: updateErr } = await supabase
       .from('bid_requests')
-      .update({
-        attachments: updatedAttachments,
-        bid_documents: updatedDocs,
-        updated_at: new Date().toISOString(),
-      })
+      .update(updatePayload)
       .eq('id', id);
 
     if (updateErr) {

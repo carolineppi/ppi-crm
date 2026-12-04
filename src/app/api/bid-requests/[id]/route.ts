@@ -52,6 +52,7 @@ interface UpdatePayload {
   wonConfirmedBy?: string | null;
   confirmCalendarReview?: boolean;
   unconfirmCalendarReview?: boolean;
+  detachIncorrectContract?: boolean;
   jobOverrides?: JobOverrides;
 }
 
@@ -112,6 +113,32 @@ export async function PATCH(
     }
 
     const updates: Record<string, any> = {};
+
+    if (body.detachIncorrectContract) {
+      const nextRaw: Record<string, any> = {
+        ...(currentRecord.raw_payload || {}),
+        detached_incorrect_contract_at: new Date().toISOString(),
+        detached_incorrect_contract_by:
+          ctx.profile.full_name || ctx.user.email || 'Estimator',
+        detached_from_contract_number: currentRecord.bid_number || null,
+        detached_from_project_name: currentRecord.project_name || null,
+      };
+      delete nextRaw.calendar_confirmed_at;
+      delete nextRaw.calendar_confirmed_by;
+      delete nextRaw.assigned_estimator_name;
+      delete nextRaw.dismissed_duplicate_at;
+
+      updates.contract_id = null;
+      updates.bid_number = null;
+      updates.matched_bid_id = null;
+      updates.matched_bid_number = null;
+      updates.match_status = 'pending';
+      updates.assigned_estimator_id = null;
+      updates.estimator_status = 'unassigned';
+      updates.triage_status = 'pending_triage';
+      updates.is_flagged_duplicate = false;
+      updates.raw_payload = nextRaw;
+    }
 
     // 2. Handle Estimator Assignment Update
     if (body.assignedEstimator !== undefined) {

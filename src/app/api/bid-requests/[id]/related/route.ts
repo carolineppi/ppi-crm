@@ -52,8 +52,10 @@ export async function GET(
       bid_number,
       project_name,
       client_company,
+      project_address_street,
       project_address_city,
       project_address_state,
+      project_address_zip,
       job_code,
       assigned_estimator_id,
       assigned_estimator_name:raw_payload->>assigned_estimator_name,
@@ -132,7 +134,7 @@ export async function GET(
       orConditions.push(`matched_bid_number.eq.${bidNumber}`);
     }
 
-    query = query.or(orConditions.join(',')).order('created_at', { ascending: true });
+    query = query.or(orConditions.join(',')).order('email_received_at', { ascending: false, nullsFirst: false });
 
     const { data: relatedRecords, error: relatedError } = await query;
 
@@ -140,7 +142,11 @@ export async function GET(
       return NextResponse.json({ error: relatedError.message }, { status: 500 });
     }
 
-    const records = relatedRecords || [primary];
+    const records: any[] = [...((relatedRecords as any[]) || [primary])].sort((a: any, b: any) => {
+      const ta = new Date(a.email_received_at || a.created_at || 0).getTime();
+      const tb = new Date(b.email_received_at || b.created_at || 0).getTime();
+      return tb - ta;
+    });
 
     // 3. Map all related emails
     const emails = records.map((r: any) => {
@@ -269,6 +275,40 @@ export async function GET(
       contractRecord = cRow || null;
     }
 
+    let resolvedAssignedEstimator: string | null =
+      contractRecord?.assigned_estimator_name ||
+      primary.assigned_estimator_name ||
+      records.find((r: any) => r.assigned_estimator_name)?.assigned_estimator_name ||
+      null;
+
+    if (!resolvedAssignedEstimator) {
+      const estId =
+        contractRecord?.assigned_estimator_id ||
+        primary.assigned_estimator_id ||
+        records.find((r: any) => r.assigned_estimator_id)?.assigned_estimator_id ||
+        null;
+      if (estId) {
+        const { data: prof } = await supabase
+          .from('user_profiles')
+          .select('full_name')
+          .eq('id', estId)
+          .maybeSingle();
+        if (prof?.full_name) {
+          resolvedAssignedEstimator = prof.full_name;
+        }
+      }
+    }
+
+    const fullAddress =
+      [
+        primary.project_address_street || contractRecord?.project_address_street,
+        primary.project_address_city || contractRecord?.project_address_city,
+        primary.project_address_state || contractRecord?.project_address_state,
+        primary.project_address_zip || contractRecord?.project_address_zip,
+      ]
+        .filter(Boolean)
+        .join(', ') || null;
+
     const contractorBids = records
       .filter((r: any) => !r.is_flagged_duplicate && isConfirmedItbRecord(r) && Boolean(r.bid_number))
       .map((r: any) => ({
@@ -277,7 +317,7 @@ export async function GET(
         clientCompany: r.client_company || r.ai_client_company || r.sender_name || 'Unknown GC',
         bidDueDate: r.bid_due_date,
         estimatorStatus: r.estimator_status || 'unassigned',
-        assignedEstimator: r.assigned_estimator_name || null,
+        assignedEstimator: r.assigned_estimator_name || resolvedAssignedEstimator || null,
         subject: r.email_subject,
         receivedAt: r.email_received_at || r.created_at,
       }));
@@ -291,9 +331,10 @@ export async function GET(
         bidNumber: primary.bid_number,
         projectName: primary.project_name || primary.ai_project_name || 'Untitled Project',
         clientCompany: primary.client_company || primary.ai_client_company || 'Unknown GC',
-        projectAddress: [primary.project_address_city, primary.project_address_state].filter(Boolean).join(', ') || null,
+        projectAddress: fullAddress,
         jobCode: primary.job_code,
-        assignedEstimator: primary.assigned_estimator_name || (primary.assigned_estimator_id ? 'Assigned' : null),
+        assignedEstimator:
+          resolvedAssignedEstimator || (primary.assigned_estimator_id ? 'Assigned' : null),
         estimatorStatus: primary.estimator_status || 'unassigned',
         bidDueDate: primary.bid_due_date,
         scopeSummary: primary.scope_summary || primary.ai_scope_summary,

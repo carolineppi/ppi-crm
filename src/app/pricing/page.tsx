@@ -293,22 +293,33 @@ export default function PricingPage() {
           : Promise.resolve(null);
 
         Promise.all([cartPromise, detailPromise, contractPromise])
-          .then(([loadedCart, fetchedBid, fetchedContractData]) => {
-            const cObj = fetchedContractData?.contract || null;
-            const cBids: any[] = Array.isArray(fetchedContractData?.contractorBids)
-              ? fetchedContractData.contractorBids
+          .then(async ([loadedCart, fetchedBid, fetchedContractData]) => {
+            let resolvedContractData = fetchedContractData;
+            if (!resolvedContractData && fetchedBid?.contract_id) {
+              resolvedContractData = await fetch(
+                `/api/contracts/${encodeURIComponent(fetchedBid.contract_id)}`
+              )
+                .then((r) => (r.ok ? r.json() : null))
+                .catch(() => null);
+            }
+            const cObj = resolvedContractData?.contract || null;
+            const cBids: any[] = Array.isArray(resolvedContractData?.contractorBids)
+              ? resolvedContractData.contractorBids
               : [];
             const fallbackBid = fetchedBid || cBids[0] || null;
             if (fallbackBid) {
               setLinkedBidDirect({
                 id: fallbackBid.id,
                 contract_id: fallbackBid.contract_id || cObj?.id || contractIdParam || null,
-                bid_number: fallbackBid.bid_number || cObj?.contract_number || null,
+                bid_number: cObj?.contract_number || fallbackBid.bid_number || null,
                 project_name: cObj?.project_name || fallbackBid.project_name || null,
-                email_subject: fallbackBid.email_subject || cObj?.project_name || 'Contract Bid',
+                email_subject: cObj?.project_name || fallbackBid.email_subject || 'Contract Bid',
                 client_company:
+                  (cBids.length > 0
+                    ? cBids.map((cb: any) => cb.clientCompany).filter(Boolean).join(', ')
+                    : null) ||
                   fallbackBid.client_company ||
-                  (cBids.length > 0 ? cBids.map((cb: any) => cb.clientCompany).filter(Boolean).join(', ') : null),
+                  null,
                 estimator_status: fallbackBid.estimator_status || cObj?.status || null,
                 assigned_estimator_name:
                   cObj?.assigned_estimator_name ||
@@ -854,12 +865,11 @@ export default function PricingPage() {
 
   const linkedBid = useMemo(
     () =>
-      bidsList.find((b) => b.id === linkedBidId) ||
       (linkedBidDirect &&
       (linkedBidDirect.id === linkedBidId ||
         (linkedContractId && linkedBidDirect.contract_id === linkedContractId))
         ? linkedBidDirect
-        : null),
+        : null) || bidsList.find((b) => b.id === linkedBidId) || null,
     [bidsList, linkedBidId, linkedBidDirect, linkedContractId]
   );
 

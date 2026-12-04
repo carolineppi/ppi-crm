@@ -5,7 +5,9 @@ import {
   attachBidToContract,
   createContractRecord,
   findMatchingContracts,
+  getContractorIdentityKey,
   isConfirmedItbRecord,
+  resolveContractDueDatesFromBids,
 } from '@/lib/contracts/contractManager';
 
 export async function GET(request: NextRequest) {
@@ -98,7 +100,7 @@ export async function GET(request: NextRequest) {
         supabase
           .from('bid_requests')
           .select(
-            'id, contract_id, bid_number, client_company, client_name, client_phone, sender_name, sender_email, original_sender_name, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, created_at, bid_due_date, revised_due_date, is_due_date_revised, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, scope_summary, intent_explanation, raw_payload'
+            'id, contract_id, bid_number, matched_bid_id, matched_bid_number, client_company, client_name, client_phone, sender_name, sender_email, original_sender_name, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, created_at, bid_due_date, revised_due_date, is_due_date_revised, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, scope_summary, intent_explanation, raw_payload'
           )
           .in('contract_id', chunk)
           .order('bid_number', { ascending: true, nullsFirst: false })
@@ -167,42 +169,11 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      // Resolve most recent due date & time from Addendums / Date Reminders / latest email
-      // Note: matched Addendums often have is_flagged_duplicate=true, so we must include them here.
-      const datedEmails = allLinked
-        .filter((b: any) => {
-          const isUpdate =
-            b.email_intent === 'addendum_update' ||
-            b.email_intent === 'date_reminder' ||
-            Boolean(b.is_due_date_revised) ||
-            Boolean(b.revised_due_date);
-          return (!b.is_flagged_duplicate || isUpdate) && (b.revised_due_date || b.bid_due_date);
-        })
-        .sort((a: any, b: any) => {
-          const aRev = Boolean(a.is_due_date_revised || a.revised_due_date);
-          const bRev = Boolean(b.is_due_date_revised || b.revised_due_date);
-          if (aRev !== bRev) return Number(bRev) - Number(aRev);
-          const ta = new Date(a.email_received_at || a.created_at || 0).getTime();
-          const tb = new Date(b.email_received_at || b.created_at || 0).getTime();
-          return tb - ta;
-        });
-      const latestDatedEmail = datedEmails[0] || null;
-      const hasDateUpdateEmail = datedEmails.some(
-        (b: any) =>
-          b.email_intent === 'addendum_update' ||
-          b.email_intent === 'date_reminder' ||
-          Boolean(b.is_due_date_revised) ||
-          Boolean(b.revised_due_date)
-      );
-      const effectiveBidDueDate =
-        hasDateUpdateEmail && latestDatedEmail
-          ? latestDatedEmail.revised_due_date || latestDatedEmail.bid_due_date
-          : c.bid_due_date || latestDatedEmail?.revised_due_date || latestDatedEmail?.bid_due_date || null;
-      const effectiveBidDueTime =
-        (hasDateUpdateEmail && latestDatedEmail?.raw_payload?.bid_due_time) ||
-        c.bid_due_time ||
-        latestDatedEmail?.raw_payload?.bid_due_time ||
-        null;
+      // Resolve each contractor's most recently updated due date/time, then pick the earliest across contractors
+      const { earliestDueDate, earliestDueTime, perContractorDue } =
+        resolveContractDueDatesFromBids(allLinked);
+      const effectiveBidDueDate = earliestDueDate || c.bid_due_date || null;
+      const effectiveBidDueTime = earliestDueTime || c.bid_due_time || null;
 
       const cart = cartByContract.get(c.id) || null;
       return {
@@ -210,27 +181,31 @@ export async function GET(request: NextRequest) {
         bid_due_date: effectiveBidDueDate,
         bid_due_time: effectiveBidDueTime,
         allGcs,
-        contractorBids: contractorBids.map((b: any) => ({
-          id: b.id,
-          bidNumber: b.bid_number,
-          clientCompany: b.client_company || b.sender_name || 'Unknown Contractor',
-          clientName: b.client_name || b.sender_name || null,
-          clientPhone: b.client_phone || null,
-          senderEmail: b.sender_email,
-          bidDueDate: b.bid_due_date,
-          bidDueTime: b.raw_payload?.bid_due_time || null,
-          estimatorStatus: b.estimator_status,
-          platform: b.raw_payload?.platform || null,
-          portalUrl: b.raw_payload?.portal_url || null,
-          downloadUrl: b.raw_payload?.download_url || null,
-          accessKey: b.raw_payload?.access_key || null,
-          subject: b.email_subject,
-          receivedAt: b.email_received_at,
-          scopeSummary: b.scope_summary || null,
-          estimatorNotes: b.raw_payload?.estimator_notes || null,
-          aiReasoning: b.intent_explanation || null,
-          googleDriveFolderUrl: b.google_drive_folder_url || null,
-        })),
+        contractorBids: contractorBids.map((b: any) => {
+          const cKey = getContractorIdentityKey(b);
+          const resolvedDue = perContractorDue.get(cKey);
+          return {
+            id: b.id,
+            bidNumber: b.bid_number,
+            clientCompany: b.client_company || b.sender_name || 'Unknown Contractor',
+            clientName: b.client_name || b.sender_name || null,
+            clientPhone: b.client_phone || null,
+            senderEmail: b.sender_email,
+            bidDueDate: resolvedDue?.dueDate || b.bid_due_date,
+            bidDueTime: resolvedDue?.dueTime || b.raw_payload?.bid_due_time || null,
+            estimatorStatus: b.estimator_status,
+            platform: b.raw_payload?.platform || null,
+            portalUrl: b.raw_payload?.portal_url || null,
+            downloadUrl: b.raw_payload?.download_url || null,
+            accessKey: b.raw_payload?.access_key || null,
+            subject: b.email_subject,
+            receivedAt: b.email_received_at,
+            scopeSummary: b.scope_summary || null,
+            estimatorNotes: b.raw_payload?.estimator_notes || null,
+            aiReasoning: b.intent_explanation || null,
+            googleDriveFolderUrl: b.google_drive_folder_url || null,
+          };
+        }),
         contractorCount: contractorBids.length,
         updatesCount,
         totalEmailsCount: allLinked.length,

@@ -363,7 +363,15 @@ export default function EstimatorWorkspacePage() {
               addressState: r.project_address_state || null,
               addressZip: r.project_address_zip || null,
               estimatorNotes: r.raw_payload?.estimator_notes || null,
-              projectAddress: [r.project_address_city, r.project_address_state].filter(Boolean).join(', ') || null,
+              projectAddress:
+                [
+                  r.project_address_street || r.contract?.project_address_street,
+                  r.project_address_city || r.contract?.project_address_city,
+                  r.project_address_state || r.contract?.project_address_state,
+                  r.project_address_zip || r.contract?.project_address_zip,
+                ]
+                  .filter(Boolean)
+                  .join(', ') || null,
               jobCode: r.job_code,
               assignedEstimator: assignedName || r.contract?.assigned_estimator_name || null,
               estimatorStatus: contractStatusResolved,

@@ -258,11 +258,50 @@ export async function PATCH(
       });
     }
     if (body.unlinkBidId) {
-      await supabase
-        .from('bid_requests')
-        .update({ contract_id: null })
-        .eq('id', body.unlinkBidId)
-        .eq('contract_id', id);
+      if (body.detachIncorrectContract) {
+        const { data: targetEmail } = await supabase
+          .from('bid_requests')
+          .select('id, raw_payload')
+          .eq('id', body.unlinkBidId)
+          .eq('contract_id', id)
+          .maybeSingle();
+
+        const nextRaw: Record<string, any> = {
+          ...(targetEmail?.raw_payload || {}),
+          detached_incorrect_contract_at: new Date().toISOString(),
+          detached_incorrect_contract_by:
+            ctx.profile.full_name || ctx.user.email || 'Estimator',
+          detached_from_contract_number: existing.contract_number || null,
+          detached_from_project_name: existing.project_name || null,
+        };
+        delete nextRaw.calendar_confirmed_at;
+        delete nextRaw.calendar_confirmed_by;
+        delete nextRaw.assigned_estimator_name;
+        delete nextRaw.dismissed_duplicate_at;
+
+        await supabase
+          .from('bid_requests')
+          .update({
+            contract_id: null,
+            bid_number: null,
+            matched_bid_id: null,
+            matched_bid_number: null,
+            match_status: 'pending',
+            assigned_estimator_id: null,
+            estimator_status: 'unassigned',
+            triage_status: 'pending_triage',
+            is_flagged_duplicate: false,
+            raw_payload: nextRaw,
+          })
+          .eq('id', body.unlinkBidId)
+          .eq('contract_id', id);
+      } else {
+        await supabase
+          .from('bid_requests')
+          .update({ contract_id: null })
+          .eq('id', body.unlinkBidId)
+          .eq('contract_id', id);
+      }
       await syncContractSummary(supabase, id);
     }
 
