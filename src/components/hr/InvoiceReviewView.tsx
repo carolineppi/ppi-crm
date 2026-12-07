@@ -3,6 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { parseDeliveryNoteOcr } from '@/lib/hr/ocrClient';
+import InvoiceDocumentCanvas, {
+  DocQueueItem,
+  RankedChunk,
+} from '@/components/hr/InvoiceDocumentCanvas';
 
 export default function InvoiceReviewView() {
   const [invoices, setInvoices] = useState<any[]>([]);
@@ -12,6 +16,14 @@ export default function InvoiceReviewView() {
   const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+
+  // Visual RapidOCR Inspector state (with bounding boxes)
+  const [scannedDoc, setScannedDoc] = useState<DocQueueItem | null>(null);
+  const [currentPageIndex, setCurrentPageIndex] = useState(0);
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [activeSearchChunkId, setActiveSearchChunkId] = useState<string | null>(null);
+  const [hoveredChunkId, setHoveredChunkId] = useState<string | null>(null);
+  const [showRawTextModal, setShowRawTextModal] = useState(false);
 
   const [form, setForm] = useState({
     invoice_number: '',
@@ -49,21 +61,116 @@ export default function InvoiceReviewView() {
     setOcrError(null);
     setOcrLoading(true);
     try {
-      const result = await parseDeliveryNoteOcr(file);
+      const data = await parseDeliveryNoteOcr(file);
+      const previewUrl = URL.createObjectURL(file);
+      const isPdf =
+        file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
+      const incomingChunks: RankedChunk[] = (
+        data.ranked_chunks ||
+        data.detected_jobs ||
+        []
+      ).map((c: any, cIdx: number) => {
+        const code = c.detected_code || c.job_code || c.job_number || '';
+        const matchedLocalJob =
+          jobs.find(
+            (j) =>
+              j.job_number &&
+              code &&
+              j.job_number.toLowerCase() === code.toLowerCase()
+          ) || null;
+        const lj =
+          c.linked_job ||
+          matchedLocalJob ||
+          (c.job_id
+            ? {
+                id: c.job_id,
+                job_number: code,
+                job_name: c.job_name || '',
+                address: c.address || '',
+                is_certified: c.is_certified ?? false,
+              }
+            : null);
+
+        return {
+          id: c.id || `chunk_${cIdx}_${Date.now()}`,
+          extracted_text:
+            c.extracted_text ||
+            (c.proof_text && c.proof_text[0] ? c.proof_text[0].text : '') ||
+            c.job_name ||
+            '',
+          priority: c.priority || 'Top Priority (Job Number)',
+          priority_rank: c.priority_rank || 1,
+          priority_score: c.priority_score || 100,
+          confidence: c.confidence || 100,
+          match_status:
+            c.match_status || (c.confidence >= 95 ? 'Auto-Approved' : 'Needs Review'),
+          match_reason: c.match_reason || 'RapidOCR Match',
+          detected_code: code,
+          job_code: c.job_code || code,
+          job_name: lj?.job_name || c.job_name || '',
+          page_index: c.page_index || 0,
+          linked_job: lj,
+          is_manual: false,
+          bbox: Array.isArray(c.bbox) && c.bbox.length === 4 ? c.bbox : null,
+        };
+      });
+
+      const docItem: DocQueueItem = {
+        id: `${Date.now()}-${file.name}`,
+        file,
+        previewUrl,
+        pages: Array.isArray(data.pages) && data.pages.length > 0 ? data.pages : [previewUrl],
+        isPdf,
+        status: 'ready',
+        rawText: data.raw_text || '',
+        rankedChunks: incomingChunks,
+        docConfidence: data.document_confidence,
+      };
+
+      setScannedDoc(docItem);
+      setCurrentPageIndex(0);
+      setZoomLevel(1);
+      setActiveSearchChunkId(incomingChunks[0]?.id || null);
       setShowForm(true);
+
+      const primaryChunk =
+        incomingChunks.find((c) => c.linked_job) || incomingChunks[0] || null;
       setForm((prev) => ({
         ...prev,
-        invoice_number: result.invoice_number || prev.invoice_number || `INV-${Date.now().toString().slice(-5)}`,
-        contractor_name: result.contractor_name || result.vendor || prev.contractor_name,
-        job_number: result.job_number || prev.job_number,
-        job_name: result.job_name || prev.job_name,
-        amount: result.total_amount ? String(result.total_amount) : prev.amount,
-        work_description: result.description || result.raw_text?.slice(0, 200) || prev.work_description,
+        invoice_number:
+          data.invoice_number ||
+          prev.invoice_number ||
+          `INV-${Date.now().toString().slice(-5)}`,
+        contractor_name:
+          data.contractor_name || data.vendor || prev.contractor_name,
+        job_number:
+          data.job_number ||
+          primaryChunk?.linked_job?.job_number ||
+          primaryChunk?.detected_code ||
+          prev.job_number,
+        job_name:
+          data.job_name ||
+          primaryChunk?.linked_job?.job_name ||
+          primaryChunk?.job_name ||
+          prev.job_name,
+        is_certified_payroll:
+          primaryChunk?.linked_job?.is_certified ?? prev.is_certified_payroll,
+        amount: data.total_amount ? String(data.total_amount) : prev.amount,
+        work_description:
+          data.description ||
+          primaryChunk?.extracted_text ||
+          data.raw_text?.slice(0, 200) ||
+          prev.work_description,
       }));
     } catch (err: any) {
-      setOcrError(err?.message || 'Local RapidOCR failed. Ensure RapidOCR app is running on http://127.0.0.1:8000.');
+      setOcrError(
+        err?.message ||
+          'Local RapidOCR failed. Ensure RapidOCR app is running on http://127.0.0.1:8000.'
+      );
     } finally {
       setOcrLoading(false);
+      e.target.value = '';
     }
   }
 
@@ -95,7 +202,9 @@ export default function InvoiceReviewView() {
 
   async function updateStatus(id: string, status: 'approved' | 'rejected') {
     const rejection_reason =
-      status === 'rejected' ? window.prompt('Reason for rejection (optional):') || '' : undefined;
+      status === 'rejected'
+        ? window.prompt('Reason for rejection (optional):') || ''
+        : undefined;
     await fetch('/api/hr/invoices', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -112,9 +221,11 @@ export default function InvoiceReviewView() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Subcontractor Invoices &amp; RapidOCR</h1>
+          <h1 className="text-2xl font-bold text-slate-900">
+            Subcontractor Invoices &amp; RapidOCR
+          </h1>
           <p className="text-sm text-slate-600">
-            Scan subcontractor invoices with Jaci&apos;s local RapidOCR helper (127.0.0.1:8000) or enter manually.
+            Scan subcontractor invoices with Jaci&apos;s local RapidOCR helper (127.0.0.1:8000) with visual bounding-box matching, or enter manually.
           </p>
         </div>
 
@@ -147,6 +258,149 @@ export default function InvoiceReviewView() {
         </div>
       )}
 
+      {/* Visual RapidOCR Document Canvas & Detected Job Chunks */}
+      {scannedDoc && (
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="px-4 py-2.5 bg-slate-900 text-white flex items-center justify-between text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-bold">RapidOCR Visual Document Inspector</span>
+              <span className="text-slate-300 font-mono">
+                ({scannedDoc.rankedChunks.length} detected highlight
+                {scannedDoc.rankedChunks.length === 1 ? '' : 's'})
+              </span>
+              {scannedDoc.docConfidence && (
+                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 font-semibold">
+                  {scannedDoc.docConfidence.confidence_level} Confidence (
+                  {scannedDoc.docConfidence.overall_score}%)
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setScannedDoc(null)}
+              className="text-slate-300 hover:text-white font-semibold"
+            >
+              Close Preview
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[520px]">
+            <div className="lg:col-span-7 h-[560px]">
+              <InvoiceDocumentCanvas
+                currentDoc={scannedDoc}
+                currentPageIndex={currentPageIndex}
+                setCurrentPageIndex={setCurrentPageIndex}
+                zoomLevel={zoomLevel}
+                setZoomLevel={setZoomLevel}
+                activePageImage={scannedDoc.pages[currentPageIndex]}
+                activeSearchChunkId={activeSearchChunkId}
+                setActiveSearchChunkId={setActiveSearchChunkId}
+                hoveredChunkId={hoveredChunkId}
+                setHoveredChunkId={setHoveredChunkId}
+                onOpenRawTextModal={() => setShowRawTextModal(true)}
+              />
+            </div>
+
+            <div className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-slate-200 p-4 overflow-y-auto max-h-[560px] space-y-3 bg-slate-50">
+              <div className="text-xs font-bold uppercase text-slate-500">
+                Detected Job Matches (Click to Highlight &amp; Prefill)
+              </div>
+              {scannedDoc.rankedChunks.length === 0 ? (
+                <div className="text-xs text-slate-500 bg-white border border-slate-200 rounded-lg p-4">
+                  No job code highlights detected automatically. Use &ldquo;View OCR Text&rdquo; on the canvas or fill out the invoice form below.
+                </div>
+              ) : (
+                scannedDoc.rankedChunks.map((chunk) => {
+                  const isActive = activeSearchChunkId === chunk.id;
+                  return (
+                    <button
+                      key={chunk.id}
+                      id={`chunk-card-${chunk.id}`}
+                      type="button"
+                      onMouseEnter={() => setHoveredChunkId(chunk.id)}
+                      onMouseLeave={() => setHoveredChunkId(null)}
+                      onClick={() => {
+                        setActiveSearchChunkId(chunk.id);
+                        if (typeof chunk.page_index === 'number') {
+                          setCurrentPageIndex(chunk.page_index);
+                        }
+                        setShowForm(true);
+                        setForm((prev) => ({
+                          ...prev,
+                          job_number:
+                            chunk.linked_job?.job_number ||
+                            chunk.detected_code ||
+                            prev.job_number,
+                          job_name:
+                            chunk.linked_job?.job_name ||
+                            chunk.job_name ||
+                            prev.job_name,
+                          is_certified_payroll:
+                            chunk.linked_job?.is_certified ??
+                            prev.is_certified_payroll,
+                          work_description:
+                            chunk.extracted_text || prev.work_description,
+                        }));
+                      }}
+                      className={`w-full text-left p-3 rounded-xl border transition ${
+                        isActive
+                          ? 'bg-blue-50 border-blue-400 ring-2 ring-blue-200'
+                          : 'bg-white border-slate-200 hover:border-blue-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-bold text-blue-700">
+                          {chunk.detected_code || chunk.job_code || 'Detected Line'}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            chunk.match_status === 'Auto-Approved'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {chunk.match_status} ({Math.round(chunk.confidence)}%)
+                        </span>
+                      </div>
+                      {chunk.linked_job && (
+                        <div className="text-xs font-semibold text-slate-900 mt-1">
+                          {chunk.linked_job.job_number} — {chunk.linked_job.job_name}
+                        </div>
+                      )}
+                      {chunk.extracted_text && (
+                        <div className="text-[11px] text-slate-600 mt-1 line-clamp-2">
+                          {chunk.extracted_text}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showRawTextModal && scannedDoc && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[80vh] flex flex-col overflow-hidden">
+            <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between text-xs font-bold">
+              <span>Raw RapidOCR Extracted Text — {scannedDoc.file.name}</span>
+              <button
+                type="button"
+                onClick={() => setShowRawTextModal(false)}
+                className="text-slate-300 hover:text-white text-base leading-none"
+              >
+                &times;
+              </button>
+            </div>
+            <pre className="p-4 text-xs text-slate-800 overflow-auto whitespace-pre-wrap font-mono flex-1 bg-slate-50">
+              {scannedDoc.rawText || 'No raw text extracted.'}
+            </pre>
+          </div>
+        </div>
+      )}
+
       {showForm && (
         <form
           onSubmit={handleCreate}
@@ -162,7 +416,9 @@ export default function InvoiceReviewView() {
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Contractor / Sub *</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Contractor / Sub *
+            </label>
             <input
               required
               value={form.contractor_name}
@@ -182,7 +438,8 @@ export default function InvoiceReviewView() {
                   ...form,
                   job_number: val,
                   job_name: matched?.job_name || form.job_name,
-                  is_certified_payroll: matched?.is_certified ?? form.is_certified_payroll,
+                  is_certified_payroll:
+                    matched?.is_certified ?? form.is_certified_payroll,
                 });
               }}
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
@@ -221,7 +478,9 @@ export default function InvoiceReviewView() {
               id="inv-cp-check"
               type="checkbox"
               checked={form.is_certified_payroll}
-              onChange={(e) => setForm({ ...form, is_certified_payroll: e.target.checked })}
+              onChange={(e) =>
+                setForm({ ...form, is_certified_payroll: e.target.checked })
+              }
               className="rounded border-slate-300"
             />
             <label htmlFor="inv-cp-check" className="text-sm font-medium text-slate-700">
@@ -229,7 +488,9 @@ export default function InvoiceReviewView() {
             </label>
           </div>
           <div className="sm:col-span-3">
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Work Description</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Work Description
+            </label>
             <input
               value={form.work_description}
               onChange={(e) => setForm({ ...form, work_description: e.target.value })}

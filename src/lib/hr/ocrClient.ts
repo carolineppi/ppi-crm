@@ -4,7 +4,9 @@
  * No cloud/Gemini fallback is used.
  */
 
-export const LOCAL_OCR_URL = 'http://127.0.0.1:8000';
+export const LOCAL_OCR_URL =
+  (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_LOCAL_OCR_URL) ||
+  'http://127.0.0.1:8000';
 
 export async function isLocalOcrEngineRunning(): Promise<boolean> {
   try {
@@ -26,36 +28,35 @@ export async function isLocalOcrEngineRunning(): Promise<boolean> {
   }
 }
 
-export async function processDocumentOcr(file: File): Promise<any> {
+async function postToLocalOcr(path: string, file: File): Promise<any> {
   const formData = new FormData();
   formData.append('file', file);
 
-  const res = await fetch(`${LOCAL_OCR_URL}/api/v1/parse-note`, {
-    method: 'POST',
-    body: formData,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${LOCAL_OCR_URL}${path}`, {
+      method: 'POST',
+      body: formData,
+    });
+  } catch (err: any) {
+    throw new Error(
+      `Cannot reach Local RapidOCR Engine at ${LOCAL_OCR_URL} (${err?.message || 'Failed to fetch'}). Ensure "Partition Plus Payroll OCR" is installed and running on this PC, and allow Local Network Access if prompted by your browser.`
+    );
+  }
 
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`Local RapidOCR Engine Error: ${err}`);
+    throw new Error(`Local RapidOCR Engine Error (${res.status}): ${err}`);
   }
   return await res.json();
 }
 
+export async function processDocumentOcr(file: File): Promise<any> {
+  return postToLocalOcr('/api/v1/parse-note', file);
+}
+
 export async function scanContractLocal(file: File): Promise<any> {
-  const formData = new FormData();
-  formData.append('file', file);
-
-  const res = await fetch(`${LOCAL_OCR_URL}/api/v1/contracts/scan`, {
-    method: 'POST',
-    body: formData,
-  });
-
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`Local Contract Scanner Error: ${err}`);
-  }
-  return await res.json();
+  return postToLocalOcr('/api/v1/contracts/scan', file);
 }
 
 export async function checkLocalOcrHealth(): Promise<{ online: boolean }> {

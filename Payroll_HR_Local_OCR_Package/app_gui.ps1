@@ -9,7 +9,7 @@ Add-Type -AssemblyName System.Drawing
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 Set-Location $ScriptDir
 
-$WEB_APP_URL = if ($env:CRM_HR_URL) { $env:CRM_HR_URL } else { "http://localhost:3000/hr" }
+$WEB_APP_URL = if ($env:CRM_HR_URL) { $env:CRM_HR_URL } else { "https://ppi-crm.vercel.app/hr" }
 $HEALTH_URL = "http://127.0.0.1:8000/api/v1/health"
 
 # Function to test if local OCR is already responding

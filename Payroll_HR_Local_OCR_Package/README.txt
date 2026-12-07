@@ -25,7 +25,7 @@ DAILY USAGE
 3. A status card will pop up confirming:
    "✓ Local OCR Engine is Running!"
 4. Click "Open Payroll Web App" (or it will automatically launch your browser)
-   to log into https://payrollapp-nu.vercel.app.
+   to log into https://ppi-crm.vercel.app/hr.
 5. In your web app, the status light will show "Local PC Engine: Active".
    All uploaded invoices and handwritten notes will process with maximum speed
    and accuracy.

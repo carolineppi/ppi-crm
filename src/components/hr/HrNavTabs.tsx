@@ -22,6 +22,13 @@ export default function HrNavTabs() {
   const pathname = usePathname();
   const [ocrOnline, setOcrOnline] = useState<boolean | null>(null);
 
+  const recheckOcrHealth = () => {
+    setOcrOnline(null);
+    checkLocalOcrHealth()
+      .then((res) => setOcrOnline(res.online))
+      .catch(() => setOcrOnline(false));
+  };
+
   useEffect(() => {
     let mounted = true;
     checkLocalOcrHealth()
@@ -63,15 +70,17 @@ export default function HrNavTabs() {
         </div>
 
         <div className="flex items-center gap-2 text-xs">
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium border ${
+          <button
+            type="button"
+            onClick={recheckOcrHealth}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium border transition-opacity hover:opacity-80 ${
               ocrOnline === true
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 : ocrOnline === false
                   ? 'bg-amber-50 text-amber-800 border-amber-200'
                   : 'bg-slate-50 text-slate-500 border-slate-200'
             }`}
-            title="Local Python RapidOCR companion on http://127.0.0.1:8000"
+            title="Local Python RapidOCR companion on http://127.0.0.1:8000 (click to re-check)"
           >
             <span
               className={`w-2 h-2 rounded-full ${
@@ -85,9 +94,9 @@ export default function HrNavTabs() {
             {ocrOnline === true
               ? 'RapidOCR Local: Online'
               : ocrOnline === false
-                ? 'RapidOCR Local: Offline (127.0.0.1:8000)'
+                ? 'RapidOCR Local: Offline (Click to Retry)'
                 : 'RapidOCR: Checking...'}
-          </span>
+          </button>
         </div>
       </div>
     </div>
