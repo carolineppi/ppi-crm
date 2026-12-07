@@ -191,8 +191,28 @@ def normalize_job_record(job: dict) -> dict:
         "name": name,
     }
 
-def get_master_jobs(force_reload: bool = False) -> list[dict]:
+def rebuild_job_indices(raw_jobs: list[dict]) -> list[dict]:
     global MASTER_JOBS_CACHE, EXACT_JOB_INDEX, STEM_JOB_INDEX, LAST_CACHE_FETCH_TIME
+    normalized_jobs = [normalize_job_record(j) for j in (raw_jobs or [])]
+    exact_idx = {}
+    stem_idx = {}
+    for j in normalized_jobs:
+        num = j["job_number"]
+        if num:
+            c = canonicalize_job_number(num)
+            if c:
+                exact_idx[c] = j
+                if len(c) >= 6:
+                    stem = c[:6]
+                    stem_idx.setdefault(stem, []).append(j)
+    MASTER_JOBS_CACHE = normalized_jobs
+    EXACT_JOB_INDEX = exact_idx
+    STEM_JOB_INDEX = stem_idx
+    LAST_CACHE_FETCH_TIME = time.time()
+    return MASTER_JOBS_CACHE
+
+def get_master_jobs(force_reload: bool = False) -> list[dict]:
+    global MASTER_JOBS_CACHE, LAST_CACHE_FETCH_TIME
     now = time.time()
     if not force_reload and MASTER_JOBS_CACHE and (now - LAST_CACHE_FETCH_TIME < CACHE_TTL_SECONDS):
         return MASTER_JOBS_CACHE
@@ -212,22 +232,8 @@ def get_master_jobs(force_reload: bool = False) -> list[dict]:
             if len(data) < page_size:
                 break
             start += page_size
-        normalized_jobs = [normalize_job_record(j) for j in all_jobs]
-        exact_idx = {}
-        stem_idx = {}
-        for j in normalized_jobs:
-            num = j["job_number"]
-            if num:
-                c = canonicalize_job_number(num)
-                if c:
-                    exact_idx[c] = j
-                    if len(c) >= 6:
-                        stem = c[:6]
-                        stem_idx.setdefault(stem, []).append(j)
-        MASTER_JOBS_CACHE = normalized_jobs
-        EXACT_JOB_INDEX = exact_idx
-        STEM_JOB_INDEX = stem_idx
-        LAST_CACHE_FETCH_TIME = now
+        if all_jobs or not MASTER_JOBS_CACHE:
+            rebuild_job_indices(all_jobs)
         print(f"[OK] Cached {len(MASTER_JOBS_CACHE)} master jobs from Supabase.")
         return MASTER_JOBS_CACHE
     except Exception as e:
@@ -588,6 +594,15 @@ def search_jobs(q: str = Query(..., min_length=1)):
     results.sort(key=lambda x: -x["score"])
     top_matches = [r["job"] for r in results[:25]]
     return {"results": top_matches, "query": q, "total_matches": len(results)}
+
+class SyncJobsPayload(BaseModel):
+    jobs: list[dict] = []
+
+@app.post("/api/v1/jobs/sync")
+def sync_master_jobs(payload: SyncJobsPayload):
+    jobs = rebuild_job_indices(payload.jobs or [])
+    print(f"[OK] Synced {len(jobs)} master jobs from CRM web session.")
+    return {"status": "ok", "jobs_cached": len(jobs)}
 
 @app.post("/api/v1/parse-note")
 async def parse_note(file: UploadFile = File(...)):
@@ -3918,6 +3933,38 @@ async def scan_contract_document(file: UploadFile = File(...)):
             _, wrap_up_locs = find_clause_locations(r"(?i)\b(ccip|ocip)\b", ["CCIP", "OCIP"])
 
         # -------------------------------------------------------------
+        # 5.5 MASTER JOB MATCHING (Exact, Stem, or Address/Name Fuzzy)
+        # -------------------------------------------------------------
+        get_master_jobs()
+        contract_matched_job = None
+        contract_match_reason = ""
+        if detected_job_number:
+            c_jn = canonicalize_job_number(detected_job_number)
+            if c_jn and c_jn in EXACT_JOB_INDEX:
+                contract_matched_job = EXACT_JOB_INDEX[c_jn]
+                contract_match_reason = f"Exact Job Number Match ({contract_matched_job['job_number']})"
+            elif c_jn and len(c_jn) >= 6 and c_jn[:6] in STEM_JOB_INDEX:
+                contract_matched_job = STEM_JOB_INDEX[c_jn[:6]][0]
+                contract_match_reason = f"Stem Match ({detected_job_number} -> {contract_matched_job['job_number']})"
+
+        if not contract_matched_job and MASTER_JOBS_CACHE:
+            search_blob = f"{loc or ''} {detected_gc or ''} {full_text[:2500]}".lower()
+            best_score = 0.0
+            best_j = None
+            for j in MASTER_JOBS_CACHE:
+                j_name = (j.get("job_name") or "").strip().lower()
+                j_addr = (j.get("address") or "").strip().lower()
+                s_name = fuzz.partial_ratio(j_name, search_blob) if len(j_name) >= 6 else 0
+                s_addr = fuzz.partial_ratio(j_addr, search_blob) if len(j_addr) >= 8 else 0
+                score = max(s_name, s_addr)
+                if score > best_score and score >= 82:
+                    best_score = score
+                    best_j = j
+            if best_j:
+                contract_matched_job = best_j
+                contract_match_reason = f"Address/Project Match ({best_j['job_number']} - {round(best_score)}%)"
+
+        # -------------------------------------------------------------
         # 6. FINAL ASSEMBLED RESPONSE
         # -------------------------------------------------------------
         return {
@@ -3927,9 +3974,16 @@ async def scan_contract_document(file: UploadFile = File(...)):
             "pages": page_images,
             
             # CP & Basic Info
-            "is_certified_recommended": risk_score >= 25,
+            "is_certified_recommended": (
+                bool(contract_matched_job["is_certified"])
+                if contract_matched_job and contract_matched_job.get("is_certified") is not None
+                else (risk_score >= 25)
+            ),
             "risk_score": min(100, risk_score),
-            "detected_job_number": detected_job_number,
+            "detected_job_number": detected_job_number or (contract_matched_job["job_number"] if contract_matched_job else ""),
+            "detected_address": loc or (contract_matched_job["address"] if contract_matched_job else ""),
+            "matched_job": contract_matched_job,
+            "match_reason": contract_match_reason,
             "job_number_locations": jn_locs,
             "detected_general_contractor": detected_gc,
             "gc_locations": gc_locs,

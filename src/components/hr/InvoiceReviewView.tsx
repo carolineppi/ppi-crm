@@ -362,10 +362,53 @@ export default function InvoiceReviewView() {
                           {chunk.match_status} ({Math.round(chunk.confidence)}%)
                         </span>
                       </div>
-                      {chunk.linked_job && (
-                        <div className="text-xs font-semibold text-slate-900 mt-1">
-                          {chunk.linked_job.job_number} — {chunk.linked_job.job_name}
+                      {chunk.linked_job ? (
+                        <div className="mt-1.5 p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="text-xs font-bold text-slate-900">
+                              <span className="font-mono text-blue-700 mr-1.5">
+                                {chunk.linked_job.job_number}
+                              </span>
+                              <span>{chunk.linked_job.job_name}</span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {chunk.linked_job.is_certified ? (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold">
+                                  🏛️ Certified Payroll
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-semibold">
+                                  Standard Job
+                                </span>
+                              )}
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  chunk.linked_job.is_active === false
+                                    ? 'bg-slate-200 text-slate-600'
+                                    : 'bg-blue-100 text-blue-700'
+                                }`}
+                              >
+                                {chunk.linked_job.is_active === false ? 'Historical' : 'Active'}
+                              </span>
+                            </div>
+                          </div>
+                          {chunk.linked_job.address && (
+                            <div className="text-[11px] text-slate-600 truncate">
+                              📍 {chunk.linked_job.address}
+                            </div>
+                          )}
+                          {chunk.match_reason && (
+                            <div className="text-[10px] text-slate-500 font-medium">
+                              {chunk.match_reason}
+                            </div>
+                          )}
                         </div>
+                      ) : (
+                        chunk.match_reason && (
+                          <div className="text-[10px] text-amber-700 mt-1 font-medium">
+                            {chunk.match_reason} (No CRM master job linked)
+                          </div>
+                        )
                       )}
                       {chunk.extracted_text && (
                         <div className="text-[11px] text-slate-600 mt-1 line-clamp-2">

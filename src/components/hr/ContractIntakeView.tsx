@@ -10,6 +10,7 @@ interface MasterJobOption {
   job_name: string;
   address?: string;
   is_certified?: boolean | null;
+  is_active?: boolean | null;
 }
 
 export default function ContractIntakeView() {
@@ -33,7 +34,7 @@ export default function ContractIntakeView() {
   const [jobSavedSuccess, setJobSavedSuccess] = useState(false);
 
   const loadJobs = () => {
-    fetch('/api/hr/jobs?activeOnly=true&limit=300')
+    fetch('/api/hr/jobs?limit=8000')
       .then((r) => r.json())
       .then((d) => setJobs(d.jobs || []))
       .catch(() => {});
@@ -59,24 +60,34 @@ export default function ContractIntakeView() {
       setActiveHighlightId(null);
       setHoveredHighlightId(null);
 
-      if (data.detected_job_number) {
-        setIntakeJobNumber(data.detected_job_number);
-        const matched = jobs.find(
-          (j) =>
-            j.job_number &&
-            j.job_number.toLowerCase() === String(data.detected_job_number).toLowerCase()
-        );
-        if (matched) setSelectedJobId(matched.id);
+      const clientMatched = data.detected_job_number
+        ? jobs.find(
+            (j) =>
+              j.job_number &&
+              j.job_number.toLowerCase() === String(data.detected_job_number).toLowerCase()
+          )
+        : undefined;
+      const resolvedMatch = data.matched_job || clientMatched || null;
+
+      if (resolvedMatch?.id) {
+        setSelectedJobId(resolvedMatch.id);
       }
-      if (data.matched_job?.id) {
-        setSelectedJobId(data.matched_job.id);
-      }
-      setIntakeIsCertified(Boolean(data.is_certified_recommended));
-      if (data.detected_general_contractor) {
+      setIntakeJobNumber(resolvedMatch?.job_number || data.detected_job_number || '');
+      if (resolvedMatch?.job_name) {
+        setIntakeJobName(resolvedMatch.job_name);
+      } else if (data.detected_general_contractor) {
         setIntakeJobName(
           `${data.detected_general_contractor} - ${data.detected_job_number || 'Project'}`
         );
       }
+      if (resolvedMatch?.address || data.detected_address) {
+        setIntakeAddress(resolvedMatch?.address || data.detected_address || '');
+      }
+      setIntakeIsCertified(
+        resolvedMatch?.is_certified !== undefined && resolvedMatch?.is_certified !== null
+          ? Boolean(resolvedMatch.is_certified)
+          : Boolean(data.is_certified_recommended)
+      );
     } catch (err: any) {
       console.error('Contract scan failed:', err);
       setContractScanError(
@@ -637,7 +648,7 @@ export default function ContractIntakeView() {
                       <span>AI Context Verified</span>
                     </div>
                   )}
-                  {contractScanResult.is_certified_recommended ? (
+                  {(contractScanResult.matched_job?.is_certified ?? contractScanResult.is_certified_recommended) ? (
                     <div className="px-3 py-1.5 rounded-xl bg-emerald-950 border border-emerald-600 text-emerald-300 text-xs font-black flex items-center gap-1.5 shadow-sm">
                       <span>🏛️</span>
                       <span>CERTIFIED PAYROLL (Prevailing Wage)</span>
@@ -649,6 +660,75 @@ export default function ContractIntakeView() {
                   )}
                 </div>
               </div>
+
+              {/* Matched Master Job Banner */}
+              {(() => {
+                const mj =
+                  contractScanResult.matched_job ||
+                  jobs.find((j) => j.id === selectedJobId) ||
+                  null;
+                if (mj) {
+                  return (
+                    <div className="bg-slate-900/90 border border-emerald-700/70 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                            ✓ Matched CRM Master Job
+                          </span>
+                          {contractScanResult.match_reason && (
+                            <span className="text-[10px] font-mono text-slate-400">
+                              ({contractScanResult.match_reason})
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono font-bold text-xs bg-blue-900/70 text-blue-200 px-2 py-0.5 rounded border border-blue-700">
+                            {mj.job_number}
+                          </span>
+                          <span className="text-sm font-bold text-white truncate">
+                            {mj.job_name || 'Unnamed Project'}
+                          </span>
+                        </div>
+                        {mj.address && (
+                          <div className="text-[11px] text-slate-400 truncate">
+                            📍 {mj.address}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                        {mj.is_certified ? (
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-950 border border-emerald-600 text-emerald-300 text-[11px] font-bold">
+                            🏛️ Certified Payroll
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-600 text-slate-300 text-[11px] font-semibold">
+                            Standard Job
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${
+                            mj.is_active === false
+                              ? 'bg-slate-800 border-slate-700 text-slate-400'
+                              : 'bg-blue-950/70 border-blue-700 text-blue-300'
+                          }`}
+                        >
+                          {mj.is_active === false ? 'Historical' : 'Active'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                }
+                return (
+                  <div className="bg-amber-950/30 border border-amber-800/60 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-amber-200 font-semibold">
+                      No existing CRM Master Job matched automatically — review or save below.
+                    </span>
+                    <span className="text-[10px] font-mono text-amber-300">
+                      {contractScanResult.detected_job_number || 'New Job'}
+                    </span>
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div
