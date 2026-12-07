@@ -1,5 +1,5 @@
-import SettingsView from '@/components/hr/SettingsView';
+import PayrollWorkspaceView from '@/components/hr/PayrollWorkspaceView';
 
-export default function HrSettingsPage() {
-  return <SettingsView />;
+export default function Page() {
+  return <PayrollWorkspaceView initialTool="settings" />;
 }

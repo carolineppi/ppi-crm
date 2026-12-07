@@ -1,0 +1,176 @@
+const { createClient } = require('@supabase/supabase-js');
+const fs = require('fs');
+
+const envContent = fs.readFileSync('.env.local', 'utf8');
+const env = {};
+envContent.split('\n').forEach(line => {
+  const [k, ...v] = line.trim().split('=');
+  if (k && v.length) env[k.trim()] = v.join('=').trim().replace(/^["']|["']$/g, '');
+});
+
+const supabase = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY || env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+
+function cleanString(str) {
+  if (!str || str === 'null' || str === 'undefined') return '';
+  return str.trim();
+}
+
+function extractProjectCandidate(subject, projectName) {
+  const pName = cleanString(projectName);
+  if (pName.length >= 4) return pName.toLowerCase();
+  if (!subject) return '';
+  let cleaned = subject
+    .replace(/^(Fwd|Re|Fw|FWD|RE):\s*/gi, '')
+    .replace(/^(Addendum|Addenda|ADD|RFI|Amendment|Bulletin|Notice\s*of\s*Addendum)\s*#?\d*[\s\-\:\.]*/gi, '')
+    .replace(/^(Scopes?\s*of\s*Work|SOW|Drawings?|Plans?|Specs?|Cut\s*Sheets?)\s*(\(Division \d+\))?[\s\-\:\.]*/gi, '')
+    .replace(/^(ITB|Invitation\s*to\s*Bid|Request\s*for\s*Proposal|RFP|RFQ|Bid\s*Clarifications?|Bid\s*Notice\s*\d*)\s*[\-\:\.]*/gi, '')
+    .replace(/\s*-\s*(Pre-Bid|Addendum|RFI|Responses|Rev\s*\d*|Proposals\s*Due|Bid\s*Due|Due\s*Tomorrow).*$/gi, '')
+    .replace(/^(GC\s*-\s*)/gi, '')
+    .trim();
+
+  const dashParts = cleaned.split(/\s*-\s*/);
+  if (dashParts.length > 1 && dashParts[0].length < 15 && /scope|drawings|photos|reminder|notes/i.test(dashParts[0])) {
+    cleaned = dashParts.slice(1).join(' - ');
+  }
+  return cleaned.toLowerCase().trim();
+}
+
+function tokenize(text) {
+  if (!text) return new Set();
+  const stopwords = new Set([
+    'the', 'and', 'for', 'with', 'from', 'this', 'that', 'invitation', 'bid', 'bids',
+    'due', 'date', 'rfi', 'addendum', 'addenda', 'amendment', 'bulletin', 'fwd', 're',
+    'project', 'job', 'scope', 'work', 'drawing', 'drawings', 'posted', 'uploaded', 'revised',
+    'responses', 'response', 'clarifications', 'clarification', 'submittal', 'construction',
+    'company', 'inc', 'llc', 'corp', 'corporation', 'contracting', 'services', 'contractor',
+    'facility', 'building', 'center', 'street', 'avenue', 'road', 'suite', 'floor'
+  ]);
+  return new Set(
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter(w => w.length >= 3 && !stopwords.has(w))
+  );
+}
+
+function calculateOverlap(setA, setB) {
+  if (!setA.size || !setB.size) return { jaccard: 0, count: 0, shared: [] };
+  let intersection = 0;
+  const shared = [];
+  for (const item of setA) {
+    if (setB.has(item)) {
+      intersection++;
+      shared.push(item);
+    }
+  }
+  const jaccard = intersection / (setA.size + setB.size - intersection);
+  return { jaccard, count: intersection, shared };
+}
+
+async function run() {
+  const { data: itbs } = await supabase
+    .from('bid_requests')
+    .select('id, bid_number, email_subject, project_name, job_code, client_company, project_address_street, project_address_city, duplicate_group_id, assigned_estimator_id, assigned_estimator_name:raw_payload->>assigned_estimator_name')
+    .not('bid_number', 'is', null);
+
+  const { data: addendums } = await supabase
+    .from('bid_requests')
+    .select('id, email_subject, sender_name, sender_email, project_name, job_code, client_company, duplicate_group_id, matched_bid_number, is_human_labeled, human_label')
+    .or('email_intent.eq.addendum_update,human_label.in.(Addendum,RFI/Forms,RFI / Scope,Scopes of Work,Addendum / RFI)');
+
+  const unlinked = addendums.filter(a => !a.matched_bid_number);
+  console.log(`Unlinked: ${unlinked.length}`);
+
+  let matches = 0;
+  const matchedList = [];
+
+  for (const add of unlinked) {
+    const addProject = extractProjectCandidate(add.email_subject, add.project_name);
+    const addTokens = tokenize(`${addProject} ${add.email_subject}`);
+    const addJobCode = cleanString(add.job_code).toLowerCase();
+
+    let bestMatch = null;
+    let highestScore = 0;
+    let matchReasons = [];
+
+    for (const itb of itbs) {
+      let score = 0;
+      const reasons = [];
+
+      // 1. Shared duplicate group (exact thread / identical source)
+      if (add.duplicate_group_id && itb.duplicate_group_id && add.duplicate_group_id === itb.duplicate_group_id) {
+        score += 1.0;
+        reasons.push('Shared duplicate group');
+      }
+
+      // 2. Exact Job Code Match
+      const itbJobCode = cleanString(itb.job_code).toLowerCase();
+      if (addJobCode && itbJobCode && addJobCode === itbJobCode && addJobCode.length >= 3) {
+        score += 0.95;
+        reasons.push(`Job Code: ${itbJobCode}`);
+      }
+
+      // 3. Project Name Normalized Match
+      const itbProject = extractProjectCandidate(itb.email_subject, itb.project_name);
+      if (addProject && itbProject && addProject.length >= 5 && itbProject.length >= 5) {
+        if (addProject === itbProject) {
+          score += 0.90;
+          reasons.push(`Exact Project: "${itbProject}"`);
+        } else if (addProject.includes(itbProject) || itbProject.includes(addProject)) {
+          score += 0.80;
+          reasons.push(`Substring Project: "${itbProject}"`);
+        }
+      }
+
+      // 4. Token Overlap
+      const itbTokens = tokenize(`${itbProject} ${itb.email_subject}`);
+      const { jaccard, count, shared } = calculateOverlap(addTokens, itbTokens);
+
+      if (count >= 3) {
+        score += 0.75 + (jaccard * 0.2);
+        reasons.push(`Strong keyword match: [${shared.join(', ')}] (${count} words)`);
+      } else if (count === 2 && jaccard >= 0.4) {
+        score += 0.65 + (jaccard * 0.2);
+        reasons.push(`Keyword match: [${shared.join(', ')}]`);
+      } else if (jaccard >= 0.5) {
+        score += 0.60;
+        reasons.push(`Token similarity (${Math.round(jaccard * 100)}%)`);
+      }
+
+      // 5. Client company correlation bonus
+      const addGc = cleanString(add.client_company).toLowerCase();
+      const itbGc = cleanString(itb.client_company).toLowerCase();
+      if (addGc && itbGc && addGc === itbGc) {
+        score += 0.15;
+        reasons.push(`Same GC: ${itb.client_company}`);
+      }
+
+      if (score >= 0.65 && score > highestScore) {
+        highestScore = score;
+        bestMatch = itb;
+        matchReasons = reasons;
+      }
+    }
+
+    if (bestMatch) {
+      matches++;
+      matchedList.push({
+        addId: add.id,
+        addSubject: add.email_subject,
+        matchedBidNumber: bestMatch.bid_number,
+        matchedItbSubject: bestMatch.email_subject,
+        reasons: matchReasons.join(', '),
+        score: Math.round(highestScore * 100) / 100
+      });
+    }
+  }
+
+  console.log(`Matched: ${matches} / ${unlinked.length} (${Math.round(matches/unlinked.length*100)}%)`);
+  console.log('\nSample 10 matches:');
+  matchedList.slice(0, 10).forEach(m => {
+    console.log(`- [${m.matchedBidNumber}] ${m.addSubject.slice(0, 50)} -> ITB: ${m.matchedItbSubject.slice(0, 50)} | (${m.reasons})`);
+  });
+}
+
+run().catch(console.error);

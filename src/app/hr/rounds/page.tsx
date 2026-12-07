@@ -1,5 +1,5 @@
-import SavedPayrollRoundsView from '@/components/hr/SavedPayrollRoundsView';
+import PayrollWorkspaceView from '@/components/hr/PayrollWorkspaceView';
 
-export default function HrRoundsPage() {
-  return <SavedPayrollRoundsView />;
+export default function Page() {
+  return <PayrollWorkspaceView initialTool="saved_rounds" />;
 }

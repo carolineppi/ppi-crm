@@ -1,5 +1,5 @@
-import ComplianceAuditVaultView from '@/components/hr/ComplianceAuditVaultView';
+import PayrollWorkspaceView from '@/components/hr/PayrollWorkspaceView';
 
-export default function HrAuditPage() {
-  return <ComplianceAuditVaultView />;
+export default function Page() {
+  return <PayrollWorkspaceView initialTool="audit_vault" />;
 }

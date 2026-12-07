@@ -1,5 +1,5 @@
-import JobCertifiedPayrollHubView from '@/components/hr/JobCertifiedPayrollHubView';
+import PayrollWorkspaceView from '@/components/hr/PayrollWorkspaceView';
 
-export default function HrCertifiedPayrollPage() {
-  return <JobCertifiedPayrollHubView />;
+export default function Page() {
+  return <PayrollWorkspaceView initialTool="job_cp_reports" />;
 }

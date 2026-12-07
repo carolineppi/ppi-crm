@@ -1,5 +1,5 @@
-import InstallerApprovalView from '@/components/hr/InstallerApprovalView';
+import PayrollWorkspaceView from '@/components/hr/PayrollWorkspaceView';
 
-export default function HrInstallerApprovalsPage() {
-  return <InstallerApprovalView />;
+export default function Page() {
+  return <PayrollWorkspaceView initialTool="installer_invoices" />;
 }

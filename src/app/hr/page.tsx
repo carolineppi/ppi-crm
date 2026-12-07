@@ -1,5 +1,15 @@
-import JaciDashboardView from '@/components/hr/JaciDashboardView';
+import PayrollWorkspaceView from '@/components/hr/PayrollWorkspaceView';
+
+export type {
+  MasterJob,
+  RankedChunk,
+  DocumentConfidence,
+  DocQueueItem,
+  SessionJobSummary,
+  WageRateData,
+  WorkerData,
+} from '@/components/hr/PayrollWorkspaceView';
 
 export default function HrHomePage() {
-  return <JaciDashboardView />;
+  return <PayrollWorkspaceView initialTool="dashboard" />;
 }

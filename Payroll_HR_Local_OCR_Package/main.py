@@ -3933,7 +3933,7 @@ async def scan_contract_document(file: UploadFile = File(...)):
             _, wrap_up_locs = find_clause_locations(r"(?i)\b(ccip|ocip)\b", ["CCIP", "OCIP"])
 
         # -------------------------------------------------------------
-        # 5.5 MASTER JOB MATCHING (Exact, Stem, or Address/Name Fuzzy)
+        # 5.5 MASTER JOB MATCHING (Exact or Stem Job Number Only)
         # -------------------------------------------------------------
         get_master_jobs()
         contract_matched_job = None
@@ -3946,23 +3946,6 @@ async def scan_contract_document(file: UploadFile = File(...)):
             elif c_jn and len(c_jn) >= 6 and c_jn[:6] in STEM_JOB_INDEX:
                 contract_matched_job = STEM_JOB_INDEX[c_jn[:6]][0]
                 contract_match_reason = f"Stem Match ({detected_job_number} -> {contract_matched_job['job_number']})"
-
-        if not contract_matched_job and MASTER_JOBS_CACHE:
-            search_blob = f"{loc or ''} {detected_gc or ''} {full_text[:2500]}".lower()
-            best_score = 0.0
-            best_j = None
-            for j in MASTER_JOBS_CACHE:
-                j_name = (j.get("job_name") or "").strip().lower()
-                j_addr = (j.get("address") or "").strip().lower()
-                s_name = fuzz.partial_ratio(j_name, search_blob) if len(j_name) >= 6 else 0
-                s_addr = fuzz.partial_ratio(j_addr, search_blob) if len(j_addr) >= 8 else 0
-                score = max(s_name, s_addr)
-                if score > best_score and score >= 82:
-                    best_score = score
-                    best_j = j
-            if best_j:
-                contract_matched_job = best_j
-                contract_match_reason = f"Address/Project Match ({best_j['job_number']} - {round(best_score)}%)"
 
         # -------------------------------------------------------------
         # 6. FINAL ASSEMBLED RESPONSE

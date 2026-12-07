@@ -1,684 +1,1157 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { parseDeliveryNoteOcr } from '@/lib/hr/ocrClient';
-import InvoiceDocumentCanvas, {
-  DocQueueItem,
+import React, { useState } from 'react';
+import { API_BASE_URL } from '@/lib/hr/api';
+import {
+  MasterJob,
   RankedChunk,
-} from '@/components/hr/InvoiceDocumentCanvas';
+  DocQueueItem,
+  DocumentConfidence,
+  SessionJobSummary,
+} from '@/app/hr/page';
+import InvoiceSessionJobsView from '@/components/hr/InvoiceSessionJobsView';
+import InvoiceDocumentCanvas from '@/components/hr/InvoiceDocumentCanvas';
+import ContractsPayrollHubView from '@/components/hr/ContractsPayrollHubView';
+import { processDocumentOcr, isLocalOcrEngineRunning } from '@/lib/hr/ocrClient';
 
-export default function InvoiceReviewView() {
-  const [invoices, setInvoices] = useState<any[]>([]);
-  const [jobs, setJobs] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [ocrLoading, setOcrLoading] = useState(false);
-  const [ocrError, setOcrError] = useState<string | null>(null);
-  const [showForm, setShowForm] = useState(false);
+interface InvoiceReviewViewProps {
+  masterJobs: MasterJob[];
+  onOpenAuditVault: () => void;
+  onJobSelectedForPayment: (job: MasterJob, invoice?: any) => void;
+  onOpenJobCpForm?: (job: MasterJob, initialPeriodEnd?: string) => void;
+}
 
-  // Visual RapidOCR Inspector state (with bounding boxes)
-  const [scannedDoc, setScannedDoc] = useState<DocQueueItem | null>(null);
-  const [currentPageIndex, setCurrentPageIndex] = useState(0);
-  const [zoomLevel, setZoomLevel] = useState(1);
+export default function InvoiceReviewView({
+  masterJobs,
+  onOpenAuditVault,
+  onJobSelectedForPayment,
+  onOpenJobCpForm,
+}: InvoiceReviewViewProps) {
+  // â”€â”€ Mode Switcher: Hub (Persistent) vs Upload Matcher â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  const [viewMode, setViewMode] = useState<'hub' | 'upload_matcher'>('hub');
+  const [persistNotice, setPersistNotice] = useState<string | null>(null);
+  const [isAutoSaving, setIsAutoSaving] = useState(false);
+
+  // â”€â”€ Step / Queue State â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  const [currentStep, setCurrentStep] = useState<'matching' | 'session_jobs'>('matching');
+  const [queue, setQueue] = useState<DocQueueItem[]>([]);
+  const [currentIndex, setCurrentIndex] = useState<number>(0);
+  const [currentPageIndex, setCurrentPageIndex] = useState<number>(0);
+
+  // â”€â”€ Search / Interaction State â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const [activeSearchChunkId, setActiveSearchChunkId] = useState<string | null>(null);
   const [hoveredChunkId, setHoveredChunkId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [showRawTextModal, setShowRawTextModal] = useState(false);
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [localEngineActive, setLocalEngineActive] = useState<boolean | null>(null);
 
-  const [form, setForm] = useState({
-    invoice_number: '',
-    contractor_name: '',
-    job_number: '',
-    job_name: '',
-    amount: '',
-    work_description: '',
-    is_certified_payroll: false,
-    invoice_date: new Date().toISOString().slice(0, 10),
-  });
-
-  async function loadData() {
-    setLoading(true);
-    try {
-      const [invRes, jobsRes] = await Promise.all([
-        fetch('/api/hr/invoices'),
-        fetch('/api/hr/jobs?activeOnly=true&limit=300'),
-      ]);
-      const [invData, jobsData] = await Promise.all([invRes.json(), jobsRes.json()]);
-      setInvoices(invData.invoices || []);
-      setJobs(jobsData.jobs || []);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    loadData();
+  React.useEffect(() => {
+    isLocalOcrEngineRunning().then(setLocalEngineActive);
+    const timer = setInterval(() => { isLocalOcrEngineRunning().then(setLocalEngineActive); }, 4000);
+    return () => clearInterval(timer);
   }, []);
 
-  async function handleOcrUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setOcrError(null);
-    setOcrLoading(true);
-    try {
-      const data = await parseDeliveryNoteOcr(file);
-      const previewUrl = URL.createObjectURL(file);
-      const isPdf =
-        file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
-      const incomingChunks: RankedChunk[] = (
-        data.ranked_chunks ||
-        data.detected_jobs ||
-        []
-      ).map((c: any, cIdx: number) => {
-        const code = c.detected_code || c.job_code || c.job_number || '';
-        const matchedLocalJob =
-          jobs.find(
-            (j) =>
-              j.job_number &&
-              code &&
-              j.job_number.toLowerCase() === code.toLowerCase()
-          ) || null;
-        const lj =
-          c.linked_job ||
-          matchedLocalJob ||
-          (c.job_id
-            ? {
+  // â”€â”€ Handlers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  // â”€â”€ Auto-Persistence Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  const fileToDataUrl = (file: File): Promise<string> => {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(reader.result as string);
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const persistDocumentJobs = async (item: DocQueueItem, chunks: RankedChunk[], base64File?: string): Promise<RankedChunk[]> => {
+    setIsAutoSaving(true);
+    // STRICT: Only save chunks that are actively linked to a recognized MasterJob.
+    // Never persist unlinked chunks or chunks that were only loose guesses.
+    const updatedChunks = [...chunks];
+    let savedCount = 0;
+
+    for (let idx = 0; idx < updatedChunks.length; idx++) {
+      const chunk = updatedChunks[idx];
+      if (!chunk.linked_job) continue;
+
+      try {
+        const job = chunk.linked_job;
+        const jobNum = job.job_number || 'TBD';
+        const jobName = job.job_name || 'Commercial Subcontract Scope';
+        const isCert = Boolean(job.is_certified);
+
+        const res = await fetch('/api/hr/invoices', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-user-role': 'hr',
+            'x-user-name': 'Jacki (HR)',
+            'x-user-id': 'jacki',
+          },
+          body: JSON.stringify({
+            action: 'upload',
+            contractor_name: 'Subcontractor Crew',
+            invoice_number: `INV-${Date.now().toString().slice(-5)}-${idx + 1}`,
+            job_number: jobNum,
+            job_name: jobName,
+            work_description: chunk.extracted_text || 'Work verification pending installer review',
+            amount: 0,
+            file_name: item.file.name,
+            file_url: base64File || (item.pages && item.pages[0]) || item.previewUrl,
+            is_certified_payroll: isCert,
+            notes: `Auto-extracted by RapidOCR. Match: ${chunk.match_status}. Reason: ${chunk.match_reason}`,
+          }),
+        });
+
+        if (res.ok) {
+          const resData = await res.json();
+          if (resData.status === 'success' && resData.invoice?.id) {
+            updatedChunks[idx] = {
+              ...chunk,
+              saved_invoice_id: resData.invoice.id,
+            };
+            savedCount++;
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to auto-persist job to Supabase:', err);
+      }
+    }
+    setIsAutoSaving(false);
+
+    if (savedCount > 0) {
+      setPersistNotice(`âœ“ Saved & linked ${savedCount} verified contract job(s) from "${item.file.name}" to Installer Field Approval Portal.`);
+      setTimeout(() => setPersistNotice(null), 7000);
+    }
+
+    return updatedChunks;
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files) return;
+    setViewMode('upload_matcher');
+    const files = Array.from(e.target.files);
+
+    const newItems: DocQueueItem[] = files.map((file, idx) => ({
+      id: `${Date.now()}-${idx}-${file.name}`,
+      file,
+      previewUrl: URL.createObjectURL(file),
+      pages: [],
+      isPdf: file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'),
+      status: 'pending',
+      rawText: '',
+      rankedChunks: [],
+    }));
+
+    setQueue((prev) => {
+      const merged = [...prev, ...newItems];
+      setTimeout(() => {
+        startBatchProcessing(merged);
+      }, 50);
+      return merged;
+    });
+  };
+
+  const startBatchProcessing = async (targetQueue?: DocQueueItem[]) => {
+    const queueToProcess = targetQueue || queue;
+
+    for (let i = 0; i < queueToProcess.length; i++) {
+      if (queueToProcess[i].status === 'approved' || queueToProcess[i].rankedChunks.length > 0) continue;
+
+      setQueue((prev) =>
+        prev.map((item, idx) => (idx === i ? { ...item, status: 'processing' } : item))
+      );
+
+      try {
+        const data = await processDocumentOcr(queueToProcess[i].file);
+        setLocalEngineActive(true);
+
+        if (data && data.status === 'success') {
+          const incomingChunks: RankedChunk[] = (data.ranked_chunks || data.detected_jobs || []).map(
+            (c: any, cIdx: number) => {
+              const lj = c.linked_job || (c.job_id ? {
                 id: c.job_id,
-                job_number: code,
+                job_number: c.job_code || c.job_number || '',
                 job_name: c.job_name || '',
                 address: c.address || '',
                 is_certified: c.is_certified ?? false,
-              }
-            : null);
+              } : null);
 
+              return {
+                id: c.id || `chunk_${cIdx}_${Date.now()}`,
+                extracted_text: c.extracted_text || (c.proof_text && c.proof_text[0] ? c.proof_text[0].text : '') || c.job_name || '',
+                priority: c.priority || 'Top Priority (Job Number)',
+                priority_rank: c.priority_rank || 1,
+                priority_score: c.priority_score || 100,
+                confidence: c.confidence || 100,
+                match_status: c.match_status || (c.confidence >= 95 ? 'Auto-Approved' : 'Needs Review'),
+                match_reason: c.match_reason || 'AI Match',
+                detected_code: c.detected_code || c.job_code || '',
+                page_index: c.page_index || 0,
+                linked_job: lj,
+                is_manual: false,
+                bbox: c.bbox || null,
+              };
+            }
+          );
+
+          setQueue((prev) =>
+            prev.map((item, idx) =>
+              idx === i
+                ? {
+                    ...item,
+                    status: 'ready',
+                    rawText: data.raw_text,
+                    pages: data.pages && data.pages.length > 0 ? data.pages : [item.previewUrl],
+                    rankedChunks: incomingChunks,
+                    docConfidence: data.document_confidence,
+                  }
+                : item
+            )
+          );
+
+          // Auto-persist to Supabase & link to Installer Field Approval Portal
+          try {
+            const base64Url = await fileToDataUrl(queueToProcess[i].file);
+            const persistedChunks = await persistDocumentJobs(queueToProcess[i], incomingChunks, base64Url);
+            setQueue((prev) =>
+              prev.map((item, idx) =>
+                idx === i
+                  ? {
+                      ...item,
+                      rankedChunks: persistedChunks,
+                    }
+                  : item
+              )
+            );
+          } catch (persistErr) {
+            console.warn('Could not auto-persist document to Supabase:', persistErr);
+          }
+        } else {
+          setQueue((prev) =>
+            prev.map((item, idx) => (idx === i ? { ...item, status: 'ready' } : item))
+          );
+        }
+      } catch (err) {
+        console.error('Processing error:', err);
+        setQueue((prev) =>
+          prev.map((item, idx) => (idx === i ? { ...item, status: 'ready' } : item))
+        );
+      }
+    }
+  };
+
+  const handleTypableBoxChange = (chunkId: string, newText: string) => {
+    setActiveSearchChunkId(chunkId);
+    setSearchQuery(newText);
+
+    setQueue((prev) =>
+      prev.map((doc, idx) => {
+        if (idx !== currentIndex) return doc;
+        const updatedChunks = doc.rankedChunks.map((chunk) => {
+          if (chunk.id !== chunkId) return chunk;
+          return { ...chunk, extracted_text: newText };
+        });
+        return { ...doc, rankedChunks: updatedChunks };
+      })
+    );
+  };
+
+  const handleSelectJobForChunk = async (chunkId: string, selectedJob: MasterJob) => {
+    const currentDoc = queue[currentIndex];
+    const targetChunk = currentDoc?.rankedChunks.find((c) => c.id === chunkId);
+    let newSavedId = targetChunk?.saved_invoice_id;
+
+    // Immediately sync to Supabase so Installer Approval Portal has this newly linked job
+    try {
+      const fileUrl = currentDoc?.pages?.[0] || currentDoc?.previewUrl || '';
+      if (newSavedId) {
+        await fetch('/api/hr/invoices', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-user-role': 'hr',
+            'x-user-name': 'Jacki (HR)',
+            'x-user-id': 'jacki',
+          },
+          body: JSON.stringify({
+            action: 'update_details',
+            invoice_id: newSavedId,
+            job_number: selectedJob.job_number,
+            job_name: selectedJob.job_name,
+          }),
+        });
+      } else {
+        const res = await fetch('/api/hr/invoices', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-user-role': 'hr',
+            'x-user-name': 'Jacki (HR)',
+            'x-user-id': 'jacki',
+          },
+          body: JSON.stringify({
+            action: 'upload',
+            contractor_name: 'Subcontractor Crew',
+            invoice_number: `INV-${Date.now().toString().slice(-5)}`,
+            job_number: selectedJob.job_number,
+            job_name: selectedJob.job_name,
+            work_description: targetChunk?.extracted_text || 'Work verification pending installer review',
+            amount: 0,
+            file_name: currentDoc?.file?.name || 'Uploaded_Contract.pdf',
+            file_url: fileUrl,
+            is_certified_payroll: Boolean(selectedJob.is_certified),
+            notes: `Manually linked by HR to job ${selectedJob.job_number}`,
+          }),
+        });
+        if (res.ok) {
+          const resData = await res.json();
+          if (resData.status === 'success' && resData.invoice?.id) {
+            newSavedId = resData.invoice.id;
+          }
+        }
+      }
+      setPersistNotice(`âœ“ Linked to ${selectedJob.job_number} and saved to Installer Portal.`);
+      setTimeout(() => setPersistNotice(null), 5000);
+    } catch (saveErr) {
+      console.warn('Could not sync manually linked job to Supabase:', saveErr);
+    }
+
+    setQueue((prev) =>
+      prev.map((doc, idx) => {
+        if (idx !== currentIndex) return doc;
+        const updatedChunks = doc.rankedChunks.map((chunk) => {
+          if (chunk.id !== chunkId) return chunk;
+          return {
+            ...chunk,
+            linked_job: selectedJob,
+            match_status: 'Manual Link',
+            confidence: 100.0,
+            match_reason: 'Manually Selected by HR User',
+            is_manual: true,
+            saved_invoice_id: newSavedId,
+          };
+        });
+        return { ...doc, rankedChunks: updatedChunks };
+      })
+    );
+    setActiveSearchChunkId(null);
+    setSearchQuery('');
+  };
+
+  const handleUnlinkJob = (chunkId: string) => {
+    const currentDoc = queue[currentIndex];
+    const targetChunk = currentDoc?.rankedChunks.find((c) => c.id === chunkId);
+
+    // If an invoice was created in Supabase for this chunk, delete it immediately
+    if (targetChunk?.saved_invoice_id) {
+      const invId = targetChunk.saved_invoice_id;
+      fetch(`/api/hr/invoices?id=${invId}`, {
+        method: 'DELETE',
+        headers: {
+          'x-user-role': 'hr',
+          'x-user-name': 'Jacki (HR)',
+          'x-user-id': 'jacki',
+        },
+      })
+        .then(() => {
+          setPersistNotice('Unlinked job and deleted invoice from portal.');
+          setTimeout(() => setPersistNotice(null), 4000);
+        })
+        .catch((delErr) => console.warn('Failed to delete unlinked invoice:', delErr));
+    }
+
+    setQueue((prev) =>
+      prev.map((doc, idx) => {
+        if (idx !== currentIndex) return doc;
+        const updatedChunks = doc.rankedChunks.map((chunk) => {
+          if (chunk.id !== chunkId) return chunk;
+          return {
+            ...chunk,
+            linked_job: null,
+            match_status: 'Unmatched',
+            confidence: 0,
+            match_reason: 'Unlinked by user',
+            saved_invoice_id: undefined,
+          };
+        });
+        return { ...doc, rankedChunks: updatedChunks };
+      })
+    );
+  };
+
+  const handleDeleteChunk = (chunkId: string) => {
+    const currentDoc = queue[currentIndex];
+    const targetChunk = currentDoc?.rankedChunks.find((c) => c.id === chunkId);
+
+    if (targetChunk?.saved_invoice_id) {
+      const invId = targetChunk.saved_invoice_id;
+      fetch(`/api/hr/invoices?id=${invId}`, {
+        method: 'DELETE',
+        headers: {
+          'x-user-role': 'hr',
+          'x-user-name': 'Jacki (HR)',
+          'x-user-id': 'jacki',
+        },
+      })
+        .then(() => {
+          setPersistNotice('Deleted chunk and removed invoice from portal.');
+          setTimeout(() => setPersistNotice(null), 4000);
+        })
+        .catch((delErr) => console.warn('Failed to delete chunk invoice:', delErr));
+    }
+
+    setQueue((prev) =>
+      prev.map((doc, idx) => {
+        if (idx !== currentIndex) return doc;
         return {
-          id: c.id || `chunk_${cIdx}_${Date.now()}`,
-          extracted_text:
-            c.extracted_text ||
-            (c.proof_text && c.proof_text[0] ? c.proof_text[0].text : '') ||
-            c.job_name ||
-            '',
-          priority: c.priority || 'Top Priority (Job Number)',
-          priority_rank: c.priority_rank || 1,
-          priority_score: c.priority_score || 100,
-          confidence: c.confidence || 100,
-          match_status:
-            c.match_status || (c.confidence >= 95 ? 'Auto-Approved' : 'Needs Review'),
-          match_reason: c.match_reason || 'RapidOCR Match',
-          detected_code: code,
-          job_code: c.job_code || code,
-          job_name: lj?.job_name || c.job_name || '',
-          page_index: c.page_index || 0,
-          linked_job: lj,
-          is_manual: false,
-          bbox: Array.isArray(c.bbox) && c.bbox.length === 4 ? c.bbox : null,
+          ...doc,
+          rankedChunks: doc.rankedChunks.filter((c) => c.id !== chunkId),
         };
+      })
+    );
+    if (activeSearchChunkId === chunkId) {
+      setActiveSearchChunkId(null);
+    }
+  };
+
+  const handleAddChunk = () => {
+    const newId = `manual_chunk_${Date.now()}`;
+    const newChunk: RankedChunk = {
+      id: newId,
+      extracted_text: '',
+      priority: 'Top Priority (Job Number)',
+      priority_rank: 1,
+      priority_score: 90,
+      confidence: 0,
+      match_status: 'Unmatched',
+      match_reason: 'Added manually by HR',
+      linked_job: null,
+      is_manual: true,
+    };
+
+    setQueue((prev) =>
+      prev.map((doc, idx) => {
+        if (idx !== currentIndex) return doc;
+        return { ...doc, rankedChunks: [...doc.rankedChunks, newChunk] };
+      })
+    );
+    setActiveSearchChunkId(newId);
+    setSearchQuery('');
+  };
+
+  const getSearchResults = (query: string): MasterJob[] => {
+    if (!query || query.trim().length === 0) {
+      return masterJobs.slice(0, 10);
+    }
+    const cleanQ = query.trim().toLowerCase();
+    const alphanumericQ = cleanQ.replace(/[^a-z0-9]/g, '');
+
+    const scored = masterJobs.map((j) => {
+      let score = 0;
+      const num = (j.job_number || '').toLowerCase();
+      const name = (j.job_name || '').toLowerCase();
+      const addr = (j.address || '').toLowerCase();
+      const cleanNum = num.replace(/[^a-z0-9]/g, '');
+
+      if (cleanNum && alphanumericQ && cleanNum.startsWith(alphanumericQ)) {
+        score = 100;
+      } else if (cleanNum && alphanumericQ && cleanNum.includes(alphanumericQ)) {
+        score = 90;
+      } else if (num.includes(cleanQ)) {
+        score = 85;
+      } else if (name.includes(cleanQ)) {
+        score = 75;
+      } else if (addr.includes(cleanQ)) {
+        score = 60;
+      }
+      return { job: j, score };
+    });
+
+    return scored
+      .filter((s) => s.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 12)
+      .map((s) => s.job);
+  };
+
+  const getSessionJobs = (items: DocQueueItem[]): SessionJobSummary[] => {
+    const jobMap = new Map<string, SessionJobSummary>();
+
+    items.forEach((doc) => {
+      doc.rankedChunks.forEach((chunk) => {
+        if (!chunk.linked_job) return;
+        const job = chunk.linked_job;
+        const key = job.job_number || job.id;
+        if (!key) return;
+
+        if (!jobMap.has(key)) {
+          jobMap.set(key, {
+            job,
+            sourceDocs: [
+              {
+                docName: doc.file.name,
+                lineCount: 1,
+                extractedTexts: chunk.extracted_text ? [chunk.extracted_text] : [],
+              },
+            ],
+            totalInstances: 1,
+          });
+        } else {
+          const existing = jobMap.get(key)!;
+          existing.totalInstances += 1;
+          const docEntry = existing.sourceDocs.find((d) => d.docName === doc.file.name);
+          if (docEntry) {
+            docEntry.lineCount += 1;
+            if (chunk.extracted_text && !docEntry.extractedTexts.includes(chunk.extracted_text)) {
+              docEntry.extractedTexts.push(chunk.extracted_text);
+            }
+          } else {
+            existing.sourceDocs.push({
+              docName: doc.file.name,
+              lineCount: 1,
+              extractedTexts: chunk.extracted_text ? [chunk.extracted_text] : [],
+            });
+          }
+        }
       });
+    });
 
-      const docItem: DocQueueItem = {
-        id: `${Date.now()}-${file.name}`,
-        file,
-        previewUrl,
-        pages: Array.isArray(data.pages) && data.pages.length > 0 ? data.pages : [previewUrl],
-        isPdf,
-        status: 'ready',
-        rawText: data.raw_text || '',
-        rankedChunks: incomingChunks,
-        docConfidence: data.document_confidence,
-      };
+    return Array.from(jobMap.values());
+  };
 
-      setScannedDoc(docItem);
+  const approveAndAdvance = () => {
+    if (!currentDoc) return;
+    setQueue((prev) =>
+      prev.map((item, idx) => (idx === currentIndex ? { ...item, status: 'approved' } : item))
+    );
+    if (currentIndex < queue.length - 1) {
+      setCurrentIndex(currentIndex + 1);
       setCurrentPageIndex(0);
-      setZoomLevel(1);
-      setActiveSearchChunkId(incomingChunks[0]?.id || null);
-      setShowForm(true);
-
-      const primaryChunk =
-        incomingChunks.find((c) => c.linked_job) || incomingChunks[0] || null;
-      setForm((prev) => ({
-        ...prev,
-        invoice_number:
-          data.invoice_number ||
-          prev.invoice_number ||
-          `INV-${Date.now().toString().slice(-5)}`,
-        contractor_name:
-          data.contractor_name || data.vendor || prev.contractor_name,
-        job_number:
-          data.job_number ||
-          primaryChunk?.linked_job?.job_number ||
-          primaryChunk?.detected_code ||
-          prev.job_number,
-        job_name:
-          data.job_name ||
-          primaryChunk?.linked_job?.job_name ||
-          primaryChunk?.job_name ||
-          prev.job_name,
-        is_certified_payroll:
-          primaryChunk?.linked_job?.is_certified ?? prev.is_certified_payroll,
-        amount: data.total_amount ? String(data.total_amount) : prev.amount,
-        work_description:
-          data.description ||
-          primaryChunk?.extracted_text ||
-          data.raw_text?.slice(0, 200) ||
-          prev.work_description,
-      }));
-    } catch (err: any) {
-      setOcrError(
-        err?.message ||
-          'Local RapidOCR failed. Ensure RapidOCR app is running on http://127.0.0.1:8000.'
-      );
-    } finally {
-      setOcrLoading(false);
-      e.target.value = '';
+    } else {
+      setViewMode('hub');
     }
+  };
+
+  // â”€â”€ Computed Values â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  const currentDoc = queue[currentIndex];
+  const activePageImage =
+    currentDoc?.pages && currentDoc.pages.length > 0
+      ? currentDoc.pages[currentPageIndex] || currentDoc.pages[0]
+      : currentDoc?.previewUrl;
+
+  const searchResults = activeSearchChunkId ? getSearchResults(searchQuery) : [];
+  const sessionJobs = getSessionJobs(queue);
+  const certifiedCount = sessionJobs.filter((sj) => Boolean(sj.job.is_certified)).length;
+  const standardCount = sessionJobs.length - certifiedCount;
+  const allDocsApproved = queue.length > 0 && queue.every((d) => d.status === 'approved');
+
+  const allChunksApproved =
+    currentDoc?.rankedChunks &&
+    currentDoc.rankedChunks.length > 0 &&
+    currentDoc.rankedChunks.every((c) => c.linked_job !== null && (c.confidence >= 85 || c.is_manual));
+
+  // â”€â”€ JSX â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  if (viewMode === 'hub') {
+    return (
+      <ContractsPayrollHubView
+        masterJobs={masterJobs}
+        onOpenAuditVault={onOpenAuditVault}
+        onJobSelectedForPayment={onJobSelectedForPayment}
+        onSwitchToUpload={() => setViewMode('upload_matcher')}
+        onOpenJobCpForm={onOpenJobCpForm}
+      />
+    );
   }
 
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await fetch('/api/hr/invoices', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...form,
-        amount: parseFloat(form.amount || '0') || 0,
-      }),
-    });
-    if (res.ok) {
-      setShowForm(false);
-      setForm({
-        invoice_number: '',
-        contractor_name: '',
-        job_number: '',
-        job_name: '',
-        amount: '',
-        work_description: '',
-        is_certified_payroll: false,
-        invoice_date: new Date().toISOString().slice(0, 10),
-      });
-      loadData();
-    }
-  }
-
-  async function updateStatus(id: string, status: 'approved' | 'rejected') {
-    const rejection_reason =
-      status === 'rejected'
-        ? window.prompt('Reason for rejection (optional):') || ''
-        : undefined;
-    await fetch('/api/hr/invoices', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, status, rejection_reason }),
-    });
-    loadData();
-  }
-
-  const filtered = invoices.filter((inv) =>
-    statusFilter === 'all' ? true : inv.status === statusFilter
-  );
-
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            Subcontractor Invoices &amp; RapidOCR
-          </h1>
-          <p className="text-sm text-slate-600">
-            Scan subcontractor invoices with Jaci&apos;s local RapidOCR helper (127.0.0.1:8000) with visual bounding-box matching, or enter manually.
+  if (queue.length === 0) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center p-12 text-center bg-slate-100">
+        <div className="bg-white p-10 rounded-2xl shadow-md border border-slate-200 max-w-lg space-y-4">
+          <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center text-3xl mx-auto">
+            ðŸ“¤
+          </div>
+          <h2 className="text-lg font-bold text-gray-800">Upload Subcontractor Invoices</h2>
+          <p className="text-xs text-gray-600 leading-relaxed">
+            Upload PDF or image invoices to auto-detect job numbers (e.g.{' '}
+            <span className="font-mono font-bold text-blue-700 bg-blue-50 px-1 py-0.5 rounded">
+              26-0542CC
+            </span>
+            ), link to project records, and automatically push to the Installer Field Approval Portal.
           </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 shadow-sm">
-            <i className="fa-solid fa-camera" />
-            <span>{ocrLoading ? 'Scanning with RapidOCR...' : 'Scan Invoice (RapidOCR)'}</span>
-            <input
-              type="file"
-              accept=".pdf,.png,.jpg,.jpeg"
-              className="hidden"
-              onChange={handleOcrUpload}
-              disabled={ocrLoading}
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => setShowForm((v) => !v)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800"
-          >
-            <i className="fa-solid fa-plus" />
-            <span>Add Invoice</span>
-          </button>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+            <button
+              onClick={() => setViewMode('hub')}
+              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-slate-300"
+            >
+              <span>&larr;</span>
+              <span>Back to Contracts Hub</span>
+            </button>
+            <label className="bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition shadow inline-flex items-center gap-2">
+              <span>+ Select Invoices / Notes</span>
+              <input
+                type="file"
+                multiple
+                accept="image/*,application/pdf,.txt,.csv"
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+            </label>
+          </div>
         </div>
       </div>
+    );
+  }
 
-      {ocrError && (
-        <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl p-4 text-sm">
-          <strong>RapidOCR Error:</strong> {ocrError}
+  if (currentStep === 'session_jobs') {
+    return (
+      <InvoiceSessionJobsView
+        queue={queue}
+        sessionJobs={sessionJobs}
+        certifiedCount={certifiedCount}
+        standardCount={standardCount}
+        allDocsApproved={allDocsApproved}
+        onOpenAuditVault={onOpenAuditVault}
+        onBackToMatching={() => setCurrentStep('matching')}
+        onJobSelectedForPayment={onJobSelectedForPayment}
+      />
+    );
+  }
+
+  // STEP 1: MATCHING VIEW
+  return (
+    <div className="flex-1 flex flex-col overflow-hidden">
+      {/* View Switcher Bar */}
+      <div className="bg-slate-900 border-b border-slate-800 px-6 py-2.5 flex items-center justify-between text-xs shrink-0">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setViewMode('hub')}
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold transition flex items-center gap-1.5 border border-slate-700"
+            title="Return to the persistent contracts repository and payroll calculation workspace"
+          >
+            <span>&larr;</span>
+            <span>Back to Contracts &amp; Payroll Hub</span>
+          </button>
+          <span className="text-slate-600">|</span>
+          <span className="text-white font-bold flex items-center gap-1.5">
+            <span>ðŸ“‘</span>
+            <span>OCR Matcher &amp; Job Verification</span>
+          </span>
         </div>
-      )}
 
-      {/* Visual RapidOCR Document Canvas & Detected Job Chunks */}
-      {scannedDoc && (
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-          <div className="px-4 py-2.5 bg-slate-900 text-white flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-bold">RapidOCR Visual Document Inspector</span>
-              <span className="text-slate-300 font-mono">
-                ({scannedDoc.rankedChunks.length} detected highlight
-                {scannedDoc.rankedChunks.length === 1 ? '' : 's'})
-              </span>
-              {scannedDoc.docConfidence && (
-                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 font-semibold">
-                  {scannedDoc.docConfidence.confidence_level} Confidence (
-                  {scannedDoc.docConfidence.overall_score}%)
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setScannedDoc(null)}
-              className="text-slate-300 hover:text-white font-semibold"
-            >
-              Close Preview
-            </button>
+        {persistNotice && (
+          <div className="bg-emerald-950/90 border border-emerald-600 px-3 py-1 rounded-lg text-emerald-200 text-xs font-bold animate-fadeIn">
+            {persistNotice}
           </div>
+        )}
+      </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[520px]">
-            <div className="lg:col-span-7 h-[560px]">
-              <InvoiceDocumentCanvas
-                currentDoc={scannedDoc}
-                currentPageIndex={currentPageIndex}
-                setCurrentPageIndex={setCurrentPageIndex}
-                zoomLevel={zoomLevel}
-                setZoomLevel={setZoomLevel}
-                activePageImage={scannedDoc.pages[currentPageIndex]}
-                activeSearchChunkId={activeSearchChunkId}
-                setActiveSearchChunkId={setActiveSearchChunkId}
-                hoveredChunkId={hoveredChunkId}
-                setHoveredChunkId={setHoveredChunkId}
-                onOpenRawTextModal={() => setShowRawTextModal(true)}
-              />
-            </div>
+      <div className="flex-1 flex overflow-hidden">
+      {/* 1. LEFT PANEL: BATCH QUEUE */}
+      <div className="w-64 bg-white border-r border-slate-200 flex flex-col z-10 shrink-0">
+        <div className="p-3 border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 flex flex-col gap-1.5">
+          <div className="flex justify-between items-center">
+            <span>INVOICES QUEUE ({queue.length})</span>
+            <span className="text-[11px] text-emerald-600 font-bold bg-emerald-50 px-2 py-0.5 rounded">
+              {queue.filter((q) => q.status === 'approved').length} Done
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 text-[10px] font-mono">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                localEngineActive === true
+                  ? 'bg-emerald-500 animate-pulse'
+                  : localEngineActive === false
+                  ? 'bg-amber-500'
+                  : 'bg-slate-400'
+              }`}
+            ></span>
+            <span className="text-slate-500">
+              {localEngineActive === true
+                ? 'Local PC Engine: Active'
+                : localEngineActive === false
+                ? 'Local PC Engine: Offline (Run Start_Payroll_OCR.bat)'
+                : 'Checking Local Engine...'}
+            </span>
+          </div>
+        </div>
 
-            <div className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-slate-200 p-4 overflow-y-auto max-h-[560px] space-y-3 bg-slate-50">
-              <div className="text-xs font-bold uppercase text-slate-500">
-                Detected Job Matches (Click to Highlight &amp; Prefill)
-              </div>
-              {scannedDoc.rankedChunks.length === 0 ? (
-                <div className="text-xs text-slate-500 bg-white border border-slate-200 rounded-lg p-4">
-                  No job code highlights detected automatically. Use &ldquo;View OCR Text&rdquo; on the canvas or fill out the invoice form below.
-                </div>
-              ) : (
-                scannedDoc.rankedChunks.map((chunk) => {
-                  const isActive = activeSearchChunkId === chunk.id;
-                  return (
-                    <button
-                      key={chunk.id}
-                      id={`chunk-card-${chunk.id}`}
-                      type="button"
-                      onMouseEnter={() => setHoveredChunkId(chunk.id)}
-                      onMouseLeave={() => setHoveredChunkId(null)}
-                      onClick={() => {
-                        setActiveSearchChunkId(chunk.id);
-                        if (typeof chunk.page_index === 'number') {
-                          setCurrentPageIndex(chunk.page_index);
-                        }
-                        setShowForm(true);
-                        setForm((prev) => ({
-                          ...prev,
-                          job_number:
-                            chunk.linked_job?.job_number ||
-                            chunk.detected_code ||
-                            prev.job_number,
-                          job_name:
-                            chunk.linked_job?.job_name ||
-                            chunk.job_name ||
-                            prev.job_name,
-                          is_certified_payroll:
-                            chunk.linked_job?.is_certified ??
-                            prev.is_certified_payroll,
-                          work_description:
-                            chunk.extracted_text || prev.work_description,
-                        }));
-                      }}
-                      className={`w-full text-left p-3 rounded-xl border transition ${
-                        isActive
-                          ? 'bg-blue-50 border-blue-400 ring-2 ring-blue-200'
-                          : 'bg-white border-slate-200 hover:border-blue-300'
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+          {queue.map((item, idx) => (
+            <div
+              key={item.id}
+              onClick={() => {
+                setCurrentIndex(idx);
+                setCurrentPageIndex(0);
+                setActiveSearchChunkId(null);
+              }}
+              className={`p-3 text-xs cursor-pointer flex justify-between items-center transition ${
+                idx === currentIndex
+                  ? 'bg-blue-50/70 border-l-4 border-blue-600 font-semibold'
+                  : 'hover:bg-slate-50'
+              }`}
+            >
+              <div className="truncate pr-2 flex-1">
+                <p className="truncate text-slate-800 text-xs font-medium">{item.file.name}</p>
+                <div className="flex items-center gap-2 mt-1">
+                  <span className="text-[10px] text-slate-500">
+                    {item.rankedChunks.length} Job(s) Identified
+                  </span>
+                  {item.docConfidence && (
+                    <span
+                      className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded ${
+                        item.docConfidence.confidence_level === 'High'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : item.docConfidence.confidence_level === 'Medium'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-rose-100 text-rose-800'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-bold text-blue-700">
-                          {chunk.detected_code || chunk.job_code || 'Detected Line'}
-                        </span>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            chunk.match_status === 'Auto-Approved'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {chunk.match_status} ({Math.round(chunk.confidence)}%)
-                        </span>
-                      </div>
-                      {chunk.linked_job ? (
-                        <div className="mt-1.5 p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <div className="text-xs font-bold text-slate-900">
-                              <span className="font-mono text-blue-700 mr-1.5">
-                                {chunk.linked_job.job_number}
-                              </span>
-                              <span>{chunk.linked_job.job_name}</span>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {chunk.linked_job.is_certified ? (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold">
-                                  🏛️ Certified Payroll
-                                </span>
-                              ) : (
-                                <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-semibold">
-                                  Standard Job
-                                </span>
-                              )}
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                                  chunk.linked_job.is_active === false
-                                    ? 'bg-slate-200 text-slate-600'
-                                    : 'bg-blue-100 text-blue-700'
-                                }`}
-                              >
-                                {chunk.linked_job.is_active === false ? 'Historical' : 'Active'}
-                              </span>
-                            </div>
-                          </div>
-                          {chunk.linked_job.address && (
-                            <div className="text-[11px] text-slate-600 truncate">
-                              📍 {chunk.linked_job.address}
-                            </div>
-                          )}
-                          {chunk.match_reason && (
-                            <div className="text-[10px] text-slate-500 font-medium">
-                              {chunk.match_reason}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        chunk.match_reason && (
-                          <div className="text-[10px] text-amber-700 mt-1 font-medium">
-                            {chunk.match_reason} (No CRM master job linked)
-                          </div>
-                        )
-                      )}
-                      {chunk.extracted_text && (
-                        <div className="text-[11px] text-slate-600 mt-1 line-clamp-2">
-                          {chunk.extracted_text}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showRawTextModal && scannedDoc && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[80vh] flex flex-col overflow-hidden">
-            <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between text-xs font-bold">
-              <span>Raw RapidOCR Extracted Text — {scannedDoc.file.name}</span>
-              <button
-                type="button"
-                onClick={() => setShowRawTextModal(false)}
-                className="text-slate-300 hover:text-white text-base leading-none"
+                      {item.docConfidence.overall_score}%
+                    </span>
+                  )}
+                </div>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0 ${
+                  item.status === 'approved'
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : item.status === 'ready'
+                    ? 'bg-blue-100 text-blue-700'
+                    : item.status === 'processing'
+                    ? 'bg-amber-100 text-amber-700 animate-pulse'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
               >
-                &times;
-              </button>
+                {item.status}
+              </span>
             </div>
-            <pre className="p-4 text-xs text-slate-800 overflow-auto whitespace-pre-wrap font-mono flex-1 bg-slate-50">
-              {scannedDoc.rawText || 'No raw text extracted.'}
-            </pre>
-          </div>
+          ))}
         </div>
-      )}
 
-      {showForm && (
-        <form
-          onSubmit={handleCreate}
-          className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm grid grid-cols-1 sm:grid-cols-3 gap-4"
-        >
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Invoice # *</label>
+        <div className="p-3 border-t border-slate-200 bg-slate-50">
+          <label className="w-full block text-center py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded text-xs font-bold cursor-pointer transition">
+            + Add More Files
             <input
-              required
-              value={form.invoice_number}
-              onChange={(e) => setForm({ ...form, invoice_number: e.target.value })}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              type="file"
+              multiple
+              accept="image/*,application/pdf,.txt,.csv"
+              onChange={handleFileUpload}
+              className="hidden"
             />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Contractor / Sub *
-            </label>
-            <input
-              required
-              value={form.contractor_name}
-              onChange={(e) => setForm({ ...form, contractor_name: e.target.value })}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Job Number</label>
-            <input
-              list="hr-active-jobs-list"
-              value={form.job_number}
-              onChange={(e) => {
-                const val = e.target.value;
-                const matched = jobs.find((j) => j.job_number === val);
-                setForm({
-                  ...form,
-                  job_number: val,
-                  job_name: matched?.job_name || form.job_name,
-                  is_certified_payroll:
-                    matched?.is_certified ?? form.is_certified_payroll,
-                });
-              }}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-              placeholder="e.g. 26-0341RB"
-            />
-            <datalist id="hr-active-jobs-list">
-              {jobs.map((j) => (
-                <option key={j.id} value={j.job_number}>
-                  {j.job_name}
-                </option>
-              ))}
-            </datalist>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Amount ($) *</label>
-            <input
-              required
-              type="number"
-              step="0.01"
-              value={form.amount}
-              onChange={(e) => setForm({ ...form, amount: e.target.value })}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Invoice Date</label>
-            <input
-              type="date"
-              value={form.invoice_date}
-              onChange={(e) => setForm({ ...form, invoice_date: e.target.value })}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-          </div>
-          <div className="flex items-center gap-2 pt-5">
-            <input
-              id="inv-cp-check"
-              type="checkbox"
-              checked={form.is_certified_payroll}
-              onChange={(e) =>
-                setForm({ ...form, is_certified_payroll: e.target.checked })
-              }
-              className="rounded border-slate-300"
-            />
-            <label htmlFor="inv-cp-check" className="text-sm font-medium text-slate-700">
-              Certified Payroll Job
-            </label>
-          </div>
-          <div className="sm:col-span-3">
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Work Description
-            </label>
-            <input
-              value={form.work_description}
-              onChange={(e) => setForm({ ...form, work_description: e.target.value })}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-          </div>
-          <div className="sm:col-span-3 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowForm(false)}
-              className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700"
-            >
-              Save Invoice
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Filter Bar */}
-      <div className="flex items-center gap-2">
-        {['all', 'pending', 'approved', 'rejected'].map((st) => (
-          <button
-            key={st}
-            type="button"
-            onClick={() => setStatusFilter(st)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize ${
-              statusFilter === st
-                ? 'bg-slate-900 text-white'
-                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            {st}
-          </button>
-        ))}
+          </label>
+        </div>
       </div>
 
-      {/* Invoices Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-4 py-3">Invoice #</th>
-                <th className="px-4 py-3">Contractor</th>
-                <th className="px-4 py-3">Job</th>
-                <th className="px-4 py-3 text-right">Amount</th>
-                <th className="px-4 py-3">CP</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
-                    Loading invoices...
-                  </td>
-                </tr>
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
-                    No subcontractor invoices found for this filter.
-                  </td>
-                </tr>
+      {/* 2. CENTER PANEL: FIXED & CENTERED DOCUMENT CANVAS VIEWER */}
+      <InvoiceDocumentCanvas
+        currentDoc={currentDoc}
+        currentPageIndex={currentPageIndex}
+        setCurrentPageIndex={setCurrentPageIndex}
+        zoomLevel={zoomLevel}
+        setZoomLevel={setZoomLevel}
+        activePageImage={activePageImage}
+        activeSearchChunkId={activeSearchChunkId}
+        setActiveSearchChunkId={setActiveSearchChunkId}
+        hoveredChunkId={hoveredChunkId}
+        setHoveredChunkId={setHoveredChunkId}
+        onOpenRawTextModal={() => setShowRawTextModal(true)}
+      />
+
+      {/* 3. RIGHT PANEL: RANKED JOB IDENTIFICATION & TYPABLE SEARCH BAR WORKSTATION */}
+      <div className="w-[580px] bg-white border-l border-slate-200 flex flex-col justify-between z-20 shrink-0 shadow-lg">
+        <div className="p-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center shadow-sm">
+          <div>
+            <h2 className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
+              Job Match Verification
+              <span className="text-[10px] font-normal text-slate-500">
+                Doc {currentIndex + 1} of {queue.length}
+              </span>
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Extracted information on Left &rarr; Linked database jobs on Right
+            </p>
+          </div>
+
+          {allChunksApproved && (
+            <span className="text-[11px] bg-emerald-100 text-emerald-800 font-bold px-2 py-1 rounded-full border border-emerald-200 flex items-center gap-1">
+              <span>âœ“</span> All Jobs Linked
+            </span>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {currentDoc?.docConfidence && (
+            <div
+              className={`p-3 rounded-xl border shadow-sm ${
+                currentDoc.docConfidence.confidence_level === 'High'
+                  ? 'bg-emerald-50/80 border-emerald-200'
+                  : currentDoc.docConfidence.confidence_level === 'Medium'
+                  ? 'bg-amber-50/80 border-amber-200'
+                  : 'bg-rose-50/80 border-rose-200'
+              }`}
+            >
+              <div className="flex justify-between items-center mb-1">
+                <span className="text-[11px] font-bold text-slate-800 uppercase tracking-wider">
+                  Overall Extraction Confidence
+                </span>
+                <span
+                  className={`text-[11px] font-extrabold px-2 py-0.5 rounded shadow-sm ${
+                    currentDoc.docConfidence.confidence_level === 'High'
+                      ? 'bg-emerald-600 text-white'
+                      : currentDoc.docConfidence.confidence_level === 'Medium'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-rose-600 text-white'
+                  }`}
+                >
+                  {currentDoc.docConfidence.overall_score}% ({currentDoc.docConfidence.confidence_level})
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-700 leading-snug">
+                {currentDoc.docConfidence.reasoning}
+              </p>
+            </div>
+          )}
+
+          {allChunksApproved && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 flex items-center justify-between text-xs text-emerald-800">
+              <div className="flex items-center gap-2">
+                <span className="text-base">ðŸŽ‰</span>
+                <span className="font-medium">
+                  All jobs are verified. No HR action needed! Click <strong>Approve &amp; Advance</strong> below.
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-between items-center border-b border-slate-200 pb-2 pt-1">
+            <div>
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                Ranked Information Chunks ({currentDoc?.rankedChunks?.length || 0})
+              </h3>
+              <p className="text-[10px] text-slate-400">
+                Top Priority = Job # (YY-####AA) | Second Priority = Name / Address
+              </p>
+            </div>
+
+            <button
+              onClick={handleAddChunk}
+              className="text-[11px] text-blue-600 hover:text-blue-800 font-bold bg-blue-50 hover:bg-blue-100 px-2 py-1 rounded transition border border-blue-200"
+            >
+              + Add Job Chunk
+            </button>
+          </div>
+
+          {!currentDoc?.rankedChunks || currentDoc.rankedChunks.length === 0 ? (
+            <div className="p-8 border-2 border-dashed border-slate-200 rounded-xl text-center text-xs text-slate-400">
+              {currentDoc?.status === 'processing' ? (
+                <div className="flex flex-col items-center gap-2">
+                  <span className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></span>
+                  <span>Vision OCR is analyzing text and ranking jobs...</span>
+                </div>
               ) : (
-                filtered.map((inv) => (
-                  <tr key={inv.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-mono font-semibold text-slate-900">
-                      {inv.invoice_number}
-                    </td>
-                    <td className="px-4 py-3 text-slate-700">{inv.contractor_name}</td>
-                    <td className="px-4 py-3">
-                      {inv.job_id ? (
-                        <Link
-                          href={`/jobs/${inv.job_id}`}
-                          className="text-blue-600 hover:underline font-medium"
+                <div>
+                  <p className="text-slate-600 font-medium mb-1">No jobs automatically detected.</p>
+                  <p className="text-[11px] text-slate-400 mb-3">
+                    Extraneous text was filtered out. You can add a job manually using the typable search box.
+                  </p>
+                  <button
+                    onClick={handleAddChunk}
+                    className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded text-xs font-bold transition shadow"
+                  >
+                    + Add Job Chunk Manually
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {currentDoc.rankedChunks.map((chunk, index) => {
+                const isTopPriority = chunk.priority.includes('Top Priority');
+                const isAutoApproved = chunk.match_status === 'Auto-Approved';
+                const isManual = chunk.is_manual || chunk.match_status === 'Manual Link';
+                const isNeedsReview = chunk.match_status === 'Needs Review';
+                const isUnmatched = !chunk.linked_job || chunk.match_status === 'Unmatched';
+                const isHovered = hoveredChunkId === chunk.id;
+                const isDropdownOpen = activeSearchChunkId === chunk.id;
+
+                return (
+                  <div
+                    key={chunk.id}
+                    id={`chunk-card-${chunk.id}`}
+                    onMouseEnter={() => {
+                      setHoveredChunkId(chunk.id);
+                      if (chunk.page_index !== undefined && chunk.page_index !== currentPageIndex) {
+                        setCurrentPageIndex(chunk.page_index);
+                      }
+                    }}
+                    onMouseLeave={() => setHoveredChunkId(null)}
+                    onClick={() => {
+                      if (chunk.page_index !== undefined && chunk.page_index !== currentPageIndex) {
+                        setCurrentPageIndex(chunk.page_index);
+                      }
+                    }}
+                    className={`rounded-xl border shadow-sm transition-all duration-150 p-3.5 relative ${
+                      isDropdownOpen || isHovered
+                        ? 'bg-blue-50/50 border-blue-500 ring-2 ring-blue-300'
+                        : isAutoApproved
+                        ? 'bg-white border-slate-200 hover:border-slate-300'
+                        : isUnmatched
+                        ? 'bg-amber-50/40 border-amber-200'
+                        : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-2.5">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                            isTopPriority
+                              ? 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+                              : 'bg-amber-100 text-amber-800 border border-amber-200'
+                          }`}
                         >
-                          {inv.job_number || 'View Job'}
-                        </Link>
-                      ) : (
-                        <span className="text-slate-600">{inv.job_number || 'Unassigned'}</span>
-                      )}
-                      {inv.job_name && (
-                        <div className="text-xs text-slate-500 truncate max-w-[200px]">
-                          {inv.job_name}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right font-semibold text-slate-900">
-                      ${Number(inv.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                    </td>
-                    <td className="px-4 py-3">
-                      {inv.is_certified_payroll ? (
-                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-                          CP
+                          <span>{isTopPriority ? 'â­' : 'ðŸ“'}</span>
+                          <span>{chunk.priority}</span>
                         </span>
-                      ) : (
-                        <span className="text-xs text-slate-400">Std</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-semibold capitalize ${
-                          inv.status === 'approved'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : inv.status === 'rejected'
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-amber-100 text-amber-800'
+                        <span className="text-[10px] font-bold text-slate-400 font-mono">
+                          Rank #{index + 1}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded shadow-xs ${
+                            isManual
+                              ? 'bg-purple-100 text-purple-700 border border-purple-200'
+                              : isAutoApproved
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : isNeedsReview
+                              ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                              : 'bg-rose-100 text-rose-800 border border-rose-200'
+                          }`}
+                        >
+                          {isManual
+                            ? 'HR Selected'
+                            : isAutoApproved
+                            ? 'Auto-Approved (100%)'
+                            : isNeedsReview
+                            ? `${chunk.confidence}% Match`
+                            : 'âš ï¸ Unmatched'}
+                        </span>
+
+                        <button
+                          onClick={() => handleDeleteChunk(chunk.id)}
+                          className="text-slate-400 hover:text-rose-600 rounded px-1.5 py-0.5 text-xs font-bold transition"
+                          title="Delete this chunk"
+                        >
+                          &times;
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 items-start">
+                      {/* LEFT COLUMN: Typable Box as Search Bar */}
+                      <div className="relative">
+                        <label className="block text-[10px] font-extrabold uppercase tracking-wide text-slate-600 mb-1">
+                          Extracted Text (Typable Search Bar):
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="text"
+                            value={chunk.extracted_text}
+                            onChange={(e) => handleTypableBoxChange(chunk.id, e.target.value)}
+                            onFocus={() => {
+                              setActiveSearchChunkId(chunk.id);
+                              setSearchQuery(chunk.extracted_text);
+                            }}
+                            placeholder="Edit text or search job # / name..."
+                            className={`w-full text-xs font-mono font-medium p-2 pr-7 border rounded-lg shadow-inner transition focus:outline-none ${
+                              isDropdownOpen
+                                ? 'border-blue-500 ring-2 ring-blue-100 bg-white'
+                                : 'border-slate-300 bg-white hover:border-slate-400'
+                            }`}
+                          />
+                          <span className="absolute right-2 top-2 text-slate-400 text-xs pointer-events-none">
+                            ðŸ”
+                          </span>
+                        </div>
+
+                        {/* Dropdown Search Results */}
+                        {isDropdownOpen && (
+                          <div
+                            className="absolute z-50 left-0 right-0 mt-1 max-h-56 overflow-y-auto bg-white border border-slate-300 rounded-lg shadow-2xl divide-y divide-slate-100"
+                            onMouseDown={(e) => e.preventDefault()}
+                          >
+                            <div className="p-1.5 bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider flex justify-between">
+                              <span>Database Matches</span>
+                              <span>{searchResults.length} Results</span>
+                            </div>
+                            {searchResults.length === 0 ? (
+                              <div className="p-3 text-xs text-slate-400 text-center">
+                                No master jobs found matching &ldquo;{searchQuery}&rdquo;
+                              </div>
+                            ) : (
+                              searchResults.map((job) => (
+                                <div
+                                  key={job.id}
+                                  onClick={() => handleSelectJobForChunk(chunk.id, job)}
+                                  className="p-2 hover:bg-blue-50 cursor-pointer transition text-xs flex flex-col gap-0.5"
+                                >
+                                  <div className="flex items-center justify-between">
+                                    <span className="font-mono font-extrabold text-blue-700 bg-blue-50 px-1 py-0.5 rounded">
+                                      {job.job_number}
+                                    </span>
+                                    {job.is_certified && (
+                                      <span className="text-[9px] bg-purple-100 text-purple-700 font-bold px-1.5 py-0.5 rounded">
+                                        Certified Payroll
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="font-semibold text-slate-800 truncate">{job.job_name}</p>
+                                  {job.address && (
+                                    <p className="text-[10px] text-slate-500 truncate">
+                                      ðŸ“ {job.address}
+                                    </p>
+                                  )}
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        )}
+
+                        <p className="text-[9px] text-slate-400 mt-1">
+                          Type to correct OCR or search database jobs simultaneously.
+                        </p>
+                      </div>
+
+                      {/* RIGHT COLUMN: Linked Database Job Card */}
+                      <div
+                        className={`rounded-lg p-2.5 border transition ${
+                          chunk.linked_job ? 'bg-slate-50 border-slate-200' : 'bg-amber-50/60 border-amber-200'
                         }`}
                       >
-                        {inv.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right space-x-2">
-                      {inv.status === 'pending' && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => updateStatus(inv.id, 'approved')}
-                            className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
-                          >
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateStatus(inv.id, 'rejected')}
-                            className="px-2.5 py-1 rounded bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
-                          >
-                            Reject
-                          </button>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                        <div className="flex items-center justify-between mb-1 pb-1 border-b border-slate-200">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wide text-slate-600">
+                            Linked Master Job:
+                          </span>
+                          {chunk.linked_job && (
+                            <span className="text-[9px] text-emerald-600 font-bold flex items-center gap-0.5">
+                              âœ“ Linked
+                            </span>
+                          )}
+                        </div>
+
+                        {chunk.linked_job ? (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span className="font-mono text-xs font-black text-blue-900 bg-blue-100 px-1.5 py-0.5 rounded">
+                                {chunk.linked_job.job_number}
+                              </span>
+                              {chunk.linked_job.is_certified ? (
+                                <span className="text-[9px] bg-purple-100 text-purple-700 font-bold px-1.5 py-0.5 rounded border border-purple-200">
+                                  Certified
+                                </span>
+                              ) : (
+                                <span className="text-[9px] bg-slate-200 text-slate-600 font-medium px-1.5 py-0.5 rounded">
+                                  Standard
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs font-bold text-slate-800 line-clamp-1 leading-tight">
+                              {chunk.linked_job.job_name}
+                            </p>
+                            {chunk.linked_job.address && (
+                              <p className="text-[10px] text-slate-500 line-clamp-1">
+                                ðŸ“ {chunk.linked_job.address}
+                              </p>
+                            )}
+                            <div className="pt-1.5 mt-1 border-t border-slate-200/80 flex items-center justify-between text-[10px]">
+                              <span className="text-slate-500 italic truncate max-w-[140px]">
+                                {chunk.match_reason}
+                              </span>
+                              <button
+                                onClick={() => handleUnlinkJob(chunk.id)}
+                                className="text-rose-600 hover:text-rose-800 font-semibold"
+                              >
+                                Unlink
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="p-2 text-center">
+                            <p className="text-[11px] font-bold text-amber-800">No Job Linked</p>
+                            <p className="text-[10px] text-amber-700 mt-0.5 leading-snug">
+                              Use the typable box on the left like a search bar to select the correct job.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
+
+        {/* Sticky Bottom Actions */}
+        <div className="p-4 border-t border-slate-200 bg-white flex gap-3 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
+          <button
+            disabled={currentIndex === 0}
+            onClick={() => {
+              setCurrentIndex(currentIndex - 1);
+              setCurrentPageIndex(0);
+              setActiveSearchChunkId(null);
+            }}
+            className="px-4 py-2 border border-slate-300 rounded-lg text-xs font-bold text-slate-600 disabled:opacity-40 hover:bg-slate-50 transition"
+          >
+            &larr; Previous
+          </button>
+
+          {sessionJobs.length > 0 && (
+            <button
+              onClick={() => setCurrentStep('session_jobs')}
+              className="px-3.5 py-2 bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
+              title="View all session jobs and certified payroll review"
+            >
+              <span>Session Jobs</span>
+              <span className="bg-blue-600 text-white text-[10px] px-1.5 py-0.2 rounded-full font-mono">
+                {sessionJobs.length}
+              </span>
+            </button>
+          )}
+
+          <button
+            disabled={!currentDoc || currentDoc.status === 'processing'}
+            onClick={approveAndAdvance}
+            className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-2 rounded-lg shadow transition disabled:opacity-50 flex items-center justify-center gap-1.5"
+          >
+            <span>
+              {currentIndex === queue.length - 1
+                ? 'Approve & View Session Jobs'
+                : 'Approve & Advance'}
+            </span>
+            <span>&rarr;</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Raw Text Modal */}
+      {showRawTextModal && currentDoc?.rawText && (
+        <div className="fixed inset-0 z-[999] bg-black/70 flex items-center justify-center p-4" onClick={() => setShowRawTextModal(false)}>
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="p-4 border-b border-slate-200 flex justify-between items-center">
+              <h3 className="text-sm font-bold text-slate-800">OCR Extracted Text â€” {currentDoc.file.name}</h3>
+              <button onClick={() => setShowRawTextModal(false)} className="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4">
+              <pre className="text-xs text-slate-700 whitespace-pre-wrap font-mono leading-relaxed">{currentDoc.rawText}</pre>
+            </div>
+          </div>
+        </div>
+      )}
       </div>
     </div>
   );

@@ -2,6 +2,27 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireApiAuth } from '@/lib/auth/rbac';
 import { getHrDbClient } from '@/lib/hr/db';
 
+export interface SubcontractorInvoice {
+  id: string;
+  contractor_name: string;
+  invoice_number: string;
+  job_number: string;
+  job_name?: string | null;
+  work_description?: string | null;
+  amount: number;
+  status: 'pending' | 'approved' | 'denied' | 'paid' | string;
+  file_name: string;
+  file_url: string;
+  is_certified_payroll?: boolean | null;
+  notes?: string | null;
+  uploaded_at: string;
+  uploaded_by?: string;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  rejection_reason?: string | null;
+  created_at?: string;
+}
+
 export async function GET(req: NextRequest) {
   const { ctx, errorResponse } = await requireApiAuth(['hr', 'admin', 'accounting', 'pm']);
   if (errorResponse || !ctx) return errorResponse!;

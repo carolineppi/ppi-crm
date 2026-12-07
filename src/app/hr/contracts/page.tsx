@@ -1,5 +1,5 @@
-import ContractIntakeView from '@/components/hr/ContractIntakeView';
+import PayrollWorkspaceView from '@/components/hr/PayrollWorkspaceView';
 
-export default function HrContractsPage() {
-  return <ContractIntakeView />;
+export default function Page() {
+  return <PayrollWorkspaceView initialTool="contract_intake" />;
 }

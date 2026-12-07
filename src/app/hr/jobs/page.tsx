@@ -1,5 +1,5 @@
-import MasterJobsDirectoryView from '@/components/hr/MasterJobsDirectoryView';
+import PayrollWorkspaceView from '@/components/hr/PayrollWorkspaceView';
 
-export default function HrJobsPage() {
-  return <MasterJobsDirectoryView />;
+export default function Page() {
+  return <PayrollWorkspaceView initialTool="master_directory" />;
 }

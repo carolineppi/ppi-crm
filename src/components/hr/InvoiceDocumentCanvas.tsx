@@ -1,54 +1,7 @@
 'use client';
 
 import React from 'react';
-
-export interface OcrMasterJob {
-  id: string;
-  job_number: string;
-  job_name: string;
-  address?: string;
-  is_certified?: boolean | null;
-  is_active?: boolean | null;
-}
-
-export interface RankedChunk {
-  id: string;
-  extracted_text: string;
-  priority: string;
-  priority_rank: number;
-  priority_score: number;
-  confidence: number;
-  match_status: string;
-  match_reason: string;
-  detected_code?: string;
-  job_code?: string;
-  job_name?: string;
-  page_index?: number;
-  linked_job: OcrMasterJob | null;
-  is_manual?: boolean;
-  bbox?: [number, number, number, number] | null;
-  saved_invoice_id?: string;
-}
-
-export interface DocumentConfidence {
-  overall_score: number;
-  confidence_level: 'High' | 'Medium' | 'Low';
-  reasoning: string;
-  unmatched_job_codes?: string[];
-  unlinked_labor_lines?: string[];
-}
-
-export interface DocQueueItem {
-  id: string;
-  file: File;
-  previewUrl: string;
-  pages: string[];
-  isPdf: boolean;
-  status: 'pending' | 'processing' | 'ready' | 'approved';
-  rawText: string;
-  rankedChunks: RankedChunk[];
-  docConfidence?: DocumentConfidence;
-}
+import { DocQueueItem, RankedChunk } from '@/app/hr/page';
 
 interface InvoiceDocumentCanvasProps {
   currentDoc?: DocQueueItem;
@@ -106,7 +59,6 @@ export default function InvoiceDocumentCanvas({
 
           {currentDoc?.rawText && (
             <button
-              type="button"
               onClick={onOpenRawTextModal}
               className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 rounded text-[11px] font-medium transition"
             >
@@ -116,7 +68,6 @@ export default function InvoiceDocumentCanvas({
 
           <div className="flex items-center gap-1 bg-slate-800 rounded px-2 py-0.5">
             <button
-              type="button"
               onClick={() => setZoomLevel((z) => Math.max(0.6, z - 0.15))}
               className="hover:text-white px-1.5 font-bold"
               title="Zoom Out"
@@ -127,7 +78,6 @@ export default function InvoiceDocumentCanvas({
               {Math.round(zoomLevel * 100)}%
             </span>
             <button
-              type="button"
               onClick={() => setZoomLevel((z) => Math.min(2, z + 0.15))}
               className="hover:text-white px-1.5 font-bold"
               title="Zoom In"
@@ -135,7 +85,6 @@ export default function InvoiceDocumentCanvas({
               +
             </button>
             <button
-              type="button"
               onClick={() => setZoomLevel(1)}
               className="text-[10px] text-blue-400 hover:text-blue-300 ml-1"
             >
@@ -240,7 +189,7 @@ export default function InvoiceDocumentCanvas({
             </div>
           ) : (
             <div className="w-96 h-96 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
-              <span className="text-3xl">📄</span>
+              <span className="text-3xl">ðŸ“„</span>
               <span>Loading document preview...</span>
             </div>
           )}
@@ -252,7 +201,6 @@ export default function InvoiceDocumentCanvas({
         {currentDoc?.pages && currentDoc.pages.length > 1 ? (
           <div className="bg-slate-800/95 backdrop-blur border border-slate-700 text-white px-4 py-1.5 rounded-full flex items-center gap-4 text-xs shadow-xl">
             <button
-              type="button"
               disabled={currentPageIndex === 0}
               onClick={() => setCurrentPageIndex((prev) => prev - 1)}
               className="hover:text-blue-400 disabled:opacity-40 font-bold transition flex items-center gap-1"
@@ -263,7 +211,6 @@ export default function InvoiceDocumentCanvas({
               Page {currentPageIndex + 1} of {currentDoc.pages.length}
             </span>
             <button
-              type="button"
               disabled={currentPageIndex === currentDoc.pages.length - 1}
               onClick={() => setCurrentPageIndex((prev) => prev + 1)}
               className="hover:text-blue-400 disabled:opacity-40 font-bold transition flex items-center gap-1"

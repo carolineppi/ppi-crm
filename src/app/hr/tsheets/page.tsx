@@ -1,5 +1,5 @@
-import TSheetsSyncView from '@/components/hr/TSheetsSyncView';
+import PayrollWorkspaceView from '@/components/hr/PayrollWorkspaceView';
 
-export default function HrTSheetsPage() {
-  return <TSheetsSyncView />;
+export default function Page() {
+  return <PayrollWorkspaceView initialTool="tsheets_sync" />;
 }

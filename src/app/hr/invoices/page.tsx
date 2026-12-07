@@ -1,5 +1,5 @@
-import InvoiceReviewView from '@/components/hr/InvoiceReviewView';
+import PayrollWorkspaceView from '@/components/hr/PayrollWorkspaceView';
 
-export default function HrInvoicesPage() {
-  return <InvoiceReviewView />;
+export default function Page() {
+  return <PayrollWorkspaceView initialTool="invoices" />;
 }
