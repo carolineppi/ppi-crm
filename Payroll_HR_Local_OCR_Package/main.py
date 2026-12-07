@@ -168,11 +168,13 @@ def canonicalize_job_number(raw_str: str) -> str:
 def normalize_job_record(job: dict) -> dict:
     job_id = str(job.get("id") or "")
     num = str(job.get("job_number") or job.get("number") or job.get("job_code") or job.get("code") or "").strip()
-    name = str(job.get("job_name") or job.get("name") or job.get("Job Name") or job.get("title") or "").strip()
-    addr = str(job.get("address") or job.get("full_job_address") or job.get("Job Address") or "").strip()
-    county = str(job.get("county") or "").strip()
-    state = str(job.get("state") or "").strip()
-    zip_code = str(job.get("zip_code") or "").strip()
+    name = str(job.get("job_name") or job.get("project_name") or job.get("name") or job.get("Job Name") or job.get("title") or "").strip()
+    addr_parts = [job.get("address_street"), job.get("address_city"), job.get("address_state"), job.get("address_zip")]
+    fallback_addr = ", ".join([str(p).strip() for p in addr_parts if p and str(p).strip()])
+    addr = str(job.get("address") or job.get("full_job_address") or job.get("Job Address") or fallback_addr or "").strip()
+    county = str(job.get("county") or job.get("address_county") or "").strip()
+    state = str(job.get("state") or job.get("address_state") or "").strip()
+    zip_code = str(job.get("zip_code") or job.get("address_zip") or "").strip()
     is_cert = bool(job.get("is_certified")) if job.get("is_certified") is not None else False
     is_act = bool(job.get("is_active")) if job.get("is_active") is not None else True
     return {
@@ -201,7 +203,7 @@ def get_master_jobs(force_reload: bool = False) -> list[dict]:
         while True:
             res = (
                 supabase.table("jobs")
-                .select("id,job_number,job_name,address,county,state,zip_code,is_certified,is_active")
+                .select("id,job_number,job_name,project_name,address,address_street,address_city,address_state,address_zip,county,state,zip_code,is_certified,is_active")
                 .range(start, start + page_size - 1)
                 .execute()
             )
@@ -3375,9 +3377,38 @@ async def scan_contract_document(file: UploadFile = File(...)):
         
         extracted_pages = []
         page_images = [] # base64 data URLs for UI rendering
+        ocr_lines_by_page = {} # page_index -> list of (text, [x0, y0, x1, y1])
         full_text = ""
         pdf_doc = None
         
+        def run_ocr_with_boxes(pil_img: Image.Image) -> tuple[str, list]:
+            if not RAPID_OCR:
+                return "", []
+            iw, ih = float(pil_img.width) or 1.0, float(pil_img.height) or 1.0
+            ocr_res, _ = RAPID_OCR(np.array(pil_img))
+            if not ocr_res:
+                return "", []
+            lines_txt = []
+            boxes = []
+            for item in ocr_res:
+                pts, txt = item[0], str(item[1] or "").strip()
+                if not txt:
+                    continue
+                lines_txt.append(txt)
+                try:
+                    xs = [float(p[0]) for p in pts]
+                    ys = [float(p[1]) for p in pts]
+                    bbox = [
+                        max(0.0, min(1.0, round(min(xs) / iw, 4))),
+                        max(0.0, min(1.0, round(min(ys) / ih, 4))),
+                        max(0.0, min(1.0, round(max(xs) / iw, 4))),
+                        max(0.0, min(1.0, round(max(ys) / ih, 4))),
+                    ]
+                    boxes.append((txt, bbox))
+                except Exception:
+                    pass
+            return "\n".join(lines_txt), boxes
+
         if filename.lower().endswith(".pdf") or content.startswith(b"%PDF"):
             pdf_doc = fitz.open(stream=content, filetype="pdf")
             for p_idx in range(len(pdf_doc)):
@@ -3387,11 +3418,13 @@ async def scan_contract_document(file: UploadFile = File(...)):
                 b64 = encode_pil_to_base64(img, max_dim=1400)
                 page_images.append(f"data:image/jpeg;base64,{b64}")
 
-                page_text = page.get_text()
-                if not page_text.strip() and RAPID_OCR:
-                    ocr_res, _ = RAPID_OCR(np.array(img))
-                    if ocr_res:
-                        page_text = "\n".join([line[1] for line in ocr_res])
+                page_text = page.get_text() or ""
+                if len(page_text.strip()) < 40 and RAPID_OCR:
+                    ocr_txt, ocr_boxes = run_ocr_with_boxes(img)
+                    if ocr_txt.strip():
+                        page_text = ocr_txt
+                    if ocr_boxes:
+                        ocr_lines_by_page[p_idx] = ocr_boxes
                 extracted_pages.append({"page": p_idx + 1, "text": page_text})
                 full_text += f"\n--- PAGE {p_idx + 1} ---\n" + page_text
         else:
@@ -3400,17 +3433,14 @@ async def scan_contract_document(file: UploadFile = File(...)):
             b64 = encode_pil_to_base64(img, max_dim=1400)
             page_images.append(f"data:image/jpeg;base64,{b64}")
             
-            page_text = ""
-            if RAPID_OCR:
-                ocr_res, _ = RAPID_OCR(np.array(img))
-                if ocr_res:
-                    page_text = "\n".join([line[1] for line in ocr_res])
+            page_text, ocr_boxes = run_ocr_with_boxes(img)
+            if ocr_boxes:
+                ocr_lines_by_page[0] = ocr_boxes
             extracted_pages.append({"page": 1, "text": page_text})
             full_text = page_text
 
         # Bounding box & snippet locator
-        # Searches the PDF pages for exact phrases or terms matching a pattern,
-        # and returns normalized [x0, y0, x1, y1] coordinates on a specific page.
+        # Searches PDF text layer first, then falls back to RapidOCR line bounding boxes
         def find_clause_locations(pattern: str, search_terms: List[str] = None, max_results: int = 3):
             locations = []
             seen_texts = set()
@@ -3423,16 +3453,15 @@ async def scan_contract_document(file: UploadFile = File(...)):
                 snip = full_text[start:end].replace("\n", " ").strip()
                 snippets.append(f"...{snip}...")
 
-            # 2. If PDF doc available, locate spatial bounding boxes
-            if pdf_doc:
-                terms_to_try = search_terms or []
-                # Also try the regex matched words if search_terms not explicitly given
-                if not terms_to_try:
-                    for m in list(re.finditer(pattern, full_text, flags=re.IGNORECASE))[:max_results]:
-                        matched_str = m.group(0).strip()
-                        if len(matched_str) >= 4:
-                            terms_to_try.append(matched_str)
+            terms_to_try = list(search_terms or [])
+            if not terms_to_try:
+                for m in list(re.finditer(pattern, full_text, flags=re.IGNORECASE))[:max_results]:
+                    matched_str = m.group(0).strip()
+                    if len(matched_str) >= 3:
+                        terms_to_try.append(matched_str)
 
+            # 2. If PDF doc available, locate spatial bounding boxes in digital text layer
+            if pdf_doc:
                 for p_idx in range(len(pdf_doc)):
                     page = pdf_doc[p_idx]
                     pw = float(page.rect.width) or 1.0
@@ -3462,6 +3491,36 @@ async def scan_contract_document(file: UploadFile = File(...)):
                                 break
                         if len(locations) >= max_results:
                             break
+                    if len(locations) >= max_results:
+                        break
+
+            # 3. Fallback to RapidOCR bounding boxes for scanned PDFs and image uploads
+            if len(locations) < max_results and ocr_lines_by_page:
+                for p_idx in sorted(ocr_lines_by_page.keys()):
+                    for ocr_txt, bbox in ocr_lines_by_page[p_idx]:
+                        matched_ocr = False
+                        for term in terms_to_try:
+                            clean_term = term.strip().lower()
+                            if len(clean_term) >= 3 and clean_term in ocr_txt.lower():
+                                matched_ocr = True
+                                break
+                        if not matched_ocr and pattern:
+                            try:
+                                if re.search(pattern, ocr_txt, flags=re.IGNORECASE):
+                                    matched_ocr = True
+                            except Exception:
+                                pass
+                        if matched_ocr:
+                            key = f"{p_idx}_{bbox[0]}_{bbox[1]}"
+                            if key not in seen_texts:
+                                seen_texts.add(key)
+                                locations.append({
+                                    "page_index": p_idx,
+                                    "bbox": bbox,
+                                    "text": ocr_txt[:80]
+                                })
+                            if len(locations) >= max_results:
+                                break
                     if len(locations) >= max_results:
                         break
 
@@ -3926,7 +3985,8 @@ async def scan_contract_document(file: UploadFile = File(...)):
 
             # Prevailing wage
             "prevailing_wage_clauses": cp_matched,
-            "preview_text": full_text[:1200]
+            "preview_text": full_text[:1200],
+            "raw_text": full_text
         }
     except Exception as e:
         traceback.print_exc()

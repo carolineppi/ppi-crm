@@ -23,6 +23,7 @@ export default function ContractIntakeView() {
   const [contractZoomLevel, setContractZoomLevel] = useState<number>(1);
   const [activeHighlightId, setActiveHighlightId] = useState<string | null>(null);
   const [hoveredHighlightId, setHoveredHighlightId] = useState<string | null>(null);
+  const [showRawTextModal, setShowRawTextModal] = useState(false);
 
   const [intakeJobNumber, setIntakeJobNumber] = useState('');
   const [intakeJobName, setIntakeJobName] = useState('');
@@ -302,6 +303,15 @@ export default function ContractIntakeView() {
 
               {/* Highlights Indicator & Zoom Controls */}
               <div className="flex items-center gap-2">
+                {(contractScanResult.raw_text || contractScanResult.preview_text) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowRawTextModal(true)}
+                    className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 rounded text-[11px] font-medium border border-slate-700 transition"
+                  >
+                    View OCR Text
+                  </button>
+                )}
                 <span className="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 px-2 py-0.5 rounded-full hidden sm:flex items-center gap-1 font-mono">
                   <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span>
                   <span>Interactive Highlights Active</span>
@@ -461,6 +471,66 @@ export default function ContractIntakeView() {
                             category: 'Price',
                             bbox: loc.bbox,
                             color: 'emerald',
+                          });
+                        }
+                      });
+
+                      (contractScanResult.job_number_locations || []).forEach((loc: any) => {
+                        if (
+                          loc.page_index === contractCurrentPageIndex &&
+                          loc.bbox?.length === 4
+                        ) {
+                          itemsOnPage.push({
+                            id: 'detected_job_number',
+                            label: `Job #: ${contractScanResult.detected_job_number || loc.text || 'Detected'}`,
+                            category: 'Job Number',
+                            bbox: loc.bbox,
+                            color: 'blue',
+                          });
+                        }
+                      });
+
+                      (contractScanResult.gc_locations || []).forEach((loc: any) => {
+                        if (
+                          loc.page_index === contractCurrentPageIndex &&
+                          loc.bbox?.length === 4
+                        ) {
+                          itemsOnPage.push({
+                            id: 'detected_gc',
+                            label: `GC: ${contractScanResult.detected_general_contractor || loc.text || 'Detected'}`,
+                            category: 'General Contractor',
+                            bbox: loc.bbox,
+                            color: 'blue',
+                          });
+                        }
+                      });
+
+                      (contractScanResult.scope_locations || []).forEach((loc: any) => {
+                        if (
+                          loc.page_index === contractCurrentPageIndex &&
+                          loc.bbox?.length === 4
+                        ) {
+                          itemsOnPage.push({
+                            id: 'scope_summary',
+                            label: 'Scope of Work',
+                            category: 'Scope',
+                            bbox: loc.bbox,
+                            color: 'emerald',
+                          });
+                        }
+                      });
+
+                      (contractScanResult.working_hours_locations || []).forEach((loc: any) => {
+                        if (
+                          loc.page_index === contractCurrentPageIndex &&
+                          loc.bbox?.length === 4
+                        ) {
+                          itemsOnPage.push({
+                            id: 'working_hours',
+                            label: 'Working Hours',
+                            category: 'Operations',
+                            bbox: loc.bbox,
+                            color: 'amber',
                           });
                         }
                       });
@@ -852,6 +922,31 @@ export default function ContractIntakeView() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {showRawTextModal && contractScanResult && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+          <div className="bg-slate-900 rounded-2xl border border-slate-700 shadow-2xl max-w-3xl w-full max-h-[80vh] flex flex-col overflow-hidden text-white">
+            <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 flex items-center justify-between text-xs font-bold">
+              <span>
+                RapidOCR Extracted Contract Text —{' '}
+                {contractScanResult.filename || contractFile?.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowRawTextModal(false)}
+                className="text-slate-400 hover:text-white text-base leading-none"
+              >
+                &times;
+              </button>
+            </div>
+            <pre className="p-4 text-xs text-slate-200 overflow-auto whitespace-pre-wrap font-mono flex-1 bg-slate-900">
+              {contractScanResult.raw_text ||
+                contractScanResult.preview_text ||
+                'No text extracted from this document.'}
+            </pre>
           </div>
         </div>
       )}
