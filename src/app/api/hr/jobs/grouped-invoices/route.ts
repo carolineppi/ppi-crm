@@ -38,8 +38,16 @@ export async function GET() {
       ...mapped,
       invoices: [],
       total_invoiced: 0,
+      total_invoice_amount: 0,
+      total_calculated_gross: 0,
       pending_count: 0,
       approved_count: 0,
+      pending_invoices_count: 0,
+      approved_invoices_count: 0,
+      uncalculated_invoices_count: 0,
+      compliance_status: 'pending',
+      next_report_number: 1,
+      logged_report_number: null,
     });
     if (mapped.job_number) {
       jobByNumber.set(mapped.job_number.toUpperCase(), mapped.id);
@@ -54,10 +62,30 @@ export async function GET() {
 
     if (targetId && jobMap.has(targetId)) {
       const grp = jobMap.get(targetId);
-      grp.invoices.push(inv);
-      grp.total_invoiced += Number(inv.amount || 0);
-      if (inv.status === 'pending') grp.pending_count += 1;
-      if (inv.status === 'approved') grp.approved_count += 1;
+      const amt = Number(inv.amount || 0);
+      const calcGross = Number(inv.calculated_gross_pay || 0);
+      const normalizedInv = {
+        ...inv,
+        amount: amt,
+        calculated_gross_pay: calcGross,
+        piece_rate_balance: Number(inv.piece_rate_balance || 0),
+        is_calculated: Boolean(inv.is_calculated || calcGross > 0),
+      };
+      grp.invoices.push(normalizedInv);
+      grp.total_invoiced += amt;
+      grp.total_invoice_amount += amt;
+      grp.total_calculated_gross += calcGross;
+      if (inv.status === 'pending') {
+        grp.pending_count += 1;
+        grp.pending_invoices_count += 1;
+      }
+      if (inv.status === 'approved') {
+        grp.approved_count += 1;
+        grp.approved_invoices_count += 1;
+        if (!normalizedInv.is_calculated) {
+          grp.uncalculated_invoices_count += 1;
+        }
+      }
     } else {
       unassignedInvoices.push(inv);
     }

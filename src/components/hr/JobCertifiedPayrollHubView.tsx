@@ -559,7 +559,7 @@ export default function JobCertifiedPayrollHubView({
                     {/* Invoices & Status Summary Pill */}
                     <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px]">
                       <span className="text-slate-600 font-mono font-semibold">
-                        {job.invoices.length} inv &bull; ${job.total_invoice_amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                        {job.invoices.length} inv &bull; ${Number(job.total_invoice_amount || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                       </span>
 
                       {/* Calculation & Filing Status Badge */}
@@ -681,7 +681,7 @@ export default function JobCertifiedPayrollHubView({
                           Approved Total
                         </span>
                         <span className="text-sm font-mono font-black text-slate-800">
-                          ${selectedJob.total_invoice_amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                          ${Number(selectedJob.total_invoice_amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                         </span>
                       </div>
                       <div className="h-6 w-px bg-slate-300"></div>
@@ -690,7 +690,7 @@ export default function JobCertifiedPayrollHubView({
                           Calculated Wages
                         </span>
                         <span className="text-sm font-mono font-black text-emerald-600">
-                          ${selectedJob.total_calculated_gross.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                          ${Number(selectedJob.total_calculated_gross || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                         </span>
                       </div>
                     </div>
@@ -717,7 +717,7 @@ export default function JobCertifiedPayrollHubView({
                           All {selectedJob.approved_invoices_count} subcontractor invoice(s) have been calculated.
                         </p>
                         <p className="text-[11px] text-emerald-800 mt-0.5">
-                          Total gross certified wages of ${selectedJob.total_calculated_gross.toLocaleString('en-US', { minimumFractionDigits: 2 })} are ready to populate on the official form.
+                          Total gross certified wages of ${Number(selectedJob.total_calculated_gross || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} are ready to populate on the official form.
                         </p>
                       </div>
                     </div>
@@ -776,7 +776,7 @@ export default function JobCertifiedPayrollHubView({
                                 Invoice Amount
                               </span>
                               <span className="text-base font-mono font-black text-slate-900">
-                                ${inv.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                ${Number(inv.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                               </span>
                             </div>
                           </div>
@@ -801,10 +801,10 @@ export default function JobCertifiedPayrollHubView({
                                 <span className="text-emerald-700 font-bold flex items-center gap-1.5 text-xs">
                                   <i className="fa-solid fa-circle-check text-emerald-600"></i>
                                   <span>Pay Calculated:</span>
-                                  <strong className="font-mono text-emerald-800">${inv.calculated_gross_pay.toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong>
+                                  <strong className="font-mono text-emerald-800">${Number(inv.calculated_gross_pay || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong>
                                 </span>
                                 <span className="text-[11px] text-slate-400 font-mono">
-                                  Balance: ${inv.piece_rate_balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                  Balance: ${Number(inv.piece_rate_balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                                 </span>
                               </div>
                             ) : (

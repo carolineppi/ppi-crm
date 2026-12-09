@@ -242,10 +242,10 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
   const fetchAuditRecords = async () => {
     setIsLoadingAuditRecords(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/payroll/audit-history`);
+      const res = await fetch('/api/hr/audit');
       const data = await res.json();
-      if (data.audit_records) {
-        setAuditRecords(data.audit_records);
+      if (data.audit_records || data.events) {
+        setAuditRecords(data.audit_records || data.events);
       }
     } catch (err) {
       console.error('Failed to fetch audit history:', err);
@@ -349,11 +349,12 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
   };
 
   const fetchWorkers = () => {
-    fetch(`${API_BASE_URL}/api/v1/workers`)
-      .then((res) => res.json())
+    fetch('/api/hr/employees')
+      .then((res) => (res.ok ? res.json() : { employees: [] }))
       .then((data) => {
-        if (data.workers) {
-          setWorkersList(data.workers);
+        const list = data.workers || data.employees || [];
+        if (Array.isArray(list)) {
+          setWorkersList(list);
         }
       })
       .catch((err) => console.error('Failed to load workers:', err));
