@@ -87,16 +87,34 @@ export default function JobsPage() {
   const [customPmDraft, setCustomPmDraft] = useState<Record<string, string>>({});
   const [showCustomPmInput, setShowCustomPmInput] = useState<Record<string, boolean>>({});
   const [employeePms, setEmployeePms] = useState<string[]>([]);
-  const [showHistorical, setShowHistorical] = useState(false);
+  const [liveOnly, setLiveOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const [totalJobs, setTotalJobs] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const PAGE_SIZE = 60;
 
-  const fetchJobs = async (includeHistorical = showHistorical) => {
+  const fetchJobs = async (opts?: { pageNum?: number; isLiveOnly?: boolean; search?: string; pm?: string }) => {
     setIsLoading(true);
     try {
-      const url = includeHistorical ? '/api/jobs?includeHistorical=true' : '/api/jobs';
-      const res = await fetch(url);
+      const targetPage = opts?.pageNum ?? page;
+      const targetLive = opts?.isLiveOnly ?? liveOnly;
+      const targetSearch = opts?.search ?? searchQuery;
+      const targetPm = opts?.pm ?? pmFilter;
+      const qs = new URLSearchParams({
+        page: String(targetPage),
+        pageSize: String(PAGE_SIZE),
+        scope: targetLive ? 'live' : 'all',
+      });
+      if (targetSearch.trim()) qs.set('search', targetSearch.trim());
+      if (targetPm === 'UNASSIGNED') qs.set('pm', 'unassigned');
+      else if (targetPm !== 'ALL') qs.set('pm', targetPm);
+
+      const res = await fetch(`/api/jobs?${qs.toString()}`);
       const data = await res.json();
       if (res.ok && Array.isArray(data.jobs)) {
         setJobs(data.jobs);
+        setTotalJobs(Number(data.total ?? data.jobs.length));
+        setTotalPages(Number(data.totalPages ?? 1));
       }
     } catch (err) {
       console.error('Failed to load jobs:', err);
@@ -106,7 +124,17 @@ export default function JobsPage() {
   };
 
   useEffect(() => {
-    fetchJobs();
+    fetchJobs({ pageNum: page, isLiveOnly: liveOnly, search: searchQuery, pm: pmFilter });
+  }, [page, liveOnly, pmFilter]);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      fetchJobs({ pageNum: 1, isLiveOnly: liveOnly, search: searchQuery, pm: pmFilter });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
     fetch('/api/employees')
       .then((r) => r.json())
       .then((d) => {
@@ -325,24 +353,26 @@ export default function JobsPage() {
             <button
               type="button"
               onClick={() => {
-                const next = !showHistorical;
-                setShowHistorical(next);
-                fetchJobs(next);
+                setLiveOnly((prev) => !prev);
+                setPage(1);
               }}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
-                showHistorical
-                  ? 'bg-amber-600 text-white border-amber-600'
+                liveOnly
+                  ? 'bg-blue-600 text-white border-blue-600'
                   : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
               }`}
             >
-              {showHistorical ? 'Showing Historical Archive' : 'Show Historical Archive'}
+              {liveOnly ? 'Live / Recent Only' : `All Unified Jobs (${totalJobs.toLocaleString()})`}
             </button>
             <div className="relative w-full sm:w-72">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
               placeholder="Search job #, contractor, PM, address..."
               className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs"
             />
@@ -671,6 +701,51 @@ export default function JobsPage() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {totalJobs > 0 && (
+        <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+          <span className="font-mono">
+            Showing {((page - 1) * PAGE_SIZE + 1).toLocaleString()}&ndash;{Math.min(page * PAGE_SIZE, totalJobs).toLocaleString()} of {totalJobs.toLocaleString()} jobs
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPage(1)}
+              disabled={page <= 1}
+              className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50"
+            >
+              &laquo; First
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1}
+              className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50"
+            >
+              &lsaquo; Prev
+            </button>
+            <span className="px-3 py-1.5 font-mono font-bold text-slate-900">
+              Page {page} / {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page >= totalPages}
+              className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50"
+            >
+              Next &rsaquo;
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage(totalPages)}
+              disabled={page >= totalPages}
+              className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50"
+            >
+              Last &raquo;
+            </button>
+          </div>
         </div>
       )}
     </div>

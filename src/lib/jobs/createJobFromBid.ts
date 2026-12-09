@@ -46,18 +46,17 @@ export async function createOrSyncJobFromBid(
     .eq('bid_request_id', bid.id)
     .maybeSingle();
 
-  // If no bid-linked job exists, check if a historical job matches the job_number so we promote it rather than duplicating
+  // If no bid-linked job exists, check if any job already matches the job_number so we merge rather than duplicating
   const candidateNum = String(overrides.jobNumber ?? bid.job_code ?? '').trim();
   if (!existingJob && candidateNum) {
-    const { data: histMatch } = await supabase
+    const { data: numMatch } = await supabase
       .from('jobs')
       .select('*')
       .ilike('job_number', candidateNum)
-      .eq('is_historical_import', true)
       .limit(1)
       .maybeSingle();
-    if (histMatch) {
-      existingJob = histMatch;
+    if (numMatch) {
+      existingJob = numMatch;
     }
   }
 

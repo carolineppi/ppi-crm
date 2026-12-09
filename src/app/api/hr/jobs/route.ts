@@ -83,11 +83,12 @@ export async function POST(req: NextRequest) {
 
   const isCertified = Boolean(body.is_certified);
 
-  // Check if job_number already exists in public.jobs
+  // Check if job_number already exists in public.jobs (case-insensitive)
   const { data: existing } = await supabase
     .from('jobs')
     .select('id')
-    .eq('job_number', jobNumber)
+    .ilike('job_number', jobNumber)
+    .limit(1)
     .maybeSingle();
 
   let jobId = existing?.id;

@@ -19,7 +19,12 @@ export async function GET(request: NextRequest) {
   try {
     const supabase = createServerSupabaseClient();
     const bidId = request.nextUrl.searchParams.get('bidId');
-    const includeHistorical = request.nextUrl.searchParams.get('includeHistorical') === 'true';
+    const scope = request.nextUrl.searchParams.get('scope') || 'all';
+    const includeHistoricalParam = request.nextUrl.searchParams.get('includeHistorical');
+    const search = (request.nextUrl.searchParams.get('search') || '').trim();
+    const pmFilter = (request.nextUrl.searchParams.get('pm') || '').trim();
+    const page = Math.max(1, parseInt(request.nextUrl.searchParams.get('page') || '1', 10) || 1);
+    const pageSize = Math.min(200, Math.max(1, parseInt(request.nextUrl.searchParams.get('pageSize') || '60', 10) || 60));
 
     if (bidId) {
       const { data, error } = await supabase
@@ -37,26 +42,53 @@ export async function GET(request: NextRequest) {
     let jobsQuery = supabase
       .from('jobs')
       .select(
-        'id, bid_request_id, job_number, project_name, client_name, client_company, client_phone, client_email, address_street, address_city, address_county, address_state, address_zip, scope_of_work, estimator_name, project_manager, pm_assigned_at, quote_amount, status, notes, won_confirmed_by, won_confirmed_at, scope_pdf_filename, scope_pdf_url, material_eta, site_available_range, requested_install_date, install_request_status, line_items, submittals, is_certified, cp_status, is_historical_import, created_at'
+        'id, bid_request_id, job_number, project_name, client_name, client_company, client_phone, client_email, address_street, address_city, address_county, address_state, address_zip, scope_of_work, estimator_name, project_manager, pm_assigned_at, quote_amount, status, notes, won_confirmed_by, won_confirmed_at, scope_pdf_filename, scope_pdf_url, material_eta, site_available_range, requested_install_date, install_request_status, line_items, submittals, is_certified, cp_status, is_historical_import, created_at',
+        { count: 'exact' }
       )
+      .order('is_historical_import', { ascending: true })
       .order('created_at', { ascending: false });
 
-    if (!includeHistorical) {
+    if (scope === 'live' || includeHistoricalParam === 'false') {
       jobsQuery = jobsQuery.eq('is_historical_import', false);
-    } else {
-      jobsQuery = jobsQuery.limit(2000);
+    } else if (scope === 'historical') {
+      jobsQuery = jobsQuery.eq('is_historical_import', true);
     }
 
-    const [{ data, error }, { data: pos }, { data: cos }, { data: payApps }] = await Promise.all([
-      jobsQuery,
-      supabase.from('job_purchase_orders').select('id, job_id, po_number, status, total_cost, items'),
-      supabase.from('job_change_orders').select('id, job_id, type, amount, status'),
-      supabase.from('job_pay_applications').select('id, job_id, status, current_payment_due'),
-    ]);
+    if (pmFilter === 'unassigned') {
+      jobsQuery = jobsQuery.or('project_manager.is.null,project_manager.eq.');
+    } else if (pmFilter === 'assigned') {
+      jobsQuery = jobsQuery.not('project_manager', 'is', null).neq('project_manager', '');
+    } else if (pmFilter && pmFilter !== 'all') {
+      jobsQuery = jobsQuery.eq('project_manager', pmFilter);
+    }
 
+    if (search) {
+      const escaped = search.replace(/[%_]/g, '');
+      jobsQuery = jobsQuery.or(
+        `job_number.ilike.%${escaped}%,project_name.ilike.%${escaped}%,client_company.ilike.%${escaped}%,client_name.ilike.%${escaped}%,address_street.ilike.%${escaped}%,address_city.ilike.%${escaped}%,address_county.ilike.%${escaped}%,project_manager.ilike.%${escaped}%`
+      );
+    }
+
+    const from = (page - 1) * pageSize;
+    const to = from + pageSize - 1;
+    jobsQuery = jobsQuery.range(from, to);
+
+    const { data, count, error } = await jobsQuery;
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
+
+    const pageRows = data || [];
+    const pageJobIds = pageRows.map((j: any) => j.id).filter(Boolean);
+
+    const [{ data: pos }, { data: cos }, { data: payApps }] =
+      pageJobIds.length > 0
+        ? await Promise.all([
+            supabase.from('job_purchase_orders').select('id, job_id, po_number, status, total_cost, items').in('job_id', pageJobIds),
+            supabase.from('job_change_orders').select('id, job_id, type, amount, status').in('job_id', pageJobIds),
+            supabase.from('job_pay_applications').select('id, job_id, status, current_payment_due').in('job_id', pageJobIds),
+          ])
+        : [{ data: [] }, { data: [] }, { data: [] }];
 
     const poMap: Record<string, { total: number; open: number; totalCost: number }> = {};
     const posByJob: Record<string, any[]> = {};
@@ -99,7 +131,14 @@ export async function GET(request: NextRequest) {
       ),
     }));
 
-    return NextResponse.json({ jobs: enriched });
+    const total = count ?? enriched.length;
+    return NextResponse.json({
+      jobs: enriched,
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    });
   } catch (err: any) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to load jobs' },

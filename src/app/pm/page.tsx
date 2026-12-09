@@ -74,11 +74,14 @@ export default function ProjectManagerDashboardPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedScopeJobs, setExpandedScopeJobs] = useState<Record<string, boolean>>({});
   const [employeePms, setEmployeePms] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalJobs, setTotalJobs] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const PAGE_SIZE = 60;
 
   useEffect(() => {
     const saved = localStorage.getItem('ppi_current_pm');
     if (saved) setSelectedPm(saved);
-    fetchJobs();
     fetch('/api/employees')
       .then((r) => r.json())
       .then((d) => {
@@ -89,16 +92,27 @@ export default function ProjectManagerDashboardPage() {
 
   const handleSelectPm = (pm: string) => {
     setSelectedPm(pm);
+    setPage(1);
     localStorage.setItem('ppi_current_pm', pm);
   };
 
-  const fetchJobs = async () => {
+  const fetchJobs = async (pageNum = page, pm = selectedPm) => {
     setIsLoading(true);
     try {
-      const res = await fetch('/api/jobs');
+      const qs = new URLSearchParams({
+        page: String(pageNum),
+        pageSize: String(PAGE_SIZE),
+        scope: 'all',
+      });
+      if (pm && pm !== 'ALL') {
+        qs.set('pm', pm);
+      }
+      const res = await fetch(`/api/jobs?${qs.toString()}`);
       const data = await res.json();
       if (res.ok && Array.isArray(data.jobs)) {
         setJobs(data.jobs);
+        setTotalJobs(Number(data.total ?? data.jobs.length));
+        setTotalPages(Number(data.totalPages ?? 1));
       }
     } catch (err) {
       console.error('Failed to load PM jobs:', err);
@@ -106,6 +120,10 @@ export default function ProjectManagerDashboardPage() {
       setIsLoading(false);
     }
   };
+
+  useEffect(() => {
+    fetchJobs(page, selectedPm);
+  }, [page, selectedPm]);
 
   const handleUpdateAddonStatus = async (
     jobId: string,
@@ -237,7 +255,7 @@ export default function ProjectManagerDashboardPage() {
           </Link>
           <button
             type="button"
-            onClick={fetchJobs}
+            onClick={() => fetchJobs()}
             disabled={isLoading}
             className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/10"
             title="Refresh Jobs"
@@ -654,6 +672,51 @@ export default function ProjectManagerDashboardPage() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {totalJobs > 0 && (
+        <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+          <span className="font-mono">
+            Showing {((page - 1) * PAGE_SIZE + 1).toLocaleString()}&ndash;{Math.min(page * PAGE_SIZE, totalJobs).toLocaleString()} of {totalJobs.toLocaleString()} jobs
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPage(1)}
+              disabled={page <= 1}
+              className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50"
+            >
+              &laquo; First
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1}
+              className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50"
+            >
+              &lsaquo; Prev
+            </button>
+            <span className="px-3 py-1.5 font-mono font-bold text-slate-900">
+              Page {page} / {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page >= totalPages}
+              className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50"
+            >
+              Next &rsaquo;
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage(totalPages)}
+              disabled={page >= totalPages}
+              className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50"
+            >
+              Last &raquo;
+            </button>
+          </div>
         </div>
       )}
     </div>
