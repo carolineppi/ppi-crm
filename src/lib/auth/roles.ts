@@ -161,6 +161,15 @@ export function getDefaultWidgetsForRoles(roles: string[]): DashboardWidgetConfi
     { id: 'kpis', title: 'My Workspace Summary', enabled: true, span: 'full', scope: 'mine' },
     { id: 'quick_links', title: 'Quick Module Shortcuts', enabled: true, span: 'full' },
   ];
+  if (has('estimator')) {
+    widgets.push({
+      id: 'estimator_messages',
+      title: 'Incoming Job Updates & Messages',
+      enabled: true,
+      span: 'half',
+      scope: roles.includes('admin') && !roles.includes('estimator') ? 'all' : 'mine',
+    });
+  }
   if (has('estimator') || has('calendar_manager')) {
     widgets.push({
       id: 'my_bids',

@@ -930,6 +930,82 @@ export async function PATCH(
       }
     }
 
+    // 7. Stamp estimator notification metadata when Calendar Manager confirms an email attached to a job/contract/bid
+    const isConfirmedOrAttached =
+      Boolean(body.confirmCalendarReview) ||
+      Boolean(updated.raw_payload?.calendar_confirmed_at) ||
+      updated.match_status === 'confirmed';
+    const hasLinkedTarget = Boolean(
+      updated.contract_id ||
+        updated.matched_bid_id ||
+        updated.bid_number ||
+        createdJobResult?.job?.id
+    );
+
+    if (
+      isConfirmedOrAttached &&
+      hasLinkedTarget &&
+      (body.confirmCalendarReview ||
+        body.matchedContractId ||
+        body.matchedBidId ||
+        body.contractId ||
+        body.assignedEstimator !== undefined ||
+        isWonConfirmation)
+    ) {
+      try {
+        let linkedContract: any = null;
+        if (updated.contract_id) {
+          const { data: cRow } = await supabase
+            .from('contracts')
+            .select('id, contract_number, project_name, assigned_estimator_name, assigned_estimator_id, job_id, job_number')
+            .eq('id', updated.contract_id)
+            .maybeSingle();
+          linkedContract = cRow;
+        }
+
+        const resolvedEstName =
+          updated.raw_payload?.assigned_estimator_name ||
+          linkedContract?.assigned_estimator_name ||
+          resolvedParentBid?.raw_payload?.assigned_estimator_name ||
+          null;
+        const resolvedEstId =
+          updated.assigned_estimator_id ||
+          linkedContract?.assigned_estimator_id ||
+          resolvedParentBid?.assigned_estimator_id ||
+          null;
+
+        const nowNotifyIso = new Date().toISOString();
+        const nextPayload = {
+          ...(updated.raw_payload || {}),
+          ...(resolvedEstName ? { assigned_estimator_name: resolvedEstName } : {}),
+          estimator_notified_at: nowNotifyIso,
+          estimator_notified_by:
+            ctx?.profile?.full_name || ctx?.profile?.email || 'Calendar Manager',
+          notified_job_id: createdJobResult?.job?.id || linkedContract?.job_id || null,
+          notified_job_number:
+            createdJobResult?.job?.job_number || linkedContract?.job_number || null,
+          notified_contract_number: linkedContract?.contract_number || null,
+          notified_project_name:
+            linkedContract?.project_name || updated.project_name || null,
+        };
+
+        const notifyUpdate: Record<string, any> = { raw_payload: nextPayload };
+        if (resolvedEstId && !updated.assigned_estimator_id) {
+          notifyUpdate.assigned_estimator_id = resolvedEstId;
+        }
+
+        const { data: notifiedRow } = await supabase
+          .from('bid_requests')
+          .update(notifyUpdate)
+          .eq('id', id)
+          .select()
+          .single();
+        if (notifiedRow) updated = notifiedRow;
+      } catch (notifyErr) {
+        console.error('Failed to stamp estimator notification metadata:', notifyErr);
+      }
+    }
+
     return NextResponse.json({
       success: true,
       bidRequest: updated,

@@ -16,17 +16,36 @@ export async function GET() {
     roles.includes('install_coordinator') ||
     roles.includes('hr');
 
-  const widgets =
+  const baseWidgets =
     Array.isArray(profile.dashboard_config?.widgets) &&
     profile.dashboard_config!.widgets!.length > 0
       ? profile.dashboard_config!.widgets!
       : getDefaultWidgetsForRoles(roles);
 
+  const canSeeEstimatorMessages = roles.includes('estimator') || roles.includes('admin');
+  const widgets =
+    canSeeEstimatorMessages && !baseWidgets.some((w) => w.id === 'estimator_messages')
+      ? [
+          ...baseWidgets.slice(0, 2),
+          {
+            id: 'estimator_messages',
+            title: 'Incoming Job Updates & Messages',
+            enabled: true,
+            span: 'half' as const,
+            scope:
+              roles.includes('admin') && !roles.includes('estimator')
+                ? ('all' as const)
+                : ('mine' as const),
+          },
+          ...baseWidgets.slice(2),
+        ]
+      : baseWidgets;
+
   const today = new Date().toISOString().slice(0, 10);
   const canSeeHr = roles.includes('admin') || roles.includes('hr');
 
   // Query via user-scoped SSR client so Postgres RLS also enforces row visibility
-  const [bidsRes, jobsRes, payAppsRes, posRes, ticketsRes, coAlertsRes, hrInvoicesRes, hrCpJobsRes, hrRoundsRes, hrWorkersRes] = await Promise.all([
+  const [bidsRes, jobsRes, payAppsRes, posRes, ticketsRes, coAlertsRes, hrInvoicesRes, hrCpJobsRes, hrRoundsRes, hrWorkersRes, estMessagesRes] = await Promise.all([
     roles.includes('admin') || roles.includes('calendar_manager') || roles.includes('estimator')
       ? ssr
           .from('bid_requests')
@@ -105,7 +124,120 @@ export async function GET() {
           .select('id', { count: 'exact', head: true })
           .eq('is_payroll_enabled', true)
       : Promise.resolve({ count: 0 }),
+    canSeeEstimatorMessages
+      ? ssr
+          .from('bid_requests')
+          .select(
+            'id, bid_number, matched_bid_number, contract_id, matched_bid_id, project_name, client_company, email_subject, sender_name, sender_email, email_received_at, email_intent, human_label, estimator_status, triage_status, assigned_estimator_id, match_status, raw_payload, updated_at'
+          )
+          .or('contract_id.not.is.null,matched_bid_id.not.is.null,match_status.eq.confirmed')
+          .order('updated_at', { ascending: false })
+          .limit(60)
+      : Promise.resolve({ data: [] as any[] }),
   ]);
+
+  let estimatorMessages: any[] = [];
+  if (canSeeEstimatorMessages && (estMessagesRes.data || []).length > 0) {
+    const rawRows = estMessagesRes.data || [];
+    const contractIds = Array.from(
+      new Set(rawRows.map((r: any) => r.contract_id).filter(Boolean))
+    ) as string[];
+    const contractsMap = new Map<string, any>();
+    if (contractIds.length > 0) {
+      const { data: contractRows } = await ssr
+        .from('contracts')
+        .select('id, contract_number, project_name, assigned_estimator_name, assigned_estimator_id, job_id, job_number')
+        .in('id', contractIds);
+      for (const c of contractRows || []) {
+        contractsMap.set(c.id, c);
+      }
+    }
+
+    const readIds = new Set<string>(
+      Array.isArray((profile.dashboard_config as any)?.read_estimator_message_ids)
+        ? ((profile.dashboard_config as any).read_estimator_message_ids as string[])
+        : []
+    );
+    const myNameLower = (profile.full_name || '').trim().toLowerCase();
+
+    estimatorMessages = rawRows
+      .map((r: any) => {
+        const linkedContract = r.contract_id ? contractsMap.get(r.contract_id) : null;
+        const confirmedAt =
+          r.raw_payload?.estimator_notified_at ||
+          r.raw_payload?.calendar_confirmed_at ||
+          null;
+        const isConfirmedAttached =
+          (Boolean(confirmedAt) || r.match_status === 'confirmed') &&
+          Boolean(
+            r.contract_id ||
+              r.matched_bid_id ||
+              r.bid_number ||
+              r.raw_payload?.notified_job_number ||
+              linkedContract?.job_number
+          );
+        if (!isConfirmedAttached) return null;
+
+        const assignedEstimatorName =
+          r.raw_payload?.assigned_estimator_name ||
+          linkedContract?.assigned_estimator_name ||
+          null;
+        const assignedEstimatorId =
+          r.assigned_estimator_id || linkedContract?.assigned_estimator_id || null;
+
+        const isMine =
+          (assignedEstimatorId && assignedEstimatorId === profile.id) ||
+          (myNameLower &&
+            assignedEstimatorName &&
+            assignedEstimatorName.trim().toLowerCase() === myNameLower);
+
+        if (!roles.includes('admin') && !isMine) return null;
+
+        const jobNumber =
+          r.raw_payload?.notified_job_number || linkedContract?.job_number || null;
+        const contractNumber =
+          r.raw_payload?.notified_contract_number ||
+          linkedContract?.contract_number ||
+          null;
+        const projectName =
+          r.raw_payload?.notified_project_name ||
+          linkedContract?.project_name ||
+          r.project_name ||
+          'Untitled Project';
+
+        return {
+          id: r.id,
+          bid_request_id: r.id,
+          bid_number: r.bid_number || r.matched_bid_number || null,
+          contract_id: r.contract_id || null,
+          contract_number: contractNumber,
+          job_id: r.raw_payload?.notified_job_id || linkedContract?.job_id || null,
+          job_number: jobNumber,
+          project_name: projectName,
+          client_company: r.client_company || null,
+          email_subject: r.email_subject || '(No subject)',
+          sender_name: r.sender_name || null,
+          sender_email: r.sender_email || null,
+          email_received_at: r.email_received_at || null,
+          email_label: r.human_label || r.email_intent || 'Update',
+          estimator_status: r.estimator_status || null,
+          assigned_estimator_name: assignedEstimatorName,
+          assigned_estimator_id: assignedEstimatorId,
+          confirmed_at: confirmedAt || r.updated_at,
+          confirmed_by:
+            r.raw_payload?.estimator_notified_by ||
+            r.raw_payload?.calendar_confirmed_by ||
+            'Calendar Manager',
+          is_mine: Boolean(isMine),
+          is_read: readIds.has(r.id),
+        };
+      })
+      .filter(Boolean)
+      .sort(
+        (a: any, b: any) =>
+          new Date(b.confirmed_at || 0).getTime() - new Date(a.confirmed_at || 0).getTime()
+      );
+  }
 
   return NextResponse.json({
     profile,
@@ -118,6 +250,7 @@ export async function GET() {
       incomingPOs: posRes.data || [],
       upcomingInstalls: ticketsRes.data || [],
       openCoAlerts: coAlertsRes.data || [],
+      estimatorMessages,
       hr: canSeeHr
         ? {
             invoices: hrInvoicesRes.data || [],
@@ -135,8 +268,29 @@ export async function PATCH(request: NextRequest) {
   if (errorResponse || !ctx) return errorResponse!;
 
   const body = await request.json();
-  const nextConfig = {
+  const currentConfig: Record<string, any> = {
     ...(ctx.profile.dashboard_config || {}),
+  };
+
+  if (body.markEstimatorMessageReadId || Array.isArray(body.markAllEstimatorMessagesReadIds)) {
+    const existingRead: string[] = Array.isArray(currentConfig.read_estimator_message_ids)
+      ? currentConfig.read_estimator_message_ids
+      : [];
+    const incomingIds: string[] = [];
+    if (typeof body.markEstimatorMessageReadId === 'string' && body.markEstimatorMessageReadId) {
+      incomingIds.push(body.markEstimatorMessageReadId);
+    }
+    if (Array.isArray(body.markAllEstimatorMessagesReadIds)) {
+      for (const mid of body.markAllEstimatorMessagesReadIds) {
+        if (typeof mid === 'string' && mid) incomingIds.push(mid);
+      }
+    }
+    const merged = Array.from(new Set([...incomingIds, ...existingRead])).slice(0, 200);
+    currentConfig.read_estimator_message_ids = merged;
+  }
+
+  const nextConfig = {
+    ...currentConfig,
     ...(body.dashboardConfig || {}),
   };
 

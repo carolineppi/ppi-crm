@@ -17,8 +17,14 @@ import {
   Warehouse,
   CalendarCheck2,
   X,
+  Mail,
+  Bell,
+  CheckCheck,
+  Loader2,
+  ExternalLink,
 } from 'lucide-react';
 import { DashboardWidgetConfig } from '@/lib/auth/roles';
+import EmailDocumentViewer from '@/components/EmailDocumentViewer';
 
 function DashboardContent() {
   const searchParams = useSearchParams();
@@ -38,9 +44,14 @@ function DashboardContent() {
   const [showCustomize, setShowCustomize] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+  const [selectedEstMsg, setSelectedEstMsg] = useState<any | null>(null);
+  const [selectedEstEmail, setSelectedEstEmail] = useState<any | null>(null);
+  const [loadingEstEmail, setLoadingEstEmail] = useState(false);
+  const [dismissedPopupIds, setDismissedPopupIds] = useState<string[]>([]);
+  const [estMsgFilter, setEstMsgFilter] = useState<'all' | 'unread'>('all');
 
-  const loadDashboard = async () => {
-    setIsLoading(true);
+  const loadDashboard = async (silent = false) => {
+    if (!silent) setIsLoading(true);
     try {
       const res = await fetch('/api/me/dashboard');
       const json = await res.json();
@@ -50,13 +61,65 @@ function DashboardContent() {
         setData(json.data || {});
       }
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   };
 
   useEffect(() => {
     loadDashboard();
+    const timer = setInterval(() => {
+      loadDashboard(true);
+    }, 30000);
+    return () => clearInterval(timer);
   }, []);
+
+  const markEstimatorMessageRead = async (id: string) => {
+    setData((prev: any) => ({
+      ...prev,
+      estimatorMessages: (prev.estimatorMessages || []).map((m: any) =>
+        m.id === id ? { ...m, is_read: true } : m
+      ),
+    }));
+    await fetch('/api/me/dashboard', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ markEstimatorMessageReadId: id }),
+    }).catch(() => {});
+  };
+
+  const markAllEstimatorMessagesRead = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setData((prev: any) => ({
+      ...prev,
+      estimatorMessages: (prev.estimatorMessages || []).map((m: any) =>
+        idSet.has(m.id) ? { ...m, is_read: true } : m
+      ),
+    }));
+    await fetch('/api/me/dashboard', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ markAllEstimatorMessagesReadIds: ids }),
+    }).catch(() => {});
+  };
+
+  const openEstimatorMessage = async (msg: any) => {
+    setSelectedEstMsg(msg);
+    setSelectedEstEmail(null);
+    setLoadingEstEmail(true);
+    if (!msg.is_read) {
+      markEstimatorMessageRead(msg.id);
+    }
+    try {
+      const res = await fetch(`/api/bid-requests/${msg.bid_request_id}`);
+      const json = await res.json();
+      if (res.ok && json.bidRequest) {
+        setSelectedEstEmail(json.bidRequest);
+      }
+    } finally {
+      setLoadingEstEmail(false);
+    }
+  };
 
   const moveWidget = (idx: number, dir: -1 | 1) => {
     setWidgets((prev) => {
@@ -642,6 +705,128 @@ function DashboardContent() {
                 );
               }
 
+              if (w.id === 'estimator_messages') {
+                const scopedList =
+                  w.scope === 'mine'
+                    ? (data.estimatorMessages || []).filter((m: any) => m.is_mine)
+                    : data.estimatorMessages || [];
+                const unreadItems = scopedList.filter((m: any) => !m.is_read);
+                const visibleList =
+                  estMsgFilter === 'unread' ? unreadItems : scopedList;
+
+                return (
+                  <div
+                    key={w.id}
+                    className={`${spanClass} bg-white rounded-xl border border-slate-200 p-4 space-y-3`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-xs font-extrabold uppercase text-slate-600 flex items-center gap-1.5">
+                        <Mail className="w-4 h-4 text-indigo-600" />
+                        <span>{w.title}</span>
+                        {unreadItems.length > 0 && (
+                          <span className="ml-1 px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black">
+                            {unreadItems.length} new
+                          </span>
+                        )}
+                      </h2>
+                      <div className="flex items-center gap-2">
+                        <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setEstMsgFilter('all')}
+                            className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                              estMsgFilter === 'all'
+                                ? 'bg-slate-900 text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            All ({scopedList.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEstMsgFilter('unread')}
+                            className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                              estMsgFilter === 'unread'
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Unread ({unreadItems.length})
+                          </button>
+                        </div>
+                        {unreadItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              markAllEstimatorMessagesRead(unreadItems.map((m: any) => m.id))
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
+                          >
+                            <CheckCheck className="w-3.5 h-3.5" />
+                            <span>Mark all read</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-slate-100 text-xs max-h-80 overflow-y-auto">
+                      {visibleList.slice(0, 12).map((m: any) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => openEstimatorMessage(m)}
+                          className={`w-full text-left py-2.5 px-2 rounded-lg transition-colors flex items-start justify-between gap-3 cursor-pointer ${
+                            !m.is_read
+                              ? 'bg-indigo-50/70 hover:bg-indigo-100/70'
+                              : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="min-w-0 flex items-start gap-2">
+                            <span
+                              className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
+                                !m.is_read ? 'bg-indigo-600' : 'bg-slate-200'
+                              }`}
+                            />
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 truncate">
+                                {m.job_number
+                                  ? `${m.job_number} — `
+                                  : m.contract_number
+                                    ? `${m.contract_number} — `
+                                    : m.bid_number
+                                      ? `${m.bid_number} — `
+                                      : ''}
+                                {m.project_name}
+                              </div>
+                              <div className="text-[11px] text-slate-700 font-medium truncate">
+                                {m.email_subject}
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                From {m.sender_name || m.sender_email || 'Unknown'} • Confirmed by{' '}
+                                {m.confirmed_by}
+                                {m.confirmed_at
+                                  ? ` • ${new Date(m.confirmed_at).toLocaleString()}`
+                                  : ''}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="shrink-0 px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 text-[10px] font-bold uppercase">
+                            {m.email_label || 'Update'}
+                          </span>
+                        </button>
+                      ))}
+                      {visibleList.length === 0 && (
+                        <div className="py-6 text-slate-400 text-center">
+                          {estMsgFilter === 'unread'
+                            ? 'No unread job email updates.'
+                            : 'No confirmed job email updates yet.'}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
               if (w.id === 'my_bids') {
                 const list =
                   w.scope === 'mine' && myName
@@ -929,6 +1114,193 @@ function DashboardContent() {
                 <Save className="w-3.5 h-3.5" />
                 <span>{isSaving ? 'Saving...' : 'Save Layout'}</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unread Estimator Job Update Popup Notifications */}
+      {(() => {
+        const popupAlerts = (data.estimatorMessages || []).filter(
+          (m: any) =>
+            !m.is_read &&
+            m.is_mine &&
+            !dismissedPopupIds.includes(m.id) &&
+            selectedEstMsg?.id !== m.id
+        );
+        if (popupAlerts.length === 0) return null;
+
+        return (
+          <div className="fixed bottom-5 right-5 z-40 w-full max-w-sm space-y-2 pointer-events-none">
+            {popupAlerts.slice(0, 3).map((alert: any) => (
+              <div
+                key={alert.id}
+                className="pointer-events-auto bg-white border-2 border-indigo-500 rounded-xl shadow-2xl p-3.5 flex items-start gap-3 animate-in fade-in slide-in-from-bottom-3"
+              >
+                <div className="p-2 rounded-lg bg-indigo-100 text-indigo-700 shrink-0">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openEstimatorMessage(alert)}
+                  className="flex-1 min-w-0 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-black uppercase tracking-wide text-indigo-700">
+                      Job Email Update
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">
+                      {alert.email_label || 'Update'}
+                    </span>
+                  </div>
+                  <div className="text-xs font-bold text-slate-900 mt-0.5">
+                    You have an update for{' '}
+                    {alert.job_number
+                      ? `${alert.job_number} — ${alert.project_name}`
+                      : alert.contract_number
+                        ? `${alert.contract_number} — ${alert.project_name}`
+                        : alert.project_name}
+                  </div>
+                  <div className="text-[11px] text-slate-600 truncate mt-0.5">
+                    {alert.email_subject}
+                  </div>
+                  <div className="text-[10px] font-bold text-indigo-600 mt-1">
+                    Click to view details &amp; email →
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss notification"
+                  onClick={() =>
+                    setDismissedPopupIds((prev) => [...prev, alert.id])
+                  }
+                  className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+            {popupAlerts.length > 3 && (
+              <div className="pointer-events-auto bg-slate-900 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg shadow-lg text-center">
+                +{popupAlerts.length - 3} more unread job update
+                {popupAlerts.length - 3 === 1 ? '' : 's'} in your dashboard
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Estimator Message Detail & Visual Email Modal */}
+      {selectedEstMsg && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-start justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[11px] font-extrabold uppercase">
+                    {selectedEstMsg.email_label || 'Job Update'}
+                  </span>
+                  {selectedEstMsg.job_number && (
+                    <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 text-[11px] font-mono font-bold">
+                      Job #{selectedEstMsg.job_number}
+                    </span>
+                  )}
+                  {selectedEstMsg.contract_number && (
+                    <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[11px] font-mono font-bold">
+                      Contract {selectedEstMsg.contract_number}
+                    </span>
+                  )}
+                  {selectedEstMsg.bid_number && (
+                    <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 text-[11px] font-mono font-bold">
+                      Bid {selectedEstMsg.bid_number}
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-base font-black text-slate-900 truncate">
+                  {selectedEstMsg.project_name}
+                </h3>
+                <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  {selectedEstMsg.client_company && (
+                    <span>GC / Client: {selectedEstMsg.client_company}</span>
+                  )}
+                  <span>
+                    Confirmed by {selectedEstMsg.confirmed_by}
+                    {selectedEstMsg.confirmed_at
+                      ? ` on ${new Date(selectedEstMsg.confirmed_at).toLocaleString()}`
+                      : ''}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Link
+                  href="/estimator"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                >
+                  <span>Open Estimator</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </Link>
+                {selectedEstMsg.job_id && (
+                  <Link
+                    href="/jobs"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                  >
+                    <span>Jobs</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedEstMsg(null);
+                    setSelectedEstEmail(null);
+                  }}
+                  className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-500 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1 space-y-4">
+              {loadingEstEmail ? (
+                <div className="py-12 flex items-center justify-center gap-2 text-sm text-slate-500">
+                  <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+                  <span>Loading visual email &amp; attachments...</span>
+                </div>
+              ) : selectedEstEmail ? (
+                <EmailDocumentViewer
+                  id={selectedEstEmail.id}
+                  subject={selectedEstEmail.email_subject || selectedEstMsg.email_subject}
+                  senderName={selectedEstEmail.sender_name || selectedEstMsg.sender_name || ''}
+                  senderEmail={selectedEstEmail.sender_email || selectedEstMsg.sender_email || ''}
+                  receivedAt={
+                    selectedEstEmail.email_received_at
+                      ? new Date(selectedEstEmail.email_received_at).toLocaleString()
+                      : ''
+                  }
+                  isForwarded={Boolean(selectedEstEmail.raw_payload?.isForwarded)}
+                  forwardedBy={selectedEstEmail.raw_payload?.forwardedBy || null}
+                  originalSenderName={selectedEstEmail.raw_payload?.originalSenderName || null}
+                  originalSenderEmail={selectedEstEmail.raw_payload?.originalSenderEmail || null}
+                  bodyText={
+                    selectedEstEmail.email_body_text ||
+                    selectedEstEmail.raw_payload?.bodyText ||
+                    selectedEstEmail.raw_payload?.body ||
+                    null
+                  }
+                  bodyHtml={
+                    selectedEstEmail.email_body_html ||
+                    selectedEstEmail.raw_payload?.bodyHtml ||
+                    null
+                  }
+                  attachments={selectedEstEmail.raw_payload?.attachments || []}
+                  maxHeight="h-[520px]"
+                />
+              ) : (
+                <div className="py-8 text-center text-sm text-slate-500">
+                  Could not load email body for this update.
+                </div>
+              )}
             </div>
           </div>
         </div>
