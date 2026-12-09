@@ -5,8 +5,7 @@ import SettingsView from '@/components/hr/SettingsView';
 import TSheetsSyncView from '@/components/hr/TSheetsSyncView';
 import SavedPayrollRoundsView from '@/components/hr/SavedPayrollRoundsView';
 import EmployeePayrollDashboard from '@/components/hr/EmployeePayrollDashboard';
-import UserManagementModal from '@/components/hr/UserManagementModal';
-import { AppUser, DEFAULT_USERS, getStoredUser, saveStoredUser, getAllUsers, saveAllUsers, AppToolId } from '@/lib/hr/auth';
+import { AppUser, DEFAULT_USERS, AppToolId, UserRole } from '@/lib/hr/auth';
 import { EmployeeJoinedData } from '@/types/payroll';
 import ContractIntakeView from '@/components/hr/ContractIntakeView';
 import InvoiceReviewView from '@/components/hr/InvoiceReviewView';
@@ -154,59 +153,40 @@ export interface WorkerData {
 export type WorkspaceTool = 'dashboard' | 'invoices' | 'job_cp_reports' | 'contract_intake' | 'audit_vault' | 'master_directory' | 'settings' | 'tsheets_sync' | 'employee_payroll' | 'saved_rounds' | 'installer_invoices' | 'accounting_queue';
 
 export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { initialTool?: WorkspaceTool }) {
-  // Authentication bypassed for direct visual/internal access (defaults to Admin)
   const [currentUser, setCurrentUser] = useState<AppUser>(DEFAULT_USERS[0]);
-  const [allUsers, setAllUsers] = useState<AppUser[]>(DEFAULT_USERS);
-  const [showUserManagementModal, setShowUserManagementModal] = useState<boolean>(false);
 
   useEffect(() => {
-    const loadedUsers = getAllUsers();
-    setAllUsers(loadedUsers);
-
-    const stored = getStoredUser();
-    if (stored) {
-      const latest = loadedUsers.find((u) => u.id === stored.id) || stored;
-      setCurrentUser(latest);
-    } else if (loadedUsers.length > 0) {
-      setCurrentUser(loadedUsers[0]);
-    }
+    fetch('/api/me', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const p = data?.profile;
+        if (!p) return;
+        const roles: string[] = Array.isArray(p.roles) ? p.roles : [];
+        const mappedRole: UserRole = roles.includes('admin')
+          ? 'admin'
+          : roles.includes('accounting')
+            ? 'accounting'
+            : roles.includes('installer')
+              ? 'installer'
+              : 'hr';
+        setCurrentUser({
+          id: p.id || 'crm-user',
+          name: p.full_name || p.email || 'CRM User',
+          email: p.email || '',
+          role: mappedRole,
+          roleTitle: roles.join(', ').toUpperCase() || mappedRole.toUpperCase(),
+          avatarColor: mappedRole === 'admin' ? 'bg-[#142543] text-white' : 'bg-[#b84d94] text-white',
+          avatarIcon: mappedRole === 'admin' ? '🛡️' : '👩‍💼',
+          description: '',
+          canManageUsers: mappedRole === 'admin',
+          allowedTools: DEFAULT_USERS[0].allowedTools,
+        });
+      })
+      .catch(() => {});
   }, []);
 
-  const handleSwitchUser = (user: AppUser) => {
-    setCurrentUser(user);
-    saveStoredUser(user);
-  };
-
   const handleLogout = () => {
-    // Cycle to next user in DEFAULT_USERS so there is never a login wall
-    const list = allUsers.length > 0 ? allUsers : DEFAULT_USERS;
-    const idx = list.findIndex((u) => u.id === currentUser.id);
-    const nextUser = list[(idx + 1) % list.length] || DEFAULT_USERS[0];
-    handleSwitchUser(nextUser);
-  };
-
-  const handleSaveUsers = (updatedUsers: AppUser[]) => {
-    setAllUsers(updatedUsers);
-    saveAllUsers(updatedUsers);
-    // If the current user's profile was updated, refresh currentUser
-    if (currentUser) {
-      const refreshed = updatedUsers.find((u) => u.id === currentUser.id);
-      if (refreshed) {
-        setCurrentUser(refreshed);
-        saveStoredUser(refreshed);
-      }
-    }
-
-    if (currentUser?.accessToken) {
-      fetch('/api/hr/users', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${currentUser.accessToken}`,
-        },
-        body: JSON.stringify({ users: updatedUsers }),
-      }).catch((err) => console.error('Error syncing users with server:', err));
-    }
+    window.location.href = '/dashboard';
   };
 
   // Helper to check tool permission for the current active user
@@ -591,50 +571,27 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
             </button>
           )}
 
-          {(currentUser.id === 'caroline' || currentUser.role === 'admin') && (
-            <div className="flex items-center gap-1.5 pt-1">
-              <button
-                onClick={() => setShowUserManagementModal(true)}
-                className="w-full py-1.5 px-2.5 rounded-lg text-[11px] font-semibold transition flex items-center justify-center gap-1.5 bg-purple-900/60 hover:bg-purple-800 text-purple-200 border border-purple-700/60 hover:text-white cursor-pointer"
-                title="Manage Users & Tool Permissions"
-              >
-                <i className="fa-solid fa-users text-xs"></i>
-                <span>User Permissions</span>
-              </button>
-            </div>
-          )}
-
-          {/* User Profile Card (for non-Jaci view, or subtle info) */}
-          {!(currentUser.id === 'jacki' || currentUser.role === 'hr') && (
-            <div className="flex items-center justify-between p-2 rounded-xl bg-slate-800/70 border border-slate-700/80 mt-1">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm border shadow-xs shrink-0 ${currentUser.avatarColor}`}>
-                  {currentUser.avatarIcon}
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-bold text-white leading-tight truncate">
-                      {currentUser.name}
-                    </span>
-                    <span className="text-[9px] px-1.5 py-0.2 rounded font-mono font-semibold uppercase bg-slate-700 text-slate-300 shrink-0">
-                      {currentUser.role}
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-slate-400 leading-tight truncate">
-                    {currentUser.roleTitle.split(' / ')[0]}
+          {/* User Profile Card */}
+          <div className="flex items-center justify-between p-2 rounded-xl bg-slate-800/70 border border-slate-700/80 mt-1">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm border shadow-xs shrink-0 ${currentUser.avatarColor}`}>
+                {currentUser.avatarIcon}
+              </div>
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-white leading-tight truncate">
+                    {currentUser.name}
+                  </span>
+                  <span className="text-[9px] px-1.5 py-0.2 rounded font-mono font-semibold uppercase bg-slate-700 text-slate-300 shrink-0">
+                    {currentUser.role}
                   </span>
                 </div>
+                <span className="text-[10px] text-slate-400 leading-tight truncate">
+                  {currentUser.roleTitle.split(' / ')[0]}
+                </span>
               </div>
-
-              <button
-                onClick={handleLogout}
-                className="p-1.5 rounded-lg hover:bg-rose-950/40 text-slate-400 hover:text-rose-400 transition shrink-0 border border-transparent hover:border-rose-800/50 cursor-pointer"
-                title="Sign Out / Switch Account"
-              >
-                <i className="fa-solid fa-arrow-right-from-bracket text-xs"></i>
-              </button>
             </div>
-          )}
+          </div>
         </div>
       </aside>
 
@@ -721,42 +678,15 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
                   className="w-full text-left px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-[#2563EB] transition cursor-pointer flex items-center gap-2"
                 >
                   <i className="fa-solid fa-gear text-slate-400"></i>
-                  <span>User Settings</span>
+                  <span>Settings</span>
                 </button>
-                {(currentUser.id === 'caroline' || currentUser.role === 'admin') && (
-                  <button
-                    onClick={() => {
-                      setShowTopUserDropdown(false);
-                      setShowUserManagementModal(true);
-                    }}
-                    className="w-full text-left px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-[#2563EB] transition cursor-pointer flex items-center gap-2"
-                  >
-                    <i className="fa-solid fa-users text-slate-400"></i>
-                    <span>User Permissions</span>
-                  </button>
-                )}
-                <div className="my-1 border-t border-slate-100"></div>
-                <div className="px-4 py-1">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Switch View</p>
-                </div>
-                {allUsers.map((u) => (
-                  <button
-                    key={u.id}
-                    onClick={() => {
-                      setShowTopUserDropdown(false);
-                      handleSwitchUser(u);
-                      setActiveTool('dashboard');
-                    }}
-                    className={`w-full text-left px-4 py-1.5 text-xs transition cursor-pointer flex items-center justify-between ${
-                      u.id === currentUser.id
-                        ? 'font-bold text-[#2563EB] bg-blue-50/60'
-                        : 'font-medium text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="truncate">{u.name}</span>
-                    <span className="text-[10px] text-slate-400 capitalize">{u.role}</span>
-                  </button>
-                ))}
+                <a
+                  href="/dashboard"
+                  className="w-full text-left px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-[#2563EB] transition cursor-pointer flex items-center gap-2"
+                >
+                  <i className="fa-solid fa-arrow-left text-slate-400"></i>
+                  <span>Back to CRM</span>
+                </a>
               </div>
             )}
           </div>
@@ -1033,15 +963,6 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
         </div>
       )}
 
-      {/* Caroline Admin User Management Modal */}
-      {showUserManagementModal && (currentUser.id === 'caroline' || currentUser.role === 'admin') && (
-        <UserManagementModal
-          currentUser={currentUser}
-          allUsers={allUsers}
-          onSaveUsers={handleSaveUsers}
-          onClose={() => setShowUserManagementModal(false)}
-        />
-      )}
     </main>
   );
 }
