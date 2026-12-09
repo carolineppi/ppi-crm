@@ -79,6 +79,8 @@ export interface MasterJob {
   code?: string;
   name?: string;
   general_contractor?: string | null;
+  project_manager?: string | null;
+  estimator_name?: string | null;
   project_contact_name?: string | null;
   project_contact_email?: string | null;
   project_contact_phone?: string | null;
@@ -294,6 +296,8 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
           code: String(j.job_number || j.code || ''),
           name: String(j.job_name || j.name || ''),
           general_contractor: j.general_contractor || null,
+          project_manager: j.project_manager || null,
+          estimator_name: j.estimator_name || null,
           determination_notes: j.determination_notes || null,
         }));
         setMasterJobs(jobs);

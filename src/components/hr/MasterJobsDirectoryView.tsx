@@ -44,7 +44,8 @@ export default function MasterJobsDirectoryView({
 }: MasterJobsDirectoryViewProps) {
   const [masterDirSearch, setMasterDirSearch] = useState('');
   const [masterDirFilter, setMasterDirFilter] = useState<'all' | 'certified' | 'standard'>('all');
-  const [displayLimit, setDisplayLimit] = useState(90);
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 60;
   const [cpFormBuilderJob, setCpFormBuilderJob] = useState<MasterJob | null>(null);
 
   // Job Attached Documents Modal
@@ -725,58 +726,77 @@ export default function MasterJobsDirectoryView({
           <input
             type="text"
             value={masterDirSearch}
-            onChange={(e) => setMasterDirSearch(e.target.value)}
-            placeholder="Search master jobs by Job #, Name, or Address..."
+            onChange={(e) => {
+              setMasterDirSearch(e.target.value);
+              setCurrentPage(1);
+            }}
+            placeholder="Search master jobs by Job #, Name, Address, County, or PM..."
             className="w-full sm:max-w-md bg-[#F1F4FD] border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-[#142543] placeholder:text-slate-400 focus:ring-1 focus:ring-[#2563EB] outline-none"
           />
 
           <div className="inline-flex rounded-xl border border-slate-200 bg-[#F1F4FD] p-0.5 text-xs">
             <button
-              onClick={() => setMasterDirFilter('all')}
+              onClick={() => {
+                setMasterDirFilter('all');
+                setCurrentPage(1);
+              }}
               className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
                 masterDirFilter === 'all' ? 'bg-[#142543] text-white shadow-xs' : 'text-slate-600 hover:text-[#142543]'
               }`}
             >
-              All ({masterJobs.length})
+              All ({masterJobs.length.toLocaleString()})
             </button>
             <button
-              onClick={() => setMasterDirFilter('certified')}
+              onClick={() => {
+                setMasterDirFilter('certified');
+                setCurrentPage(1);
+              }}
               className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
                 masterDirFilter === 'certified' ? 'bg-[#2563EB] text-white shadow-xs' : 'text-slate-600 hover:text-[#142543]'
               }`}
             >
-              Certified ({masterJobs.filter((j) => j.is_certified).length})
+              Certified ({masterJobs.filter((j) => j.is_certified).length.toLocaleString()})
             </button>
             <button
-              onClick={() => setMasterDirFilter('standard')}
+              onClick={() => {
+                setMasterDirFilter('standard');
+                setCurrentPage(1);
+              }}
               className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
                 masterDirFilter === 'standard' ? 'bg-slate-700 text-white shadow-xs' : 'text-slate-600 hover:text-[#142543]'
               }`}
             >
-              Standard ({masterJobs.filter((j) => !j.is_certified).length})
+              Standard ({masterJobs.filter((j) => !j.is_certified).length.toLocaleString()})
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {masterJobs
-            .filter((j) => {
-              if (masterDirFilter === 'certified' && !j.is_certified) return false;
-              if (masterDirFilter === 'standard' && j.is_certified) return false;
-              if (masterDirSearch.trim()) {
-                const q = masterDirSearch.toLowerCase();
-                return (
-                  (j.job_number || '').toLowerCase().includes(q) ||
-                  (j.job_name || '').toLowerCase().includes(q) ||
-                  (j.address || '').toLowerCase().includes(q) ||
-                  (j.county || '').toLowerCase().includes(q) ||
-                  (j.state || '').toLowerCase().includes(q)
-                );
-              }
-              return true;
-            })
-            .slice(0, displayLimit)
-            .map((job) => (
+        {(() => {
+          const filteredJobs = masterJobs.filter((j) => {
+            if (masterDirFilter === 'certified' && !j.is_certified) return false;
+            if (masterDirFilter === 'standard' && j.is_certified) return false;
+            if (masterDirSearch.trim()) {
+              const q = masterDirSearch.toLowerCase();
+              return (
+                (j.job_number || '').toLowerCase().includes(q) ||
+                (j.job_name || '').toLowerCase().includes(q) ||
+                (j.address || '').toLowerCase().includes(q) ||
+                (j.county || '').toLowerCase().includes(q) ||
+                (j.state || '').toLowerCase().includes(q) ||
+                ((j as any).project_manager || '').toLowerCase().includes(q)
+              );
+            }
+            return true;
+          });
+          const totalPages = Math.max(1, Math.ceil(filteredJobs.length / PAGE_SIZE));
+          const safePage = Math.min(currentPage, totalPages);
+          const startIdx = (safePage - 1) * PAGE_SIZE;
+          const pageJobs = filteredJobs.slice(startIdx, startIdx + PAGE_SIZE);
+
+          return (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {pageJobs.map((job) => (
               <div
                 key={job.id}
                 className="bg-white p-4 rounded-xl border border-slate-200 hover:border-blue-400 transition shadow-xs flex flex-col justify-between"
@@ -845,19 +865,52 @@ export default function MasterJobsDirectoryView({
                 </div>
               </div>
             ))}
-        </div>
+              </div>
 
-        {/* Load More Button */}
-        {masterJobs.length > displayLimit && (
-          <div className="pt-4 text-center">
-            <button
-              onClick={() => setDisplayLimit((prev) => prev + 90)}
-              className="px-6 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold shadow-xs transition"
-            >
-              Load More Jobs ({displayLimit} of {masterJobs.length} shown)
-            </button>
-          </div>
-        )}
+              {/* Pagination Controls */}
+              {filteredJobs.length > 0 && (
+                <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+                  <span className="font-mono">
+                    Showing {(startIdx + 1).toLocaleString()}&ndash;{Math.min(startIdx + PAGE_SIZE, filteredJobs.length).toLocaleString()} of {filteredJobs.length.toLocaleString()} jobs
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => setCurrentPage(1)}
+                      disabled={safePage === 1}
+                      className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50 cursor-pointer disabled:cursor-default"
+                    >
+                      &laquo; First
+                    </button>
+                    <button
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      disabled={safePage === 1}
+                      className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50 cursor-pointer disabled:cursor-default"
+                    >
+                      &lsaquo; Prev
+                    </button>
+                    <span className="px-3 py-1.5 font-mono font-bold text-[#142543]">
+                      Page {safePage} / {totalPages}
+                    </span>
+                    <button
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      disabled={safePage === totalPages}
+                      className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50 cursor-pointer disabled:cursor-default"
+                    >
+                      Next &rsaquo;
+                    </button>
+                    <button
+                      onClick={() => setCurrentPage(totalPages)}
+                      disabled={safePage === totalPages}
+                      className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-bold disabled:opacity-40 hover:bg-slate-50 cursor-pointer disabled:cursor-default"
+                    >
+                      Last &raquo;
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          );
+        })()}
       </div>
 
       {/* JOB ATTACHED DOCUMENTS MODAL */}
