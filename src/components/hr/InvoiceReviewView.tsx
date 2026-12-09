@@ -107,7 +107,7 @@ export default function InvoiceReviewView({
 
         if (res.ok) {
           const resData = await res.json();
-          if (resData.status === 'success' && resData.invoice?.id) {
+          if (resData.invoice?.id) {
             updatedChunks[idx] = {
               ...chunk,
               saved_invoice_id: resData.invoice.id,
@@ -308,7 +308,7 @@ export default function InvoiceReviewView({
         });
         if (res.ok) {
           const resData = await res.json();
-          if (resData.status === 'success' && resData.invoice?.id) {
+          if (resData.invoice?.id) {
             newSavedId = resData.invoice.id;
           }
         }

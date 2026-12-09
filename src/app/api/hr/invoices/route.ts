@@ -133,7 +133,7 @@ export async function POST(req: NextRequest) {
     notes: 'Invoice uploaded/created',
   });
 
-  return NextResponse.json({ invoice }, { status: 201 });
+  return NextResponse.json({ status: 'success', invoice }, { status: 201 });
 }
 
 export async function PATCH(req: NextRequest) {
@@ -200,7 +200,7 @@ export async function PATCH(req: NextRequest) {
     });
   }
 
-  return NextResponse.json({ invoice: updated });
+  return NextResponse.json({ status: 'success', invoice: updated });
 }
 
 export async function DELETE(req: NextRequest) {
@@ -218,5 +218,5 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  return NextResponse.json({ deleted: true });
+  return NextResponse.json({ status: 'success', deleted: true });
 }
