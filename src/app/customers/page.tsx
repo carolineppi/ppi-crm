@@ -409,32 +409,6 @@ export default function CustomersPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Link href="/" className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700">
-              Calendar
-            </Link>
-            <Link href="/estimator" className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700">
-              Estimator
-            </Link>
-            <Link href="/jobs" className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700">
-              Jobs
-            </Link>
-            <Link href="/accounting" className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700">
-              Accounting
-            </Link>
-            <Link href="/suppliers" className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700">
-              Suppliers
-            </Link>
-            <label className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 font-bold flex items-center gap-1.5 cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />
-              <span>{isImportingCsv ? 'Importing...' : 'Import Billing CSV'}</span>
-              <input
-                type="file"
-                accept=".csv,text/csv"
-                onChange={handleImportBillingCsv}
-                disabled={isImportingCsv}
-                className="hidden"
-              />
-            </label>
             <button
               type="button"
               onClick={() => {
