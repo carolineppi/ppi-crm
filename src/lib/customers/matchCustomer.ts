@@ -212,11 +212,13 @@ export async function upsertCustomerContact(
     email?: string | null;
     phone?: string | null;
     role?: string | null;
+    notes?: string | null;
     isPrimary?: boolean;
   }
 ): Promise<void> {
   const email = contact.email?.trim() || null;
   const phone = contact.phone?.trim() || null;
+  const notes = contact.notes?.trim() || null;
   const firstName = contact.firstName?.trim() || null;
   const lastName = contact.lastName?.trim() || null;
   const fullName =
@@ -261,6 +263,7 @@ export async function upsertCustomerContact(
         email: email || matched.email,
         phone: phone || matched.phone,
         role: contact.role?.trim() || matched.role,
+        notes: notes !== null ? notes : matched.notes,
         updated_at: new Date().toISOString(),
       })
       .eq('id', matched.id);
@@ -275,6 +278,7 @@ export async function upsertCustomerContact(
     email,
     phone,
     role: contact.role?.trim() || 'Point of Contact',
+    notes,
     is_primary: contact.isPrimary ?? list.length === 0,
   });
 }
