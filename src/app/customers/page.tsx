@@ -72,6 +72,10 @@ export default function CustomersPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [standingFilter, setStandingFilter] = useState('ALL');
   const [badPayOnly, setBadPayOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
+  const [totalCustomers, setTotalCustomers] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
@@ -104,12 +108,15 @@ export default function CustomersPage() {
   const [mergeSourceId, setMergeSourceId] = useState('');
   const [mergeTargetId, setMergeTargetId] = useState('');
   const [mergeSearch, setMergeSearch] = useState('');
+  const [mergePool, setMergePool] = useState<Customer[]>([]);
   const [isMerging, setIsMerging] = useState(false);
 
   const fetchCustomers = useCallback(async () => {
     setIsLoading(true);
     try {
       const params = new URLSearchParams();
+      params.set('page', String(page));
+      params.set('pageSize', String(pageSize));
       if (searchQuery.trim()) params.set('q', searchQuery.trim());
       if (standingFilter !== 'ALL') params.set('standing', standingFilter);
       if (badPayOnly) params.set('badPayOnly', '1');
@@ -117,16 +124,26 @@ export default function CustomersPage() {
       const data = await res.json();
       if (res.ok && data.customers) {
         setCustomers(data.customers);
+        setTotalCustomers(typeof data.total === 'number' ? data.total : data.customers.length);
+        setTotalPages(typeof data.totalPages === 'number' ? data.totalPages : 1);
       }
     } finally {
       setIsLoading(false);
     }
-  }, [searchQuery, standingFilter, badPayOnly]);
+  }, [searchQuery, standingFilter, badPayOnly, page, pageSize]);
 
   useEffect(() => {
     const t = setTimeout(fetchCustomers, 200);
     return () => clearTimeout(t);
   }, [fetchCustomers]);
+
+  const loadMergePool = useCallback(async () => {
+    const res = await fetch('/api/customers?page=1&pageSize=2000');
+    const data = await res.json();
+    if (res.ok && data.customers) {
+      setMergePool(data.customers);
+    }
+  }, []);
 
   const loadCustomerDetail = async (id: string) => {
     setSelectedId(id);
@@ -318,7 +335,7 @@ export default function CustomersPage() {
     }
   };
 
-  const mergeCandidates = customers.filter((c) => {
+  const mergeCandidates = (mergePool.length > 0 ? mergePool : customers).filter((c) => {
     const q = mergeSearch.trim().toLowerCase();
     if (!q) return true;
     return c.name.toLowerCase().includes(q) || (c.bill_to_name || '').toLowerCase().includes(q);
@@ -371,6 +388,7 @@ export default function CustomersPage() {
                 setMergeSourceId(selectedId || '');
                 setMergeTargetId('');
                 setMergeSearch('');
+                loadMergePool();
                 setShowMergeModal(true);
               }}
               className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 font-bold flex items-center gap-1.5"
@@ -410,14 +428,20 @@ export default function CustomersPage() {
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
               placeholder="Search customer name, bill-to, POC name, email, phone, city..."
               className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
           <select
             value={standingFilter}
-            onChange={(e) => setStandingFilter(e.target.value)}
+            onChange={(e) => {
+              setStandingFilter(e.target.value);
+              setPage(1);
+            }}
             className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold bg-white"
           >
             <option value="ALL">All Standings</option>
@@ -429,12 +453,15 @@ export default function CustomersPage() {
             <input
               type="checkbox"
               checked={badPayOnly}
-              onChange={(e) => setBadPayOnly(e.target.checked)}
+              onChange={(e) => {
+                setBadPayOnly(e.target.checked);
+                setPage(1);
+              }}
             />
             <span>Bad Pay Flagged Only</span>
           </label>
           <div className="text-xs font-bold text-slate-500 ml-auto">
-            {customers.length} customers
+            {totalCustomers.toLocaleString()} customers
           </div>
         </div>
 
@@ -491,6 +518,37 @@ export default function CustomersPage() {
                   );
                 })
               )}
+            </div>
+            <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[11px] font-semibold text-slate-600">
+              <span>
+                {totalCustomers === 0
+                  ? '0 of 0'
+                  : `Showing ${(page - 1) * pageSize + 1}–${Math.min(
+                      page * pageSize,
+                      totalCustomers
+                    )} of ${totalCustomers.toLocaleString()}`}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={page <= 1 || isLoading}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Prev
+                </button>
+                <span className="px-1.5 font-bold text-slate-700">
+                  Page {page} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={page >= totalPages || isLoading}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Next
+                </button>
+              </div>
             </div>
           </div>
 

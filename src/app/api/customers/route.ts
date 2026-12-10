@@ -18,52 +18,47 @@ export async function GET(request: NextRequest) {
     const standing = request.nextUrl.searchParams.get('standing') || '';
     const customerType = request.nextUrl.searchParams.get('type') || '';
     const badPayOnly = request.nextUrl.searchParams.get('badPayOnly') === '1';
+    const pageParam = Math.max(1, parseInt(request.nextUrl.searchParams.get('page') || '1', 10) || 1);
+    const pageSizeParam = Math.min(
+      2000,
+      Math.max(1, parseInt(request.nextUrl.searchParams.get('pageSize') || '50', 10) || 50)
+    );
 
-    let query = supabase
-      .from('customers')
-      .select('*, customer_contacts(*)')
-      .order('name', { ascending: true });
-
-    if (standing && standing !== 'ALL') {
-      query = query.eq('standing', standing);
-    }
-    if (customerType && customerType !== 'ALL') {
-      query = query.eq('customer_type', customerType);
-    }
-    if (badPayOnly) {
-      query = query.eq('bad_pay', true);
-    }
-
-    // Fetch up to 1500 customers (current dataset is ~1,124 rows)
-    const { data: customers, error } = await query.limit(1500);
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    const jobCountByCustomer = new Map<string, number>();
+    // Fetch all matching customers in 1,000-row pages so PostgREST's 1,000-row cap never truncates the directory
+    const allCustomers: any[] = [];
     for (let from = 0; ; from += 1000) {
-      const { data: jobCountsPage } = await supabase
-        .from('jobs')
-        .select('customer_id')
-        .not('customer_id', 'is', null)
+      let query = supabase
+        .from('customers')
+        .select('*, customer_contacts(*)')
+        .order('name', { ascending: true })
         .range(from, from + 999);
-      if (!jobCountsPage || jobCountsPage.length === 0) break;
-      for (const j of jobCountsPage) {
-        if (j.customer_id) {
-          jobCountByCustomer.set(j.customer_id, (jobCountByCustomer.get(j.customer_id) || 0) + 1);
-        }
+
+      if (standing && standing !== 'ALL') {
+        query = query.eq('standing', standing);
       }
-      if (jobCountsPage.length < 1000) break;
+      if (customerType && customerType !== 'ALL') {
+        query = query.eq('customer_type', customerType);
+      }
+      if (badPayOnly) {
+        query = query.eq('bad_pay', true);
+      }
+
+      const { data: pageRows, error } = await query;
+      if (error) {
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      if (!pageRows || pageRows.length === 0) break;
+      allCustomers.push(...pageRows);
+      if (pageRows.length < 1000) break;
     }
 
-    let list = (customers || []).map((c: any) => ({
+    let filtered = allCustomers.map((c: any) => ({
       ...c,
       contacts: Array.isArray(c.customer_contacts) ? c.customer_contacts : [],
-      job_count: jobCountByCustomer.get(c.id) || 0,
     }));
 
     if (q) {
-      list = list.filter((c: any) => {
+      filtered = filtered.filter((c: any) => {
         const contactHay = (c.contacts || [])
           .map((p: any) => `${p.full_name || ''} ${p.email || ''} ${p.phone || ''}`)
           .join(' ');
@@ -74,7 +69,49 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    return NextResponse.json({ customers: list });
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSizeParam));
+    const safePage = Math.min(pageParam, totalPages);
+    const startIdx = (safePage - 1) * pageSizeParam;
+    const pagedCustomers = filtered.slice(startIdx, startIdx + pageSizeParam);
+
+    const pagedIds = pagedCustomers.map((c: any) => c.id);
+    const jobCountByCustomer = new Map<string, number>();
+    if (pagedIds.length > 0) {
+      for (let i = 0; i < pagedIds.length; i += 200) {
+        const idChunk = pagedIds.slice(i, i + 200);
+        for (let from = 0; ; from += 1000) {
+          const { data: jobCountsPage } = await supabase
+            .from('jobs')
+            .select('customer_id')
+            .in('customer_id', idChunk)
+            .range(from, from + 999);
+          if (!jobCountsPage || jobCountsPage.length === 0) break;
+          for (const j of jobCountsPage) {
+            if (j.customer_id) {
+              jobCountByCustomer.set(
+                j.customer_id,
+                (jobCountByCustomer.get(j.customer_id) || 0) + 1
+              );
+            }
+          }
+          if (jobCountsPage.length < 1000) break;
+        }
+      }
+    }
+
+    const list = pagedCustomers.map((c: any) => ({
+      ...c,
+      job_count: jobCountByCustomer.get(c.id) || 0,
+    }));
+
+    return NextResponse.json({
+      customers: list,
+      total,
+      page: safePage,
+      pageSize: pageSizeParam,
+      totalPages,
+    });
   } catch (err: any) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to load customers' },
