@@ -1239,7 +1239,13 @@ function DashboardContent() {
                   <span>Open Estimator</span>
                   <ExternalLink className="w-3.5 h-3.5" />
                 </Link>
-                {selectedEstMsg.job_id && (
+                {selectedEstMsg.job_id &&
+                  ((profile?.roles || []).includes('admin') ||
+                    (profile?.roles || []).includes('pm') ||
+                    (profile?.roles || []).includes('calendar_manager') ||
+                    (profile?.roles || []).includes('hr') ||
+                    (profile?.roles || []).includes('warehouse') ||
+                    (profile?.roles || []).includes('install_coordinator')) && (
                   <Link
                     href="/jobs"
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"

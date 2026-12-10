@@ -36,8 +36,8 @@ export const ROLE_DEFINITIONS: Record<UserRole, RoleMeta> = {
     key: 'estimator',
     label: 'Estimator',
     scope: 'assigned',
-    description: 'Assigned bids & jobs, pricing books, customers, and quote builder.',
-    allowedRoutes: ['/dashboard', '/estimator', '/jobs', '/customers', '/suppliers', '/pricing'],
+    description: 'Assigned bids, pricing books, customers, and quote builder.',
+    allowedRoutes: ['/dashboard', '/estimator', '/customers', '/suppliers', '/pricing'],
   },
   pm: {
     key: 'pm',
@@ -179,13 +179,13 @@ export function getDefaultWidgetsForRoles(roles: string[]): DashboardWidgetConfi
       scope: has('calendar_manager') ? 'all' : 'mine',
     });
   }
-  if (has('pm') || has('estimator')) {
+  if (has('pm')) {
     widgets.push({
       id: 'my_jobs',
-      title: has('pm') ? 'Active Jobs & PM Queue' : 'My Won Jobs',
+      title: 'Active Jobs & PM Queue',
       enabled: true,
       span: 'half',
-      scope: has('pm') ? 'all' : 'mine',
+      scope: 'all',
     });
   }
   if (has('accounting')) {
