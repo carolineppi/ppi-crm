@@ -40,15 +40,20 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    const { data: jobCountsRaw } = await supabase
-      .from('jobs')
-      .select('id, customer_id');
-
     const jobCountByCustomer = new Map<string, number>();
-    for (const j of jobCountsRaw || []) {
-      if (j.customer_id) {
-        jobCountByCustomer.set(j.customer_id, (jobCountByCustomer.get(j.customer_id) || 0) + 1);
+    for (let from = 0; ; from += 1000) {
+      const { data: jobCountsPage } = await supabase
+        .from('jobs')
+        .select('customer_id')
+        .not('customer_id', 'is', null)
+        .range(from, from + 999);
+      if (!jobCountsPage || jobCountsPage.length === 0) break;
+      for (const j of jobCountsPage) {
+        if (j.customer_id) {
+          jobCountByCustomer.set(j.customer_id, (jobCountByCustomer.get(j.customer_id) || 0) + 1);
+        }
       }
+      if (jobCountsPage.length < 1000) break;
     }
 
     let list = (customers || []).map((c: any) => ({
