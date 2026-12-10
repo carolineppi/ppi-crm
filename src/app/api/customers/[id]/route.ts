@@ -145,6 +145,12 @@ export async function PATCH(
         else if (body[camel] !== undefined) updates[snake] = body[camel];
       }
 
+      if (updates.standing !== undefined) {
+        updates.bad_pay = updates.standing === 'Bad Pay';
+      } else if (updates.bad_pay !== undefined) {
+        updates.standing = updates.bad_pay ? 'Bad Pay' : 'No History';
+      }
+
       const { error } = await supabase.from('customers').update(updates).eq('id', id);
       if (error) {
         return NextResponse.json({ error: error.message }, { status: 500 });

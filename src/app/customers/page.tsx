@@ -177,7 +177,10 @@ export default function CustomersPage() {
       const res = await fetch(`/api/customers/${selectedId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editForm),
+        body: JSON.stringify({
+          ...editForm,
+          bad_pay: editForm.standing === 'Bad Pay',
+        }),
       });
       const data = await res.json();
       if (res.ok && data.customer) {
@@ -541,7 +544,7 @@ export default function CustomersPage() {
                       <div className="min-w-0">
                         <div className="font-bold text-xs text-slate-900 truncate flex items-center gap-1.5">
                           <span>{c.name}</span>
-                          {c.bad_pay && (
+                          {c.standing === 'Bad Pay' && (
                             <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[9px] font-extrabold uppercase">
                               Bad Pay
                             </span>
@@ -610,7 +613,7 @@ export default function CustomersPage() {
               </div>
             ) : (
               <>
-                {selectedCustomer.bad_pay && (
+                {selectedCustomer.standing === 'Bad Pay' && (
                   <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex items-start gap-2.5">
                     <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
                     <div>

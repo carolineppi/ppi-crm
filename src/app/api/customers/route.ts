@@ -136,17 +136,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Customer name is required' }, { status: 400 });
     }
 
+    const standing = body.standing || 'No History';
     const payload = {
       name,
       normalized_name: normalizeCompanyName(name) || name.toLowerCase(),
       customer_type: body.customerType || body.customer_type || 'Contractor',
-      standing: body.standing || 'No History',
+      standing,
       main_phone: body.mainPhone || body.main_phone || null,
       billing_email: body.billingEmail || body.billing_email || null,
       billing_postal_address: body.billingPostalAddress || body.billing_postal_address || null,
       billing_phone: body.billingPhone || body.billing_phone || null,
       general_notes: body.generalNotes || body.general_notes || null,
-      bad_pay: Boolean(body.badPay ?? body.bad_pay ?? false),
+      bad_pay: standing === 'Bad Pay',
       bad_pay_notes: body.badPayNotes || body.bad_pay_notes || null,
       bill_day: body.billDay || body.bill_day || null,
       billing_platform: body.billingPlatform || body.billing_platform || null,
