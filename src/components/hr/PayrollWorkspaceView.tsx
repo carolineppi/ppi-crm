@@ -1,6 +1,8 @@
-'use client';
+﻿'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import HrNavTabs, { HR_TOOL_ROUTES } from '@/components/hr/HrNavTabs';
 import SettingsView from '@/components/hr/SettingsView';
 import TSheetsSyncView from '@/components/hr/TSheetsSyncView';
 import SavedPayrollRoundsView from '@/components/hr/SavedPayrollRoundsView';
@@ -155,6 +157,7 @@ export interface WorkerData {
 export type WorkspaceTool = 'dashboard' | 'invoices' | 'job_cp_reports' | 'contract_intake' | 'audit_vault' | 'master_directory' | 'settings' | 'tsheets_sync' | 'employee_payroll' | 'saved_rounds' | 'installer_invoices' | 'accounting_queue';
 
 export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { initialTool?: WorkspaceTool }) {
+  const router = useRouter();
   const [currentUser, setCurrentUser] = useState<AppUser>(DEFAULT_USERS[0]);
 
   useEffect(() => {
@@ -178,7 +181,7 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
           role: mappedRole,
           roleTitle: roles.join(', ').toUpperCase() || mappedRole.toUpperCase(),
           avatarColor: mappedRole === 'admin' ? 'bg-[#142543] text-white' : 'bg-[#b84d94] text-white',
-          avatarIcon: mappedRole === 'admin' ? '🛡️' : '👩‍💼',
+          avatarIcon: mappedRole === 'admin' ? 'ðŸ›¡ï¸' : 'ðŸ‘©â€ðŸ’¼',
           description: '',
           canManageUsers: mappedRole === 'admin',
           allowedTools: DEFAULT_USERS[0].allowedTools,
@@ -236,29 +239,25 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
     }
   };
 
-  // Operations Hub - Active Tool Selector
-  const [activeTool, setActiveTool] = useState<WorkspaceTool>(initialTool);
+  // Operations Hub - Active Tool Selector (URL-synced)
+  const [activeTool, setActiveToolState] = useState<WorkspaceTool>(initialTool);
   const [adminDashboardTab, setAdminDashboardTab] = useState<'tracker' | 'operations'>('tracker');
   const [reopenedRound, setReopenedRound] = useState<any | null>(null);
   const [activePayrollSchedule, setActivePayrollSchedule] = useState<PayrollScheduleComputed | null>(null);
 
-  // Top bar user profile dropdown state
-  const [showTopUserDropdown, setShowTopUserDropdown] = useState(false);
-  const topUserMenuRef = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (topUserMenuRef.current && !topUserMenuRef.current.contains(event.target as Node)) {
-        setShowTopUserDropdown(false);
-      }
+    setActiveToolState(initialTool);
+  }, [initialTool]);
+
+  const setActiveTool = (tool: WorkspaceTool) => {
+    setActiveToolState(tool);
+    if (tool === 'audit_vault') fetchAuditRecords();
+    if (tool === 'employee_payroll') fetchPayrollEmployees();
+    const targetRoute = HR_TOOL_ROUTES[tool];
+    if (targetRoute) {
+      router.push(targetRoute);
     }
-    if (showTopUserDropdown) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [showTopUserDropdown]);
+  };
 
   const [payrollEmployees, setPayrollEmployees] = useState<EmployeeJoinedData[]>([]);
 
@@ -353,303 +352,22 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
 
   return (
     <main className="min-h-[calc(100vh-56px)] w-full bg-[#F1F4FD] flex flex-col font-sans select-text overflow-x-hidden">
-      {/* HORIZONTAL HR NAVIGATION BAR (underneath Job Tracking CRM) */}
-      <nav className="w-full bg-[#0d1b2e] border-b border-[#15253b] px-4 py-2 flex items-center justify-between gap-2 overflow-x-auto shrink-0 z-20 select-none">
-        <div className="flex items-center gap-1 overflow-x-auto">
-          {/* 1. Home */}
-          <button
-            onClick={() => setActiveTool('dashboard')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTool === 'dashboard'
-                ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <i className="fa-solid fa-house text-xs"></i>
-            <span>Home</span>
-          </button>
-
-          {/* 2. Subcontractor Invoices AI */}
-          {canAccessTool('invoices') && (
-            <button
-              onClick={() => setActiveTool('invoices')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTool === 'invoices'
-                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-              title="Invoice OCR & Subcontractor Invoices AI"
-            >
-              <i className="fa-solid fa-file-invoice-dollar text-xs"></i>
-              <span>Subcontractor Invoices AI</span>
-            </button>
-          )}
-
-          {/* 2B. Job Certified Payroll Forms */}
-          {canAccessTool('job_cp_reports') && (
-            <button
-              onClick={() => setActiveTool('job_cp_reports')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTool === 'job_cp_reports'
-                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-              title="Job Certified Payroll Forms & Grouped Invoices"
-            >
-              <i className="fa-solid fa-file-signature text-xs"></i>
-              <span>Job Certified Payroll</span>
-            </button>
-          )}
-
-          {/* 3. T-Sheets Sync */}
-          {canAccessTool('tsheets_sync') && (
-            <button
-              onClick={() => setActiveTool('tsheets_sync')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTool === 'tsheets_sync'
-                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-              title="TSheets Timecard Sync & ConnectPay Batch"
-            >
-              <span className="font-black text-xs">T</span>
-              <span>T-Sheets Sync</span>
-            </button>
-          )}
-
-          {/* 4. Saved Rounds */}
-          {canAccessTool('saved_rounds') && (
-            <button
-              onClick={() => setActiveTool('saved_rounds')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTool === 'saved_rounds'
-                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-              title="Saved Payroll Rounds & Historical Batches"
-            >
-              <i className="fa-solid fa-arrows-rotate text-xs"></i>
-              <span>Saved Rounds</span>
-            </button>
-          )}
-
-          {/* 5. Contract Intake */}
-          {canAccessTool('contract_intake') && (
-            <button
-              onClick={() => setActiveTool('contract_intake')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTool === 'contract_intake'
-                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-              title="Contract Intake & Wage Schedules"
-            >
-              <i className="fa-solid fa-briefcase text-xs"></i>
-              <span>Contract Intake</span>
-            </button>
-          )}
-
-          {/* Installer Approvals */}
-          {(currentUser.role === 'installer' || currentUser.role === 'admin' || currentUser.role === 'accounting') && (
-            <button
-              onClick={() => setActiveTool('installer_invoices')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTool === 'installer_invoices'
-                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-              title="Installer Subcontractor Invoices Queue"
-            >
-              <i className="fa-solid fa-hammer text-xs"></i>
-              <span>Installer Approvals</span>
-            </button>
-          )}
-
-          {/* Accounting Queue */}
-          {(currentUser.role === 'accounting' || currentUser.role === 'admin') && (
-            <button
-              onClick={() => setActiveTool('accounting_queue')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTool === 'accounting_queue'
-                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-              title="Accounting & ConnectPay Processing Queue"
-            >
-              <i className="fa-solid fa-briefcase text-xs"></i>
-              <span>Accounting Queue</span>
-            </button>
-          )}
-
-          {/* 6. Jobs Directory */}
-          {canAccessTool('master_directory') && (
-            <button
-              onClick={() => setActiveTool('master_directory')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTool === 'master_directory'
-                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-              title="Master Jobs & Wage Schedules Directory"
-            >
-              <i className="fa-solid fa-hammer text-xs"></i>
-              <span>Jobs Directory</span>
-            </button>
-          )}
-
-          {/* 7. Payroll Personnel */}
-          {canAccessTool('employee_payroll') && (
-            <button
-              onClick={() => {
-                fetchPayrollEmployees();
-                setActiveTool('employee_payroll');
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTool === 'employee_payroll'
-                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-              title="Employee Payroll Personnel & Fringe Benefits"
-            >
-              <i className="fa-solid fa-user text-xs"></i>
-              <span>Payroll Personnel</span>
-            </button>
-          )}
-
-          {/* 8. Audit Vault */}
-          {canAccessTool('audit_vault') && (
-            <button
-              onClick={() => {
-                fetchAuditRecords();
-                setActiveTool('audit_vault');
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTool === 'audit_vault'
-                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-              title="Compliance Audit Vault & WH-347 Archive"
-            >
-              <i className="fa-solid fa-magnifying-glass-dollar text-xs"></i>
-              <span>Audit Vault</span>
-            </button>
-          )}
-
-          {/* 9. Settings */}
-          {canAccessTool('settings') && (
-            <button
-              onClick={() => setActiveTool('settings')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTool === 'settings'
-                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-              title="Open Settings & Database Management"
-            >
-              <i className="fa-solid fa-gear text-xs"></i>
-              <span>Settings</span>
-            </button>
-          )}
-        </div>
-      </nav>
+      <HrNavTabs
+        activeTool={activeTool}
+        onSelectTool={(tool) => {
+          setActiveToolState(tool);
+          if (tool === 'audit_vault') fetchAuditRecords();
+          if (tool === 'employee_payroll') fetchPayrollEmployees();
+        }}
+        canAccessTool={canAccessTool}
+        currentUserRole={currentUser.role}
+        isAdmin={currentUser.role === 'admin' || currentUser.id === 'caroline'}
+        adminDashboardTab={adminDashboardTab}
+        onAdminDashboardTabChange={setAdminDashboardTab}
+      />
 
       {/* MAIN CONTENT AREA */}
       <div className="flex-1 flex flex-col min-w-0 bg-[#F1F4FD]">
-        {/* Top Navigation Bar (Present across all views including Dashboard) */}
-        <header className="h-16 bg-white border-b border-slate-200/90 px-8 flex items-center justify-between shrink-0 shadow-xs z-30">
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2">
-              {activeTool === 'dashboard' ? (
-                <div className="flex items-center gap-2">
-                  <span className="text-[#142543] font-black text-lg tracking-tight">
-                    Dashboard
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <button
-                    onClick={() => setActiveTool('dashboard')}
-                    className="text-slate-400 hover:text-[#2563EB] transition font-bold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span>Dashboard</span>
-                    <span className="text-slate-300 font-normal">/</span>
-                  </button>
-                  <span className="text-[#142543] font-bold text-sm tracking-wide">
-                    {TOOL_DISPLAY_NAMES[activeTool] || activeTool.replace(/_/g, ' ')}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Admin Toggle between Tracker & Operations */}
-            {activeTool === 'dashboard' && (currentUser.role === 'admin' || currentUser.id === 'caroline') && (
-              <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200 ml-2">
-                <button
-                  onClick={() => setAdminDashboardTab('tracker')}
-                  className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                    adminDashboardTab === 'tracker'
-                      ? 'bg-[#2563EB] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span>ðŸ—ºï¸</span>
-                  <span>Tracker</span>
-                </button>
-                <button
-                  onClick={() => setAdminDashboardTab('operations')}
-                  className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                    adminDashboardTab === 'operations'
-                      ? 'bg-[#2563EB] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span>ðŸ“Š</span>
-                  <span>Operations</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Right Side: Circular Logged In Avatar with Initials & Floating Overlay Menu */}
-          <div ref={topUserMenuRef} className="relative">
-            <button
-              onClick={() => setShowTopUserDropdown((prev) => !prev)}
-              className={`w-11 h-11 rounded-full ${getUserAvatarBg(currentUser)} flex items-center justify-center font-bold text-sm tracking-wide shadow-xs hover:opacity-95 transition cursor-pointer select-none`}
-              title={`User Profile (${currentUser.name})`}
-              aria-expanded={showTopUserDropdown}
-            >
-              {getUserInitials(currentUser)}
-            </button>
-
-            {/* Floating Dropdown Card */}
-            {showTopUserDropdown && (
-              <div className="absolute right-0 top-full mt-2 w-48 bg-white rounded-xl shadow-xl border border-slate-200/90 py-2 z-50 animate-in fade-in zoom-in-95 duration-100 font-sans">
-                <div className="px-4 py-2 border-b border-slate-100">
-                  <p className="text-xs font-bold text-[#142543] truncate">{currentUser.name}</p>
-                  <p className="text-[10px] text-slate-500 capitalize truncate">{currentUser.roleTitle || currentUser.role}</p>
-                </div>
-                <button
-                  onClick={() => {
-                    setShowTopUserDropdown(false);
-                    setActiveTool('settings');
-                  }}
-                  className="w-full text-left px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-[#2563EB] transition cursor-pointer flex items-center gap-2"
-                >
-                  <i className="fa-solid fa-gear text-slate-400"></i>
-                  <span>Settings</span>
-                </button>
-                <a
-                  href="/dashboard"
-                  className="w-full text-left px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-[#2563EB] transition cursor-pointer flex items-center gap-2"
-                >
-                  <i className="fa-solid fa-arrow-left text-slate-400"></i>
-                  <span>Back to CRM</span>
-                </a>
-              </div>
-            )}
-          </div>
-        </header>
-
         {/* Tool Viewport */}
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           {/* TOOL 0: CENTRAL DASHBOARD / ADMIN ROADMAP TRACKER */}
@@ -671,7 +389,7 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
                       onClick={() => setAdminDashboardTab('tracker')}
                       className="px-3 py-1 rounded-lg bg-purple-900/60 hover:bg-purple-800 text-purple-200 border border-purple-600/60 text-xs font-bold transition flex items-center gap-1.5"
                     >
-                      <span>ðŸ—ºï¸</span>
+                      <span>Ã°Å¸â€”ÂºÃ¯Â¸Â</span>
                       <span>Back to Progress Tracker</span>
                     </button>
                   </div>

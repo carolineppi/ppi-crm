@@ -288,36 +288,60 @@ export default function JaciDashboardView({
   const reviewedInvoices = invoices.length > 0
     ? invoices.filter((i) => i.status === 'approved' || i.status === 'denied' || Boolean(i.reviewed_at) || Boolean(i.reviewed_by)).length
     : 40;
+  const pendingInvoices = Math.max(0, totalInvoices - reviewedInvoices);
+  const certifiedJobsCount = masterJobs.filter((j) => j.is_certified).length;
+
+  const recommendedStep =
+    pendingInvoices > 0
+      ? {
+          stepNumber: 1,
+          label: `Step 1: Review ${pendingInvoices} Pending Invoice${pendingInvoices === 1 ? '' : 's'}`,
+          action: onOpenInvoiceReview,
+        }
+      : {
+          stepNumber: 2,
+          label: 'Step 2: Sync T-Sheets & Calculate Payroll',
+          action: onOpenTSheetsSync,
+        };
 
   return (
-    <div className="flex-1 flex flex-col overflow-y-auto bg-[#f2f5f9] text-slate-800 p-8 sm:p-12 font-sans select-none">
-      <div className="max-w-6xl mx-auto w-full">
-        {/* Top Header Row: Greeting */}
-        <div className="pb-2">
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
-            Hello <span className="text-[#b70020]">Jaci</span>
-          </h1>
-          <p className="text-base sm:text-lg text-slate-600 font-medium mt-1">
-            {todayFormatted}
-          </p>
+    <div className="flex-1 flex flex-col overflow-y-auto bg-[#f2f5f9] text-slate-800 p-6 sm:p-10 font-sans select-none">
+      <div className="max-w-6xl mx-auto w-full space-y-8">
+        {/* Top Header Row: Greeting + Primary Next-Step CTA */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
+              Hello <span className="text-[#b70020]">{currentUser.name || 'Jaci'}</span>
+            </h1>
+            <p className="text-sm sm:text-base text-slate-600 font-medium mt-1">
+              {todayFormatted}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={recommendedStep.action}
+            className="inline-flex items-center gap-2.5 px-5 py-3 rounded-xl bg-[#142543] hover:bg-[#1e3660] text-white text-sm font-bold shadow-md hover:shadow-lg transition cursor-pointer shrink-0"
+          >
+            <span>{recommendedStep.label}</span>
+            <i className="fa-solid fa-arrow-right text-xs" />
+          </button>
         </div>
 
         {/* Dynamic Status / Metrics Banner Card */}
-        <div className="bg-white rounded-xl border border-slate-200/90 shadow-[0_2px_10px_rgba(0,0,0,0.04)] py-6 px-8 mt-6">
+        <div className="bg-white rounded-xl border border-slate-200/90 shadow-[0_2px_10px_rgba(0,0,0,0.04)] py-5 px-6 sm:px-8">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* 1. Next Payroll is Due in with Editable Pencil Icon */}
             <div className="flex flex-col">
-              <span className="text-sm font-bold text-slate-900">
-                Next Payroll is Due in:
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Active Pay Period
               </span>
               <div className="mt-1 flex items-baseline gap-2 flex-wrap">
-                <span className="text-lg font-bold text-red-600">
-                  {schedule.daysRemaining} Days
+                <span className="text-lg font-extrabold text-red-600">
+                  {schedule.daysRemaining} Days Left
                 </span>
-                <span className="text-sm text-slate-800 font-medium">
+                <span className="text-sm text-slate-800 font-semibold">
                   ({schedule.periodStartDisplay} - {schedule.periodEndDisplay})
                 </span>
-                {/* Pencil Edit Button beside the date span */}
                 <button
                   type="button"
                   onClick={handleOpenEditSchedule}
@@ -329,7 +353,7 @@ export default function JaciDashboardView({
                 </button>
               </div>
               {schedule.dueDateDisplay && (
-                <span className="text-[11px] text-slate-500 font-medium mt-0.5">
+                <span className="text-xs text-slate-500 font-medium mt-0.5">
                   Due {schedule.dueDateDisplay}
                 </span>
               )}
@@ -339,15 +363,16 @@ export default function JaciDashboardView({
             <div className="flex flex-col">
               <button
                 onClick={onOpenTSheetsSync}
-                className="flex items-center gap-1.5 text-sm font-bold text-slate-900 hover:text-blue-600 transition group text-left cursor-pointer"
+                className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 hover:text-blue-600 transition group text-left cursor-pointer"
               >
                 <span>T-Sheets Ready</span>
-                <i className="fa-solid fa-chevron-right text-xs text-slate-800 group-hover:text-blue-600 transition-transform group-hover:translate-x-0.5"></i>
+                <i className="fa-solid fa-chevron-right text-[10px] group-hover:translate-x-0.5 transition-transform"></i>
               </button>
-              <div className="mt-1">
-                <span className="text-lg font-bold text-red-600">
-                  {tSheetsCount}
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-lg font-extrabold text-slate-900">
+                  {isLoadingTSheets ? '...' : tSheetsCount}
                 </span>
+                <span className="text-xs text-slate-500 font-medium">active crew members</span>
               </div>
             </div>
 
@@ -355,139 +380,219 @@ export default function JaciDashboardView({
             <div className="flex flex-col">
               <button
                 onClick={onOpenInvoiceReview}
-                className="flex items-center gap-1.5 text-sm font-bold text-slate-900 hover:text-blue-600 transition group text-left cursor-pointer"
+                className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 hover:text-blue-600 transition group text-left cursor-pointer"
               >
-                <span>Invoices Submitted</span>
-                <i className="fa-solid fa-chevron-right text-xs text-slate-800 group-hover:text-blue-600 transition-transform group-hover:translate-x-0.5"></i>
+                <span>Subcontractor Invoices</span>
+                <i className="fa-solid fa-chevron-right text-[10px] group-hover:translate-x-0.5 transition-transform"></i>
               </button>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-lg font-bold text-red-600">
-                  {totalInvoices}
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className={`text-lg font-extrabold ${pendingInvoices > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                  {isLoadingInvoices ? '...' : `${pendingInvoices} Pending`}
                 </span>
-                <span className="text-sm text-slate-800 font-medium">
-                  ({reviewedInvoices} Reviewed)
+                <span className="text-xs text-slate-500 font-medium">
+                  ({reviewedInvoices}/{totalInvoices} reviewed)
                 </span>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Section Heading */}
-        <h2 className="text-2xl font-bold text-slate-900 tracking-tight mt-10 mb-6">
-          What Would You Like to Do Today?
-        </h2>
+        {/* SECTION 1: BI-WEEKLY PAYROLL WORKFLOW (STEPS 1 -> 4) */}
+        <div>
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">
+                Bi-Weekly Payroll Workflow
+              </h2>
+              <p className="text-xs text-slate-500 font-medium">
+                Follow steps 1 through 4 in order for each pay period
+              </p>
+            </div>
+          </div>
 
-        {/* 6 Action Cards Grid (2 rows x 3 columns) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {/* Card 1: Run Invoices */}
-          <button
-            onClick={onOpenInvoiceReview}
-            className="bg-white rounded-xl p-6 border border-slate-200/90 shadow-[0_2px_10px_rgba(0,0,0,0.04)] hover:shadow-[0_6px_18px_rgba(0,0,0,0.08)] hover:border-slate-300 transition flex items-center justify-between text-left group cursor-pointer"
-          >
-            <div className="flex flex-col justify-between h-full py-1">
-              <span className="text-base font-bold text-slate-900 leading-tight">
-                Run Invoices
-              </span>
-              <div className="mt-3">
-                <i className="fa-solid fa-arrow-right text-red-600 text-lg group-hover:translate-x-1 transition-transform"></i>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Step 1: Review Invoices */}
+            <button
+              onClick={onOpenInvoiceReview}
+              className={`bg-white rounded-xl p-5 border shadow-xs hover:shadow-md transition flex flex-col justify-between text-left group cursor-pointer ${
+                pendingInvoices > 0
+                  ? 'border-blue-400 ring-1 ring-blue-100'
+                  : 'border-slate-200/90 hover:border-slate-300'
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[11px] font-extrabold">
+                    STEP 1
+                  </span>
+                  <div className="w-9 h-9 rounded-lg bg-[#dbe8fd] flex items-center justify-center">
+                    <i className="fa-solid fa-file-invoice-dollar text-[#1e60d2] text-base"></i>
+                  </div>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">Review Sub Invoices</h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  OCR &amp; match subcontractor invoices to job codes before payroll.
+                </p>
               </div>
-            </div>
-            <div className="w-16 h-16 rounded-xl bg-[#dbe8fd] flex items-center justify-center shrink-0">
-              <i className="fa-solid fa-file-invoice-dollar text-[#1e60d2] text-2xl"></i>
-            </div>
-          </button>
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+                <span className={pendingInvoices > 0 ? 'text-red-600' : 'text-emerald-600'}>
+                  {pendingInvoices > 0 ? `${pendingInvoices} to review` : 'All reviewed'}
+                </span>
+                <i className="fa-solid fa-arrow-right text-blue-600 group-hover:translate-x-1 transition-transform"></i>
+              </div>
+            </button>
 
-          {/* Card 2: Run T-Sheets */}
-          <button
-            onClick={onOpenTSheetsSync}
-            className="bg-white rounded-xl p-6 border border-slate-200/90 shadow-[0_2px_10px_rgba(0,0,0,0.04)] hover:shadow-[0_6px_18px_rgba(0,0,0,0.08)] hover:border-slate-300 transition flex items-center justify-between text-left group cursor-pointer"
-          >
-            <div className="flex flex-col justify-between h-full py-1">
-              <span className="text-base font-bold text-slate-900 leading-tight">
-                Run T-Sheets
-              </span>
-              <div className="mt-3">
-                <i className="fa-solid fa-arrow-right text-red-600 text-lg group-hover:translate-x-1 transition-transform"></i>
+            {/* Step 2: Sync T-Sheets & Calculate */}
+            <button
+              onClick={onOpenTSheetsSync}
+              className={`bg-white rounded-xl p-5 border shadow-xs hover:shadow-md transition flex flex-col justify-between text-left group cursor-pointer ${
+                pendingInvoices === 0
+                  ? 'border-blue-400 ring-1 ring-blue-100'
+                  : 'border-slate-200/90 hover:border-slate-300'
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[11px] font-extrabold">
+                    STEP 2
+                  </span>
+                  <div className="w-9 h-9 rounded-lg bg-[#dbe8fd] flex items-center justify-center">
+                    <span className="text-[#1e60d2] text-lg font-black leading-none">T</span>
+                  </div>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">TSheets &amp; Pay Calc</h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Sync timecards, apply prevailing wages &amp; export ConnectPay CSV.
+                </p>
               </div>
-            </div>
-            <div className="w-16 h-16 rounded-xl bg-[#dbe8fd] flex items-center justify-center shrink-0">
-              <span className="text-[#1e60d2] text-3xl font-black font-sans leading-none select-none">
-                T
-              </span>
-            </div>
-          </button>
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+                <span className="text-slate-600">{tSheetsCount} crew ready</span>
+                <i className="fa-solid fa-arrow-right text-blue-600 group-hover:translate-x-1 transition-transform"></i>
+              </div>
+            </button>
 
-          {/* Card 3: Job CP Forms & WH-347s */}
-          <button
-            onClick={onOpenJobCpReports || onOpenAuditVault}
-            className="bg-white rounded-xl p-6 border border-slate-200/90 shadow-[0_2px_10px_rgba(0,0,0,0.04)] hover:shadow-[0_6px_18px_rgba(0,0,0,0.08)] hover:border-slate-300 transition flex items-center justify-between text-left group cursor-pointer"
-          >
-            <div className="flex flex-col justify-between h-full py-1">
-              <span className="text-base font-bold text-slate-900 leading-tight">
-                Job CP Forms &amp; WH-347s
-              </span>
-              <div className="mt-3">
-                <i className="fa-solid fa-arrow-right text-red-600 text-lg group-hover:translate-x-1 transition-transform"></i>
+            {/* Step 3: Certified Payroll Forms */}
+            <button
+              onClick={onOpenJobCpReports || onOpenAuditVault}
+              className="bg-white rounded-xl p-5 border border-slate-200/90 hover:border-slate-300 shadow-xs hover:shadow-md transition flex flex-col justify-between text-left group cursor-pointer"
+            >
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[11px] font-extrabold">
+                    STEP 3
+                  </span>
+                  <div className="w-9 h-9 rounded-lg bg-[#dbe8fd] flex items-center justify-center">
+                    <i className="fa-solid fa-file-signature text-[#1e60d2] text-base"></i>
+                  </div>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">Certified Payroll (WH-347)</h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Generate &amp; verify WH-347 and state compliance forms by job.
+                </p>
               </div>
-            </div>
-            <div className="w-16 h-16 rounded-xl bg-[#dbe8fd] flex items-center justify-center shrink-0">
-              <i className="fa-solid fa-file-signature text-[#1e60d2] text-2xl"></i>
-            </div>
-          </button>
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+                <span className="text-slate-600">{certifiedJobsCount} certified jobs</span>
+                <i className="fa-solid fa-arrow-right text-blue-600 group-hover:translate-x-1 transition-transform"></i>
+              </div>
+            </button>
 
-          {/* Card 4: Review Contracts */}
-          <button
-            onClick={onOpenContractIntake}
-            className="bg-white rounded-xl p-6 border border-slate-200/90 shadow-[0_2px_10px_rgba(0,0,0,0.04)] hover:shadow-[0_6px_18px_rgba(0,0,0,0.08)] hover:border-slate-300 transition flex items-center justify-between text-left group cursor-pointer"
-          >
-            <div className="flex flex-col justify-between h-full py-1">
-              <span className="text-base font-bold text-slate-900 leading-tight">
-                Review Contracts
-              </span>
-              <div className="mt-3">
-                <i className="fa-solid fa-arrow-right text-red-600 text-lg group-hover:translate-x-1 transition-transform"></i>
+            {/* Step 4: Saved Rounds & Archive */}
+            <button
+              onClick={onOpenSavedRounds}
+              className="bg-white rounded-xl p-5 border border-slate-200/90 hover:border-slate-300 shadow-xs hover:shadow-md transition flex flex-col justify-between text-left group cursor-pointer"
+            >
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[11px] font-extrabold">
+                    STEP 4
+                  </span>
+                  <div className="w-9 h-9 rounded-lg bg-[#dbe8fd] flex items-center justify-center">
+                    <i className="fa-solid fa-layer-group text-[#1e60d2] text-base"></i>
+                  </div>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">Saved Rounds &amp; Closeout</h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Review finalized payroll rounds, reopen batches &amp; close out.
+                </p>
               </div>
-            </div>
-            <div className="w-16 h-16 rounded-xl bg-[#dbe8fd] flex items-center justify-center shrink-0">
-              <i className="fa-solid fa-briefcase text-[#1e60d2] text-2xl"></i>
-            </div>
-          </button>
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+                <span className="text-slate-600">View archive</span>
+                <i className="fa-solid fa-arrow-right text-blue-600 group-hover:translate-x-1 transition-transform"></i>
+              </div>
+            </button>
+          </div>
+        </div>
 
-          {/* Card 5: Input Job */}
-          <button
-            onClick={onOpenMasterDirectory}
-            className="bg-white rounded-xl p-6 border border-slate-200/90 shadow-[0_2px_10px_rgba(0,0,0,0.04)] hover:shadow-[0_6px_18px_rgba(0,0,0,0.08)] hover:border-slate-300 transition flex items-center justify-between text-left group cursor-pointer"
-          >
-            <div className="flex flex-col justify-between h-full py-1">
-              <span className="text-base font-bold text-slate-900 leading-tight">
-                Input Job
-              </span>
-              <div className="mt-3">
-                <i className="fa-solid fa-arrow-right text-red-600 text-lg group-hover:translate-x-1 transition-transform"></i>
+        {/* SECTION 2: SETUP, DIRECTORIES & COMPLIANCE */}
+        <div>
+          <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-500 mb-3">
+            Setup, Directories &amp; Compliance
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <button
+              onClick={onOpenContractIntake}
+              className="bg-white rounded-xl p-4 border border-slate-200/90 hover:border-slate-300 shadow-xs hover:shadow-sm transition flex items-center justify-between text-left group cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
+                  <i className="fa-solid fa-magnifying-glass-chart text-slate-700 text-base"></i>
+                </div>
+                <div>
+                  <span className="text-sm font-bold text-slate-900 block">Contract Scanner</span>
+                  <span className="text-[11px] text-slate-500">Prevailing wage intake</span>
+                </div>
               </div>
-            </div>
-            <div className="w-16 h-16 rounded-xl bg-[#dbe8fd] flex items-center justify-center shrink-0">
-              <i className="fa-solid fa-hammer text-[#1e60d2] text-2xl"></i>
-            </div>
-          </button>
+              <i className="fa-solid fa-chevron-right text-xs text-slate-400 group-hover:text-blue-600 transition"></i>
+            </button>
 
-          {/* Card 6: Settings */}
-          <button
-            onClick={onOpenSettings}
-            className="bg-white rounded-xl p-6 border border-slate-200/90 shadow-[0_2px_10px_rgba(0,0,0,0.04)] hover:shadow-[0_6px_18px_rgba(0,0,0,0.08)] hover:border-slate-300 transition flex items-center justify-between text-left group cursor-pointer"
-          >
-            <div className="flex flex-col justify-between h-full py-1">
-              <span className="text-base font-bold text-slate-900 leading-tight">
-                Settings
-              </span>
-              <div className="mt-3">
-                <i className="fa-solid fa-arrow-right text-red-600 text-lg group-hover:translate-x-1 transition-transform"></i>
+            <button
+              onClick={onOpenMasterDirectory}
+              className="bg-white rounded-xl p-4 border border-slate-200/90 hover:border-slate-300 shadow-xs hover:shadow-sm transition flex items-center justify-between text-left group cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
+                  <i className="fa-solid fa-briefcase text-slate-700 text-base"></i>
+                </div>
+                <div>
+                  <span className="text-sm font-bold text-slate-900 block">Master Jobs</span>
+                  <span className="text-[11px] text-slate-500">{masterJobs.length} jobs &amp; wage scales</span>
+                </div>
               </div>
-            </div>
-            <div className="w-16 h-16 rounded-xl bg-[#dbe8fd] flex items-center justify-center shrink-0">
-              <i className="fa-solid fa-gear text-[#1e60d2] text-2xl"></i>
-            </div>
-          </button>
+              <i className="fa-solid fa-chevron-right text-xs text-slate-400 group-hover:text-blue-600 transition"></i>
+            </button>
+
+            <button
+              onClick={onOpenAuditVault}
+              className="bg-white rounded-xl p-4 border border-slate-200/90 hover:border-slate-300 shadow-xs hover:shadow-sm transition flex items-center justify-between text-left group cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
+                  <i className="fa-solid fa-shield-halved text-slate-700 text-base"></i>
+                </div>
+                <div>
+                  <span className="text-sm font-bold text-slate-900 block">Audit Vault</span>
+                  <span className="text-[11px] text-slate-500">{auditRecords.length} compliance records</span>
+                </div>
+              </div>
+              <i className="fa-solid fa-chevron-right text-xs text-slate-400 group-hover:text-blue-600 transition"></i>
+            </button>
+
+            <button
+              onClick={onOpenSettings}
+              className="bg-white rounded-xl p-4 border border-slate-200/90 hover:border-slate-300 shadow-xs hover:shadow-sm transition flex items-center justify-between text-left group cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
+                  <i className="fa-solid fa-sliders text-slate-700 text-base"></i>
+                </div>
+                <div>
+                  <span className="text-sm font-bold text-slate-900 block">HR Settings</span>
+                  <span className="text-[11px] text-slate-500">Trades, rates &amp; workers</span>
+                </div>
+              </div>
+              <i className="fa-solid fa-chevron-right text-xs text-slate-400 group-hover:text-blue-600 transition"></i>
+            </button>
+          </div>
         </div>
       </div>
 
