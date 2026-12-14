@@ -106,6 +106,7 @@ export interface RankedChunk {
   is_manual?: boolean;
   bbox?: [number, number, number, number] | null;
   saved_invoice_id?: string;
+  invoice_number?: string;
 }
 
 export interface DocumentConfidence {
@@ -126,6 +127,7 @@ export interface DocQueueItem {
   rawText: string;
   rankedChunks: RankedChunk[];
   docConfidence?: DocumentConfidence;
+  file_seq?: number;
 }
 
 export interface SessionJobSummary {

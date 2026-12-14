@@ -13,6 +13,11 @@ import InvoiceSessionJobsView from '@/components/hr/InvoiceSessionJobsView';
 import InvoiceDocumentCanvas from '@/components/hr/InvoiceDocumentCanvas';
 import ContractsPayrollHubView from '@/components/hr/ContractsPayrollHubView';
 import { processDocumentOcr, isLocalOcrEngineRunning } from '@/lib/hr/ocrClient';
+import {
+  buildSequentialInvoiceNumber,
+  extractMaxFileSequence,
+  formatFileSequence,
+} from '@/lib/hr/invoiceNumber';
 
 interface InvoiceReviewViewProps {
   masterJobs: MasterJob[];
@@ -28,12 +33,12 @@ export default function InvoiceReviewView({
   onOpenJobCpForm,
 }: InvoiceReviewViewProps) {
   // â”€â”€ Mode Switcher: Hub (Persistent) vs Upload Matcher â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  const [viewMode, setViewMode] = useState<'hub' | 'upload_matcher'>('hub');
+  const [viewMode, setViewMode] = useState<'hub' | 'upload_matcher'>('upload_matcher');
   const [persistNotice, setPersistNotice] = useState<string | null>(null);
   const [isAutoSaving, setIsAutoSaving] = useState(false);
+  const [isRunningOcr, setIsRunningOcr] = useState(false);
 
-  // â”€â”€ Step / Queue State â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  const [currentStep, setCurrentStep] = useState<'matching' | 'session_jobs'>('matching');
+  const [currentStep, setCurrentStep] = useState<'bulk_upload' | 'matching' | 'session_jobs'>('bulk_upload');
   const [queue, setQueue] = useState<DocQueueItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [currentPageIndex, setCurrentPageIndex] = useState<number>(0);
@@ -45,6 +50,18 @@ export default function InvoiceReviewView({
   const [showRawTextModal, setShowRawTextModal] = useState(false);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [localEngineActive, setLocalEngineActive] = useState<boolean | null>(null);
+  const [lastFileSeq, setLastFileSeq] = useState<number>(0);
+
+  React.useEffect(() => {
+    fetch('/api/hr/invoices')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.invoices && Array.isArray(data.invoices)) {
+          setLastFileSeq(extractMaxFileSequence(data.invoices));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   React.useEffect(() => {
     isLocalOcrEngineRunning().then(setLocalEngineActive);
@@ -71,10 +88,16 @@ export default function InvoiceReviewView({
     // Never persist unlinked chunks or chunks that were only loose guesses.
     const updatedChunks = [...chunks];
     let savedCount = 0;
+    let nextInvoiceSeq = 1;
 
     for (let idx = 0; idx < updatedChunks.length; idx++) {
       const chunk = updatedChunks[idx];
       if (!chunk.linked_job) continue;
+
+      const fileSeq = item.file_seq || Math.max(1, lastFileSeq + 1);
+      const generatedInvoiceNumber =
+        chunk.invoice_number || buildSequentialInvoiceNumber(fileSeq, nextInvoiceSeq);
+      nextInvoiceSeq += 1;
 
       try {
         const job = chunk.linked_job;
@@ -93,7 +116,7 @@ export default function InvoiceReviewView({
           body: JSON.stringify({
             action: 'upload',
             contractor_name: 'Subcontractor Crew',
-            invoice_number: `INV-${Date.now().toString().slice(-5)}-${idx + 1}`,
+            invoice_number: generatedInvoiceNumber,
             job_number: jobNum,
             job_name: jobName,
             work_description: chunk.extracted_text || 'Work verification pending installer review',
@@ -111,6 +134,7 @@ export default function InvoiceReviewView({
             updatedChunks[idx] = {
               ...chunk,
               saved_invoice_id: resData.invoice.id,
+              invoice_number: resData.invoice.invoice_number || generatedInvoiceNumber,
             };
             savedCount++;
           }
@@ -122,7 +146,7 @@ export default function InvoiceReviewView({
     setIsAutoSaving(false);
 
     if (savedCount > 0) {
-      setPersistNotice(`âœ“ Saved & linked ${savedCount} verified contract job(s) from "${item.file.name}" to Installer Field Approval Portal.`);
+      setPersistNotice(`Generated & saved ${savedCount} digital invoice(s) from "${item.file.name}".`);
       setTimeout(() => setPersistNotice(null), 7000);
     }
 
@@ -130,116 +154,133 @@ export default function InvoiceReviewView({
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files) return;
+    if (!e.target.files || e.target.files.length === 0) return;
     setViewMode('upload_matcher');
+    setCurrentStep('bulk_upload');
     const files = Array.from(e.target.files);
 
-    const newItems: DocQueueItem[] = files.map((file, idx) => ({
-      id: `${Date.now()}-${idx}-${file.name}`,
-      file,
-      previewUrl: URL.createObjectURL(file),
-      pages: [],
-      isPdf: file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'),
-      status: 'pending',
-      rawText: '',
-      rankedChunks: [],
-    }));
-
     setQueue((prev) => {
-      const merged = [...prev, ...newItems];
-      setTimeout(() => {
-        startBatchProcessing(merged);
-      }, 50);
-      return merged;
+      const maxQueuedSeq = prev.reduce((max, item) => Math.max(max, item.file_seq || 0), 0);
+      let nextSeq = Math.max(lastFileSeq, maxQueuedSeq) + 1;
+
+      const newItems: DocQueueItem[] = files.map((file, idx) => {
+        const assignedSeq = nextSeq;
+        nextSeq += 1;
+        return {
+          id: `${Date.now()}-${idx}-${file.name}`,
+          file,
+          previewUrl: URL.createObjectURL(file),
+          pages: [],
+          isPdf: file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'),
+          status: 'pending',
+          rawText: '',
+          rankedChunks: [],
+          file_seq: assignedSeq,
+        };
+      });
+
+      setLastFileSeq(nextSeq - 1);
+      return [...prev, ...newItems];
     });
+    e.target.value = '';
+  };
+
+  const handleRemoveFromQueue = (docId: string) => {
+    setQueue((prev) => prev.filter((item) => item.id !== docId));
   };
 
   const startBatchProcessing = async (targetQueue?: DocQueueItem[]) => {
     const queueToProcess = targetQueue || queue;
+    if (isRunningOcr) return;
+    setIsRunningOcr(true);
 
-    for (let i = 0; i < queueToProcess.length; i++) {
-      if (queueToProcess[i].status === 'approved' || queueToProcess[i].rankedChunks.length > 0) continue;
+    try {
+      for (let i = 0; i < queueToProcess.length; i++) {
+        if (queueToProcess[i].status === 'approved' || queueToProcess[i].status === 'ready' || queueToProcess[i].rankedChunks.length > 0) continue;
 
-      setQueue((prev) =>
-        prev.map((item, idx) => (idx === i ? { ...item, status: 'processing' } : item))
-      );
+        setQueue((prev) =>
+          prev.map((item, idx) => (idx === i ? { ...item, status: 'processing' } : item))
+        );
 
-      try {
-        const data = await processDocumentOcr(queueToProcess[i].file);
-        setLocalEngineActive(true);
+        try {
+          const data = await processDocumentOcr(queueToProcess[i].file);
+          setLocalEngineActive(true);
 
-        if (data && data.status === 'success') {
-          const incomingChunks: RankedChunk[] = (data.ranked_chunks || data.detected_jobs || []).map(
-            (c: any, cIdx: number) => {
-              const lj = c.linked_job || (c.job_id ? {
-                id: c.job_id,
-                job_number: c.job_code || c.job_number || '',
-                job_name: c.job_name || '',
-                address: c.address || '',
-                is_certified: c.is_certified ?? false,
-              } : null);
+          if (data && data.status === 'success') {
+            const incomingChunks: RankedChunk[] = (data.ranked_chunks || data.detected_jobs || []).map(
+              (c: any, cIdx: number) => {
+                const lj = c.linked_job || (c.job_id ? {
+                  id: c.job_id,
+                  job_number: c.job_code || c.job_number || '',
+                  job_name: c.job_name || '',
+                  address: c.address || '',
+                  is_certified: c.is_certified ?? false,
+                } : null);
 
-              return {
-                id: c.id || `chunk_${cIdx}_${Date.now()}`,
-                extracted_text: c.extracted_text || (c.proof_text && c.proof_text[0] ? c.proof_text[0].text : '') || c.job_name || '',
-                priority: c.priority || 'Top Priority (Job Number)',
-                priority_rank: c.priority_rank || 1,
-                priority_score: c.priority_score || 100,
-                confidence: c.confidence || 100,
-                match_status: c.match_status || (c.confidence >= 95 ? 'Auto-Approved' : 'Needs Review'),
-                match_reason: c.match_reason || 'AI Match',
-                detected_code: c.detected_code || c.job_code || '',
-                page_index: c.page_index || 0,
-                linked_job: lj,
-                is_manual: false,
-                bbox: c.bbox || null,
-              };
-            }
-          );
+                return {
+                  id: c.id || `chunk_${cIdx}_${Date.now()}`,
+                  extracted_text: c.extracted_text || (c.proof_text && c.proof_text[0] ? c.proof_text[0].text : '') || c.job_name || '',
+                  priority: c.priority || 'Top Priority (Job Number)',
+                  priority_rank: c.priority_rank || 1,
+                  priority_score: c.priority_score || 100,
+                  confidence: c.confidence || 100,
+                  match_status: c.match_status || (c.confidence >= 95 ? 'Auto-Approved' : 'Needs Review'),
+                  match_reason: c.match_reason || 'AI Match',
+                  detected_code: c.detected_code || c.job_code || '',
+                  page_index: c.page_index || 0,
+                  linked_job: lj,
+                  is_manual: false,
+                  bbox: c.bbox || null,
+                };
+              }
+            );
 
-          setQueue((prev) =>
-            prev.map((item, idx) =>
-              idx === i
-                ? {
-                    ...item,
-                    status: 'ready',
-                    rawText: data.raw_text,
-                    pages: data.pages && data.pages.length > 0 ? data.pages : [item.previewUrl],
-                    rankedChunks: incomingChunks,
-                    docConfidence: data.document_confidence,
-                  }
-                : item
-            )
-          );
-
-          // Auto-persist to Supabase & link to Installer Field Approval Portal
-          try {
-            const base64Url = await fileToDataUrl(queueToProcess[i].file);
-            const persistedChunks = await persistDocumentJobs(queueToProcess[i], incomingChunks, base64Url);
             setQueue((prev) =>
               prev.map((item, idx) =>
                 idx === i
                   ? {
                       ...item,
-                      rankedChunks: persistedChunks,
+                      status: 'ready',
+                      rawText: data.raw_text,
+                      pages: data.pages && data.pages.length > 0 ? data.pages : [item.previewUrl],
+                      rankedChunks: incomingChunks,
+                      docConfidence: data.document_confidence,
                     }
                   : item
               )
             );
-          } catch (persistErr) {
-            console.warn('Could not auto-persist document to Supabase:', persistErr);
+
+            // Auto-persist to Supabase & link to Installer Field Approval Portal
+            try {
+              const base64Url = await fileToDataUrl(queueToProcess[i].file);
+              const persistedChunks = await persistDocumentJobs(queueToProcess[i], incomingChunks, base64Url);
+              setQueue((prev) =>
+                prev.map((item, idx) =>
+                  idx === i
+                    ? {
+                        ...item,
+                        rankedChunks: persistedChunks,
+                      }
+                    : item
+                )
+              );
+            } catch (persistErr) {
+              console.warn('Could not auto-persist document to Supabase:', persistErr);
+            }
+          } else {
+            setQueue((prev) =>
+              prev.map((item, idx) => (idx === i ? { ...item, status: 'ready' } : item))
+            );
           }
-        } else {
+        } catch (err) {
+          console.error('Processing error:', err);
           setQueue((prev) =>
             prev.map((item, idx) => (idx === i ? { ...item, status: 'ready' } : item))
           );
         }
-      } catch (err) {
-        console.error('Processing error:', err);
-        setQueue((prev) =>
-          prev.map((item, idx) => (idx === i ? { ...item, status: 'ready' } : item))
-        );
       }
+    } finally {
+      setIsRunningOcr(false);
     }
   };
 
@@ -284,6 +325,15 @@ export default function InvoiceReviewView({
           }),
         });
       } else {
+        const existingSavedCount = (currentDoc?.rankedChunks || []).filter(
+          (c) => Boolean(c.saved_invoice_id)
+        ).length;
+        const fileSeq = currentDoc?.file_seq || Math.max(1, lastFileSeq);
+        const manualInvoiceNumber = buildSequentialInvoiceNumber(
+          fileSeq,
+          existingSavedCount + 1
+        );
+
         const res = await fetch('/api/hr/invoices', {
           method: 'POST',
           headers: {
@@ -295,7 +345,7 @@ export default function InvoiceReviewView({
           body: JSON.stringify({
             action: 'upload',
             contractor_name: 'Subcontractor Crew',
-            invoice_number: `INV-${Date.now().toString().slice(-5)}`,
+            invoice_number: manualInvoiceNumber,
             job_number: selectedJob.job_number,
             job_name: selectedJob.job_name,
             work_description: targetChunk?.extracted_text || 'Work verification pending installer review',
@@ -560,46 +610,273 @@ export default function InvoiceReviewView({
         masterJobs={masterJobs}
         onOpenAuditVault={onOpenAuditVault}
         onJobSelectedForPayment={onJobSelectedForPayment}
-        onSwitchToUpload={() => setViewMode('upload_matcher')}
+        onSwitchToUpload={() => {
+          setViewMode('upload_matcher');
+          setCurrentStep('bulk_upload');
+        }}
         onOpenJobCpForm={onOpenJobCpForm}
       />
     );
   }
 
-  if (queue.length === 0) {
+  const pendingOcrCount = queue.filter((item) => item.status === 'pending').length;
+  const completedOcrCount = queue.filter((item) => item.status === 'ready' || item.status === 'approved').length;
+  const totalGeneratedInvoices = queue.reduce(
+    (sum, item) => sum + item.rankedChunks.filter((c) => Boolean(c.linked_job)).length,
+    0
+  );
+
+  if (currentStep === 'bulk_upload') {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center p-12 text-center bg-slate-100">
-        <div className="bg-white p-10 rounded-2xl shadow-md border border-slate-200 max-w-lg space-y-4">
-          <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center text-3xl mx-auto">
-            ðŸ“¤
-          </div>
-          <h2 className="text-lg font-bold text-gray-800">Upload Subcontractor Invoices</h2>
-          <p className="text-xs text-gray-600 leading-relaxed">
-            Upload PDF or image invoices to auto-detect job numbers (e.g.{' '}
-            <span className="font-mono font-bold text-blue-700 bg-blue-50 px-1 py-0.5 rounded">
-              26-0542CC
-            </span>
-            ), link to project records, and automatically push to the Installer Field Approval Portal.
-          </p>
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+      <div className="flex-1 flex flex-col overflow-y-auto bg-[#f2f5f9] p-6 sm:p-10 font-sans">
+        <div className="max-w-5xl mx-auto w-full space-y-6">
+          {/* Top Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[11px] font-extrabold uppercase tracking-wider">
+                Payroll Step 1 &bull; Subcontractor Intake
+              </span>
+              <h1 className="text-2xl font-extrabold text-slate-900 mt-1.5 tracking-tight">
+                Bulk Upload Invoices &amp; Run OCR
+              </h1>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Step 1: Bulk upload subcontractor PDFs/images. Step 2: Run OCR on every file to generate digital invoices (e.g.{' '}
+                <span className="font-mono font-bold text-slate-800">INV-00001-1</span>,{' '}
+                <span className="font-mono font-bold text-slate-800">INV-52286-3</span>).
+              </p>
+            </div>
             <button
+              type="button"
               onClick={() => setViewMode('hub')}
-              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-slate-300"
+              className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center gap-2 border border-slate-300 shadow-xs cursor-pointer shrink-0"
             >
-              <span>&larr;</span>
-              <span>Back to Contracts Hub</span>
+              <i className="fa-solid fa-table-list text-slate-500" />
+              <span>Digital Invoices Hub</span>
             </button>
-            <label className="bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition shadow inline-flex items-center gap-2">
-              <span>+ Select Invoices / Notes</span>
-              <input
-                type="file"
-                multiple
-                accept="image/*,application/pdf,.txt,.csv"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-            </label>
           </div>
+
+          {persistNotice && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs font-bold flex items-center justify-between">
+              <span>{persistNotice}</span>
+              <button
+                type="button"
+                onClick={() => setPersistNotice(null)}
+                className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+          )}
+
+          {/* Two-Step Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Step 1: Bulk Upload Invoices */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[11px] font-extrabold">
+                    STEP 1
+                  </span>
+                  <span className="text-xs font-semibold text-slate-500">
+                    {queue.length} file{queue.length === 1 ? '' : 's'} staged
+                  </span>
+                </div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Bulk Upload Invoices
+                </h2>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Select one or multiple PDF/image files from subcontractors. Each file auto-increments from the last invoice batch (e.g. after{' '}
+                  <span className="font-mono text-slate-700">INV-52286-X</span> &rarr;{' '}
+                  <span className="font-mono text-slate-700">INV-52287-1, INV-52287-2...</span>).
+                </p>
+              </div>
+              <div className="mt-5">
+                <label className="w-full bg-blue-600 hover:bg-blue-500 text-white px-5 py-3 rounded-xl text-xs font-bold cursor-pointer transition shadow-sm inline-flex items-center justify-center gap-2">
+                  <i className="fa-solid fa-cloud-arrow-up text-sm" />
+                  <span>+ Bulk Upload Invoices (PDF / Images)</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*,application/pdf,.txt,.csv"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Step 2: Run OCR on Each File */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-extrabold">
+                    STEP 2
+                  </span>
+                  <span
+                    className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                      localEngineActive
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    {localEngineActive ? 'Local OCR Online' : 'Local OCR Offline'}
+                  </span>
+                </div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Run OCR &amp; Generate Digital Invoices
+                </h2>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Runs OCR on every queued file, matches job codes to Master Jobs, and creates sequential digital invoices per file.
+                </p>
+              </div>
+              <div className="mt-5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={pendingOcrCount === 0 || isRunningOcr}
+                  onClick={() => startBatchProcessing()}
+                  className={`flex-1 px-5 py-3 rounded-xl text-xs font-bold transition shadow-sm inline-flex items-center justify-center gap-2 cursor-pointer ${
+                    pendingOcrCount === 0 || isRunningOcr
+                      ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'bg-[#142543] hover:bg-[#1e3660] text-white'
+                  }`}
+                >
+                  <i className={`fa-solid ${isRunningOcr ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'}`} />
+                  <span>
+                    {isRunningOcr
+                      ? 'Running OCR on Files...'
+                      : `Run OCR on ${pendingOcrCount} File${pendingOcrCount === 1 ? '' : 's'}`}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Staged Files & Generated Digital Invoices Table */}
+          {queue.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Uploaded Files Queue ({queue.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {completedOcrCount} processed &bull; {totalGeneratedInvoices} digital invoice(s) generated
+                  </p>
+                </div>
+                {completedOcrCount > 0 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCurrentIndex(0);
+                        setCurrentStep('matching');
+                      }}
+                      className="px-3.5 py-2 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition cursor-pointer"
+                    >
+                      Verify OCR Matches &rarr;
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('hub')}
+                      className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer"
+                    >
+                      Open Digital Invoices Hub &rarr;
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="divide-y divide-slate-100">
+                {queue.map((item, idx) => {
+                  const baseCode = formatFileSequence(item.file_seq || idx + 1);
+                  const linkedChunks = item.rankedChunks.filter((c) => Boolean(c.linked_job));
+                  return (
+                    <div
+                      key={item.id}
+                      className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                          <i
+                            className={`fa-solid ${
+                              item.isPdf ? 'fa-file-pdf text-red-500' : 'fa-file-image text-blue-500'
+                            } text-base`}
+                          />
+                          <span className="text-sm font-bold text-slate-900 truncate">
+                            {item.file.name}
+                          </span>
+                          <span className="text-[11px] font-mono bg-slate-100 text-slate-600 px-2 py-0.5 rounded">
+                            INV-{baseCode}-#
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {(item.file.size / 1024).toFixed(0)} KB
+                          </span>
+                        </div>
+
+                        {linkedChunks.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                            {linkedChunks.map((chunk, cIdx) => (
+                              <span
+                                key={chunk.id}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-mono font-bold"
+                              >
+                                <span>{chunk.invoice_number || `INV-${baseCode}-${cIdx + 1}`}</span>
+                                <span className="text-emerald-600 font-sans font-semibold">
+                                  ({chunk.linked_job?.job_number})
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {item.status === 'pending' && (
+                          <>
+                            <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold">
+                              Queued for OCR
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFromQueue(item.id)}
+                              className="px-2.5 py-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 text-xs transition cursor-pointer"
+                              title="Remove file from queue"
+                            >
+                              <i className="fa-solid fa-trash-can" />
+                            </button>
+                          </>
+                        )}
+                        {item.status === 'processing' && (
+                          <span className="px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold inline-flex items-center gap-1.5">
+                            <i className="fa-solid fa-spinner fa-spin" />
+                            Running OCR...
+                          </span>
+                        )}
+                        {(item.status === 'ready' || item.status === 'approved') && (
+                          <>
+                            <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold">
+                              {linkedChunks.length} Digital Invoice{linkedChunks.length === 1 ? '' : 's'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCurrentIndex(idx);
+                                setCurrentPageIndex(0);
+                                setCurrentStep('matching');
+                              }}
+                              className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer"
+                            >
+                              Inspect
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -627,12 +904,19 @@ export default function InvoiceReviewView({
       <div className="bg-slate-900 border-b border-slate-800 px-6 py-2.5 flex items-center justify-between text-xs shrink-0">
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setViewMode('hub')}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold transition flex items-center gap-1.5 border border-slate-700"
-            title="Return to the persistent contracts repository and payroll calculation workspace"
+            onClick={() => setCurrentStep('bulk_upload')}
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold transition flex items-center gap-1.5 border border-slate-700 cursor-pointer"
+            title="Return to Step 1 Bulk Upload & Step 2 OCR"
           >
             <span>&larr;</span>
-            <span>Back to Contracts &amp; Payroll Hub</span>
+            <span>Bulk Upload &amp; OCR</span>
+          </button>
+          <button
+            onClick={() => setViewMode('hub')}
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold transition flex items-center gap-1.5 border border-slate-700 cursor-pointer"
+            title="Open the Digital Invoices Hub"
+          >
+            <span>Digital Invoices Hub</span>
           </button>
           <span className="text-slate-600">|</span>
           <span className="text-white font-bold flex items-center gap-1.5">
