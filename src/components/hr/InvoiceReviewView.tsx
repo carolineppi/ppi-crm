@@ -51,6 +51,7 @@ export default function InvoiceReviewView({
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [localEngineActive, setLocalEngineActive] = useState<boolean | null>(null);
   const [lastFileSeq, setLastFileSeq] = useState<number>(0);
+  const linkingChunkIdsRef = React.useRef<Set<string>>(new Set());
 
   React.useEffect(() => {
     fetch('/api/hr/invoices')
@@ -301,46 +302,52 @@ export default function InvoiceReviewView({
   };
 
   const handleSelectJobForChunk = async (chunkId: string, selectedJob: MasterJob) => {
+    if (linkingChunkIdsRef.current.has(chunkId)) return;
+    linkingChunkIdsRef.current.add(chunkId);
+
+    // Close search dropdown immediately so double-clicks cannot trigger duplicate creates
+    setActiveSearchChunkId(null);
+    setSearchQuery('');
+
     const currentDoc = queue[currentIndex];
     const targetChunk = currentDoc?.rankedChunks.find((c) => c.id === chunkId);
     let newSavedId = targetChunk?.saved_invoice_id;
+    let savedInvoiceNumber = targetChunk?.invoice_number;
 
     // Immediately sync to Supabase so Installer Approval Portal has this newly linked job
     try {
       const fileUrl = currentDoc?.pages?.[0] || currentDoc?.previewUrl || '';
       if (newSavedId) {
         await fetch('/api/hr/invoices', {
-          method: 'POST',
+          method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
-            'x-user-role': 'hr',
-            'x-user-name': 'Jacki (HR)',
-            'x-user-id': 'jacki',
           },
           body: JSON.stringify({
-            action: 'update_details',
-            invoice_id: newSavedId,
+            id: newSavedId,
             job_number: selectedJob.job_number,
             job_name: selectedJob.job_name,
+            is_certified_payroll: Boolean(selectedJob.is_certified),
           }),
         });
       } else {
-        const existingSavedCount = (currentDoc?.rankedChunks || []).filter(
-          (c) => Boolean(c.saved_invoice_id)
-        ).length;
+        const chunks = currentDoc?.rankedChunks || [];
+        const maxExistingJobSeq = chunks.reduce((max, c) => {
+          const m = (c.invoice_number || '').match(/-(\d+)$/);
+          const seq = m ? parseInt(m[1], 10) : 0;
+          return Number.isFinite(seq) && seq > max ? seq : max;
+        }, 0);
+        const existingSavedCount = chunks.filter((c) => Boolean(c.saved_invoice_id)).length;
+        const nextJobSeq = Math.max(maxExistingJobSeq, existingSavedCount) + 1;
         const fileSeq = currentDoc?.file_seq || Math.max(1, lastFileSeq);
-        const manualInvoiceNumber = buildSequentialInvoiceNumber(
-          fileSeq,
-          existingSavedCount + 1
-        );
+        const manualInvoiceNumber =
+          savedInvoiceNumber || buildSequentialInvoiceNumber(fileSeq, nextJobSeq);
+        savedInvoiceNumber = manualInvoiceNumber;
 
         const res = await fetch('/api/hr/invoices', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-user-role': 'hr',
-            'x-user-name': 'Jacki (HR)',
-            'x-user-id': 'jacki',
           },
           body: JSON.stringify({
             action: 'upload',
@@ -360,13 +367,16 @@ export default function InvoiceReviewView({
           const resData = await res.json();
           if (resData.invoice?.id) {
             newSavedId = resData.invoice.id;
+            savedInvoiceNumber = resData.invoice.invoice_number || manualInvoiceNumber;
           }
         }
       }
-      setPersistNotice(`âœ“ Linked to ${selectedJob.job_number} and saved to Installer Portal.`);
+      setPersistNotice(`Linked to ${selectedJob.job_number} and saved to Installer Portal.`);
       setTimeout(() => setPersistNotice(null), 5000);
     } catch (saveErr) {
       console.warn('Could not sync manually linked job to Supabase:', saveErr);
+    } finally {
+      linkingChunkIdsRef.current.delete(chunkId);
     }
 
     setQueue((prev) =>
@@ -382,13 +392,12 @@ export default function InvoiceReviewView({
             match_reason: 'Manually Selected by HR User',
             is_manual: true,
             saved_invoice_id: newSavedId,
+            invoice_number: savedInvoiceNumber,
           };
         });
         return { ...doc, rankedChunks: updatedChunks };
       })
     );
-    setActiveSearchChunkId(null);
-    setSearchQuery('');
   };
 
   const handleUnlinkJob = (chunkId: string) => {

@@ -68,6 +68,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Idempotency guard: never create two rows with the same invoice_number
+  const { data: existingInvoice } = await supabase
+    .from('hr_subcontractor_invoices')
+    .select('*')
+    .eq('invoice_number', invoiceNumber)
+    .maybeSingle();
+
+  if (existingInvoice) {
+    return NextResponse.json(
+      { status: 'success', invoice: existingInvoice, deduplicated: true },
+      { status: 200 }
+    );
+  }
+
   let resolvedJobId = body.job_id || null;
   if (!resolvedJobId && body.job_number) {
     const { data: matchedJob } = await supabase
