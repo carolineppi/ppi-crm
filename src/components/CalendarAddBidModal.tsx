@@ -197,7 +197,7 @@ export default function CalendarAddBidModal({
   useEffect(() => {
     if (!isOpen || customersLoaded) return;
     let cancelled = false;
-    fetch('/api/customers')
+    fetch('/api/customers?pageSize=2000')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && Array.isArray(data?.customers)) {
@@ -212,6 +212,30 @@ export default function CalendarAddBidModal({
       cancelled = true;
     };
   }, [isOpen, customersLoaded]);
+
+  // Also query server-side when typing so directories > 2,000 customers are fully searchable
+  useEffect(() => {
+    const q = customerQuery.trim();
+    if (!isOpen || !showCustomerDropdown || q.length < 2) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetch(`/api/customers?pageSize=50&q=${encodeURIComponent(q)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (cancelled || !Array.isArray(data?.customers)) return;
+          setCustomers((prev) => {
+            const byId = new Map(prev.map((c) => [c.id, c]));
+            for (const c of data.customers) byId.set(c.id, c);
+            return Array.from(byId.values());
+          });
+        })
+        .catch(() => {});
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, showCustomerDropdown, customerQuery]);
 
   // Close dropdowns on outside click
   useEffect(() => {
