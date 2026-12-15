@@ -143,6 +143,21 @@ const REFERENCE_TABS: NavTabItem[] = [
   },
 ];
 
+export interface PayrollRoundSummary {
+  id: string;
+  round_name: string;
+  period_start: string;
+  period_end: string;
+  due_date?: string | null;
+  status?: string | null;
+  workflow_stage?: string | null;
+  is_frozen?: boolean | null;
+  total_hours?: number | null;
+  total_gross?: number | null;
+  item_count?: number;
+  cp_item_count?: number;
+}
+
 interface HrNavTabsProps {
   activeTool?: HrNavTool;
   onSelectTool?: (tool: HrNavTool) => void;
@@ -151,6 +166,10 @@ interface HrNavTabsProps {
   isAdmin?: boolean;
   adminDashboardTab?: 'tracker' | 'operations';
   onAdminDashboardTabChange?: (tab: 'tracker' | 'operations') => void;
+  rounds?: PayrollRoundSummary[];
+  activeRound?: PayrollRoundSummary | null;
+  onSelectRound?: (roundId: string) => void;
+  onOpenNewRoundModal?: () => void;
 }
 
 export default function HrNavTabs({
@@ -161,6 +180,10 @@ export default function HrNavTabs({
   isAdmin,
   adminDashboardTab,
   onAdminDashboardTabChange,
+  rounds = [],
+  activeRound = null,
+  onSelectRound,
+  onOpenNewRoundModal,
 }: HrNavTabsProps) {
   const pathname = usePathname();
   const [ocrOnline, setOcrOnline] = useState<boolean | null>(null);
@@ -297,8 +320,43 @@ export default function HrNavTabs({
           </div>
         </div>
 
-        {/* Right Status & Admin Toggle */}
-        <div className="flex items-center gap-2 text-xs">
+        {/* Right Status, Active Round Selector & Admin Toggle */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {(onSelectRound || onOpenNewRoundModal) && (
+            <div className="flex items-center gap-1.5 bg-blue-50/80 border border-blue-200 rounded-lg px-2 py-1">
+              <i className="fa-solid fa-calendar-week text-blue-600 text-[11px]" />
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 hidden xl:inline">
+                Round:
+              </span>
+              {rounds.length > 0 && onSelectRound ? (
+                <select
+                  value={activeRound?.id || ''}
+                  onChange={(e) => onSelectRound(e.target.value)}
+                  className="bg-transparent text-xs font-bold text-[#142543] focus:outline-none cursor-pointer max-w-[190px] truncate"
+                  title="Active Payroll Round"
+                >
+                  {rounds.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.round_name || `${r.period_start} – ${r.period_end}`}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="text-xs font-semibold text-slate-500">No round selected</span>
+              )}
+              {onOpenNewRoundModal && (
+                <button
+                  type="button"
+                  onClick={onOpenNewRoundModal}
+                  className="ml-1 px-2 py-0.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold transition cursor-pointer whitespace-nowrap"
+                  title="Start a new Payroll Round"
+                >
+                  + New Round
+                </button>
+              )}
+            </div>
+          )}
+
           {overviewActive && isAdmin && onAdminDashboardTabChange && (
             <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
               <button

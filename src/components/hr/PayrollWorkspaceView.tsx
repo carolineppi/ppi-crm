@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import HrNavTabs, { HR_TOOL_ROUTES } from '@/components/hr/HrNavTabs';
+import HrNavTabs, { HR_TOOL_ROUTES, PayrollRoundSummary } from '@/components/hr/HrNavTabs';
 import SettingsView from '@/components/hr/SettingsView';
 import TSheetsSyncView from '@/components/hr/TSheetsSyncView';
 import SavedPayrollRoundsView from '@/components/hr/SavedPayrollRoundsView';
@@ -345,11 +345,109 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
       .catch((err) => console.error('Failed to load workers:', err));
   };
 
-  // Load master jobs, workers, and payroll employees from backend on mount
+  // Active Payroll Round state (persisted in sessionStorage across /hr/* tabs)
+  const [rounds, setRounds] = useState<PayrollRoundSummary[]>([]);
+  const [activeRoundId, setActiveRoundId] = useState<string | null>(null);
+  const [showNewRoundModal, setShowNewRoundModal] = useState(false);
+  const [newRoundStart, setNewRoundStart] = useState('');
+  const [newRoundEnd, setNewRoundEnd] = useState('');
+  const [newRoundDue, setNewRoundDue] = useState('');
+  const [newRoundName, setNewRoundName] = useState('');
+  const [isCreatingRound, setIsCreatingRound] = useState(false);
+  const [newRoundError, setNewRoundError] = useState<string | null>(null);
+
+  const activeRound = rounds.find((r) => r.id === activeRoundId) || rounds[0] || null;
+
+  const fetchRounds = async () => {
+    try {
+      const res = await fetch('/api/hr/rounds');
+      if (!res.ok) return;
+      const data = await res.json();
+      const list: PayrollRoundSummary[] = Array.isArray(data.rounds) ? data.rounds : [];
+      setRounds(list);
+      if (list.length > 0) {
+        const storedId =
+          typeof window !== 'undefined'
+            ? window.sessionStorage.getItem('ppi_hr_active_round_id')
+            : null;
+        if (storedId && list.some((r) => r.id === storedId)) {
+          setActiveRoundId(storedId);
+        } else {
+          setActiveRoundId((prev) => (prev && list.some((r) => r.id === prev) ? prev : list[0].id));
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load payroll rounds:', err);
+    }
+  };
+
+  const handleSelectRound = (roundId: string) => {
+    setActiveRoundId(roundId);
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem('ppi_hr_active_round_id', roundId);
+    }
+  };
+
+  const handleOpenNewRoundModal = () => {
+    const today = new Date();
+    const endIso = today.toISOString().slice(0, 10);
+    const startDateObj = new Date(today);
+    startDateObj.setDate(today.getDate() - 13);
+    const startIso = startDateObj.toISOString().slice(0, 10);
+    const dueDateObj = new Date(today);
+    dueDateObj.setDate(today.getDate() + 3);
+    const dueIso = dueDateObj.toISOString().slice(0, 10);
+
+    setNewRoundStart(startIso);
+    setNewRoundEnd(endIso);
+    setNewRoundDue(dueIso);
+    setNewRoundName('');
+    setNewRoundError(null);
+    setShowNewRoundModal(true);
+  };
+
+  const handleCreateRound = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRoundStart || !newRoundEnd) {
+      setNewRoundError('Please enter both Period Start and Period End dates.');
+      return;
+    }
+    setIsCreatingRound(true);
+    setNewRoundError(null);
+    try {
+      const res = await fetch('/api/hr/rounds', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          period_start: newRoundStart,
+          period_end: newRoundEnd,
+          due_date: newRoundDue || null,
+          round_name: newRoundName.trim() || `Payroll ${newRoundStart} to ${newRoundEnd}`,
+          status: 'draft',
+          workflow_stage: 'draft',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.round) {
+        throw new Error(data.error || 'Failed to create payroll round');
+      }
+      const created: PayrollRoundSummary = data.round;
+      setRounds((prev) => [created, ...prev]);
+      handleSelectRound(created.id);
+      setShowNewRoundModal(false);
+    } catch (err: any) {
+      setNewRoundError(err?.message || 'Error creating payroll round');
+    } finally {
+      setIsCreatingRound(false);
+    }
+  };
+
+  // Load master jobs, workers, payroll employees, and rounds from backend on mount
   useEffect(() => {
     fetchMasterJobs();
     fetchWorkers();
     fetchPayrollEmployees();
+    fetchRounds();
   }, []);
 
   return (
@@ -366,6 +464,10 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
         isAdmin={currentUser.role === 'admin' || currentUser.id === 'caroline'}
         adminDashboardTab={adminDashboardTab}
         onAdminDashboardTabChange={setAdminDashboardTab}
+        rounds={rounds}
+        activeRound={activeRound}
+        onSelectRound={handleSelectRound}
+        onOpenNewRoundModal={handleOpenNewRoundModal}
       />
 
       {/* MAIN CONTENT AREA */}
@@ -435,6 +537,8 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
                 }}
                 onLogout={handleLogout}
                 onUpdatePayrollRound={(sch) => setActivePayrollSchedule(sch)}
+                activeRound={activeRound}
+                onOpenNewRoundModal={handleOpenNewRoundModal}
               />
             ) : (
               <DashboardView
@@ -454,6 +558,8 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
       {activeTool === 'invoices' && (
         <InvoiceReviewView
           masterJobs={masterJobs}
+          activeRound={activeRound}
+          onRoundUpdated={fetchRounds}
           onOpenAuditVault={() => { fetchAuditRecords(); setShowAuditVaultModal(true); }}
           onJobSelectedForPayment={(job, invoice) => {
             setSelectedJobForPayment(job);
@@ -478,6 +584,7 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
           }}
           masterJobs={masterJobs}
           activeSchedule={activePayrollSchedule}
+          activeRound={activeRound}
           currentUser={currentUser}
         />
       )}
@@ -536,6 +643,8 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
           masterJobs={masterJobs}
           loadedRoundData={reopenedRound}
           activeSchedule={activePayrollSchedule}
+          activeRound={activeRound}
+          onRoundUpdated={fetchRounds}
         />
       )}
 
@@ -637,6 +746,106 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
               onRefresh={fetchAuditRecords}
               onBackToDashboard={() => setShowAuditVaultModal(false)}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Start New Payroll Round Modal */}
+      {showNewRoundModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden font-sans">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <i className="fa-solid fa-calendar-plus" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-[#142543]">Start New Payroll Round</h3>
+                  <p className="text-xs text-slate-500">
+                    Enter the pay period dates to anchor invoices, T-Sheets &amp; WH-347s
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNewRoundModal(false)}
+                className="text-slate-400 hover:text-slate-700 text-lg font-bold cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+            <form onSubmit={handleCreateRound} className="p-6 space-y-4">
+              {newRoundError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                  {newRoundError}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Period Start *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={newRoundStart}
+                    onChange={(e) => setNewRoundStart(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Period End *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={newRoundEnd}
+                    onChange={(e) => setNewRoundEnd(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Payroll Due Date (Optional)
+                </label>
+                <input
+                  type="date"
+                  value={newRoundDue}
+                  onChange={(e) => setNewRoundDue(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Round Name (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder={newRoundStart && newRoundEnd ? `Payroll ${newRoundStart} to ${newRoundEnd}` : 'e.g. Dec 1 – Dec 14 Payroll'}
+                  value={newRoundName}
+                  onChange={(e) => setNewRoundName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowNewRoundModal(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreatingRound}
+                  className="px-4 py-2 rounded-lg bg-[#142543] hover:bg-[#1e3660] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isCreatingRound ? 'Creating...' : 'Start Payroll Round'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

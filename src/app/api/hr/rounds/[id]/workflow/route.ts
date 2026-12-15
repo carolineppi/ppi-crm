@@ -28,7 +28,13 @@ export async function POST(
 
   const updates: Record<string, any> = { updated_at: now };
 
-  if (action === 'freeze' || action === 'submit_to_accounting') {
+  if (action === 'notify_installers') {
+    updates.workflow_stage = 'awaiting_installer_approval';
+    updates.status = 'awaiting_installer_approval';
+  } else if (action === 'mark_ready_for_export') {
+    updates.workflow_stage = 'ready_for_export';
+    updates.status = 'ready_for_export';
+  } else if (action === 'freeze' || action === 'submit_to_accounting') {
     updates.is_frozen = true;
     updates.frozen_at = existing.frozen_at || now;
     updates.frozen_by = existing.frozen_by || actor;

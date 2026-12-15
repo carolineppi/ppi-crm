@@ -17,6 +17,8 @@ export default function InstallerApprovalView({
   const [isLoading, setIsLoading] = useState(true);
   const [selectedInvoice, setSelectedInvoice] = useState<SubcontractorInvoice | null>(null);
   const [statusFilter, setStatusFilter] = useState<'pending' | 'approved' | 'denied' | 'all'>('pending');
+  const [rounds, setRounds] = useState<any[]>([]);
+  const [selectedRoundId, setSelectedRoundId] = useState<string>('all');
 
   // Basic Installer Inputs
   const [installerAmount, setInstallerAmount] = useState<string>('');
@@ -44,16 +46,22 @@ export default function InstallerApprovalView({
     }
   }, [selectedInvoice?.id]);
 
-  const fetchInvoices = async () => {
+  const fetchInvoices = async (roundId = selectedRoundId) => {
     setIsLoading(true);
     try {
-      const res = await fetch('/api/hr/invoices');
+      const url =
+        roundId && roundId !== 'all'
+          ? `/api/hr/invoices?round_id=${encodeURIComponent(roundId)}`
+          : '/api/hr/invoices';
+      const res = await fetch(url);
       const data = await res.json();
       if (data.invoices && Array.isArray(data.invoices)) {
         setInvoices(data.invoices);
-        if (!selectedInvoice && data.invoices.length > 0) {
+        if (data.invoices.length > 0) {
           const firstPending = data.invoices.find((i: any) => i.status === 'pending') || data.invoices[0];
           setSelectedInvoice(firstPending);
+        } else {
+          setSelectedInvoice(null);
         }
       }
     } catch (e) {
@@ -64,7 +72,23 @@ export default function InstallerApprovalView({
   };
 
   useEffect(() => {
-    fetchInvoices();
+    fetch('/api/hr/rounds')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.rounds)) {
+          setRounds(d.rounds);
+          const readyRound = d.rounds.find(
+            (r: any) => r.workflow_stage === 'awaiting_installer_approval'
+          );
+          if (readyRound) {
+            setSelectedRoundId(readyRound.id);
+            fetchInvoices(readyRound.id);
+            return;
+          }
+        }
+        fetchInvoices('all');
+      })
+      .catch(() => fetchInvoices('all'));
   }, []);
 
   const syncOutlookInvoices = async () => {
@@ -197,8 +221,27 @@ export default function InstallerApprovalView({
           </div>
         </div>
 
-        {/* User Badge & Sign Out */}
+        {/* User Badge, Round Filter & Sign Out */}
         <div className="flex items-center gap-3">
+          {rounds.length > 0 && (
+            <select
+              value={selectedRoundId}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedRoundId(val);
+                fetchInvoices(val);
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-xs font-bold text-[#142543] focus:outline-none cursor-pointer"
+              title="Filter invoices by Payroll Round"
+            >
+              <option value="all">All Payroll Rounds</option>
+              {rounds.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.round_name} ({r.period_start} – {r.period_end})
+                </option>
+              ))}
+            </select>
+          )}
           {pendingCount > 0 && (
             <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-blue-50 border border-blue-200 text-[#2563EB] text-xs font-bold animate-pulse">
               <i className="fa-solid fa-bell"></i>
@@ -224,6 +267,21 @@ export default function InstallerApprovalView({
           </div>
         </div>
       </header>
+
+      {/* Ready-for-Review Round Alert Banner */}
+      {rounds.some((r) => r.workflow_stage === 'awaiting_installer_approval') && pendingCount > 0 && (
+        <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5 text-xs text-amber-950 font-bold flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <i className="fa-solid fa-bell text-amber-600" />
+            <span>
+              You have {pendingCount} invoice{pendingCount === 1 ? '' : 's'} ready to review for HR payroll.
+            </span>
+          </div>
+          <span className="text-[11px] font-semibold text-amber-800">
+            Select each invoice below to confirm scope &amp; approve.
+          </span>
+        </div>
+      )}
 
       {/* Action Notification Banner */}
       {actionSuccessMsg && (
@@ -289,7 +347,7 @@ export default function InstallerApprovalView({
                 <i className={`fa-solid fa-cloud-arrow-down ${isSyncingOutlook ? 'animate-spin' : ''}`}></i>
               </button>
               <button
-                onClick={fetchInvoices}
+                onClick={() => fetchInvoices()}
                 disabled={isLoading}
                 className="p-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 transition text-xs cursor-pointer shadow-xs"
                 title="Refresh Table"

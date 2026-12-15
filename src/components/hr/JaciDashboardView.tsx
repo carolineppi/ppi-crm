@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { AppUser } from '@/lib/hr/auth';
 import { MasterJob } from '@/app/hr/page';
+import { PayrollRoundSummary } from '@/components/hr/HrNavTabs';
 import {
   computePayrollSchedule,
   formatDateToInput,
@@ -43,6 +44,8 @@ interface JaciDashboardViewProps {
   onOpenMasterDirectory?: () => void;
   onLogout?: () => void;
   onUpdatePayrollRound?: (schedule: PayrollScheduleComputed) => void;
+  activeRound?: PayrollRoundSummary | null;
+  onOpenNewRoundModal?: () => void;
 }
 
 export default function JaciDashboardView({
@@ -61,6 +64,8 @@ export default function JaciDashboardView({
   onOpenMasterDirectory,
   onLogout,
   onUpdatePayrollRound,
+  activeRound,
+  onOpenNewRoundModal,
 }: JaciDashboardViewProps) {
   const [invoices, setInvoices] = useState<SubcontractorInvoice[]>([]);
   const [isLoadingInvoices, setIsLoadingInvoices] = useState(true);
@@ -242,11 +247,14 @@ export default function JaciDashboardView({
     }
   };
 
-  // 3. Dynamic Fetch of Invoices Count from Database
+  // 3. Dynamic Fetch of Invoices Count from Database (scoped to active round when selected)
   const fetchInvoices = async () => {
     setIsLoadingInvoices(true);
     try {
-      const res = await fetch('/api/hr/invoices');
+      const url = activeRound?.id
+        ? `/api/hr/invoices?round_id=${encodeURIComponent(activeRound.id)}`
+        : '/api/hr/invoices';
+      const res = await fetch(url);
       const data = await res.json();
       if (data.invoices && Array.isArray(data.invoices)) {
         setInvoices(data.invoices);
@@ -280,6 +288,9 @@ export default function JaciDashboardView({
 
   useEffect(() => {
     fetchInvoices();
+  }, [activeRound?.id]);
+
+  useEffect(() => {
     fetchTSheetsCount();
   }, []);
 
@@ -307,7 +318,7 @@ export default function JaciDashboardView({
   return (
     <div className="flex-1 flex flex-col overflow-y-auto bg-[#f2f5f9] text-slate-800 p-6 sm:p-10 font-sans select-none">
       <div className="max-w-6xl mx-auto w-full space-y-8">
-        {/* Top Header Row: Greeting + Primary Next-Step CTA */}
+        {/* Top Header Row: Greeting + Start Round & Primary Next-Step CTA */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
             <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
@@ -317,31 +328,63 @@ export default function JaciDashboardView({
               {todayFormatted}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={recommendedStep.action}
-            className="inline-flex items-center gap-2.5 px-5 py-3 rounded-xl bg-[#142543] hover:bg-[#1e3660] text-white text-sm font-bold shadow-md hover:shadow-lg transition cursor-pointer shrink-0"
-          >
-            <span>{recommendedStep.label}</span>
-            <i className="fa-solid fa-arrow-right text-xs" />
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {onOpenNewRoundModal && (
+              <button
+                type="button"
+                onClick={onOpenNewRoundModal}
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-white hover:bg-slate-50 text-[#142543] border border-slate-300 text-sm font-bold shadow-xs transition cursor-pointer"
+              >
+                <i className="fa-solid fa-calendar-plus text-blue-600 text-xs" />
+                <span>Start New Round</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={recommendedStep.action}
+              className="inline-flex items-center gap-2.5 px-5 py-3 rounded-xl bg-[#142543] hover:bg-[#1e3660] text-white text-sm font-bold shadow-md hover:shadow-lg transition cursor-pointer"
+            >
+              <span>{recommendedStep.label}</span>
+              <i className="fa-solid fa-arrow-right text-xs" />
+            </button>
+          </div>
         </div>
 
         {/* Dynamic Status / Metrics Banner Card */}
         <div className="bg-white rounded-xl border border-slate-200/90 shadow-[0_2px_10px_rgba(0,0,0,0.04)] py-5 px-6 sm:px-8">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {/* 1. Next Payroll is Due in with Editable Pencil Icon */}
+            {/* 1. Active Payroll Round */}
             <div className="flex flex-col">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Active Pay Period
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Active Payroll Round
+                </span>
+                {activeRound?.workflow_stage && (
+                  <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-extrabold uppercase">
+                    {activeRound.workflow_stage.replace(/_/g, ' ')}
+                  </span>
+                )}
+              </div>
               <div className="mt-1 flex items-baseline gap-2 flex-wrap">
-                <span className="text-lg font-extrabold text-red-600">
-                  {schedule.daysRemaining} Days Left
-                </span>
-                <span className="text-sm text-slate-800 font-semibold">
-                  ({schedule.periodStartDisplay} - {schedule.periodEndDisplay})
-                </span>
+                {activeRound ? (
+                  <>
+                    <span className="text-base font-extrabold text-[#142543]">
+                      {activeRound.round_name}
+                    </span>
+                    <span className="text-xs text-slate-600 font-medium">
+                      ({activeRound.period_start} &ndash; {activeRound.period_end})
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-lg font-extrabold text-red-600">
+                      {schedule.daysRemaining} Days Left
+                    </span>
+                    <span className="text-sm text-slate-800 font-semibold">
+                      ({schedule.periodStartDisplay} - {schedule.periodEndDisplay})
+                    </span>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={handleOpenEditSchedule}
@@ -352,9 +395,9 @@ export default function JaciDashboardView({
                   <i className="fa-solid fa-pen text-xs"></i>
                 </button>
               </div>
-              {schedule.dueDateDisplay && (
+              {(activeRound?.due_date || schedule.dueDateDisplay) && (
                 <span className="text-xs text-slate-500 font-medium mt-0.5">
-                  Due {schedule.dueDateDisplay}
+                  Due {activeRound?.due_date || schedule.dueDateDisplay}
                 </span>
               )}
             </div>

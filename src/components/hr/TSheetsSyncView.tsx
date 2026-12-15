@@ -5,6 +5,7 @@ import { API_BASE_URL } from '@/lib/hr/api';
 import ConnectPayExportModal from '@/components/hr/ConnectPayExportModal';
 import AddWorkerModal from '@/components/hr/AddWorkerModal';
 import TSheetsEmployeeDetailView from '@/components/hr/TSheetsEmployeeDetailView';
+import { PayrollRoundSummary } from '@/components/hr/HrNavTabs';
 
 export interface ShiftRecord {
   id: string;
@@ -109,6 +110,8 @@ interface TSheetsSyncViewProps {
     period_end: string;
     round_name?: string;
   } | null;
+  activeRound?: PayrollRoundSummary | null;
+  onRoundUpdated?: () => void;
   loadedRoundData?: {
     round_id: string;
     round_name: string;
@@ -125,6 +128,8 @@ export default function TSheetsSyncView({
   onOpenSavedRounds,
   masterJobs,
   activeSchedule,
+  activeRound,
+  onRoundUpdated,
   loadedRoundData,
 }: TSheetsSyncViewProps) {
   const [file, setFile] = useState<File | null>(null);
@@ -158,12 +163,16 @@ export default function TSheetsSyncView({
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
 
-  // Hydrate from activeSchedule if no loaded round
+  // Hydrate from activeRound or activeSchedule if no loaded round
   useEffect(() => {
-    if (!loadedRoundData && activeSchedule?.round_name) {
-      setRoundNameInput(activeSchedule.round_name);
+    if (!loadedRoundData) {
+      if (activeRound?.round_name) {
+        setRoundNameInput(activeRound.round_name);
+      } else if (activeSchedule?.round_name) {
+        setRoundNameInput(activeSchedule.round_name);
+      }
     }
-  }, [activeSchedule, loadedRoundData]);
+  }, [activeRound, activeSchedule, loadedRoundData]);
 
   // Hydrate from loadedRoundData if opened from saved rounds archive
   useEffect(() => {
@@ -600,29 +609,35 @@ export default function TSheetsSyncView({
     }
 
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/payroll/rounds/create`, {
-        method: 'POST',
+      const targetUrl = activeRound?.id
+        ? `/api/hr/rounds/${activeRound.id}`
+        : '/api/hr/rounds';
+      const res = await fetch(targetUrl, {
+        method: activeRound?.id ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           round_name: defaultName,
-          period_start: parseDateToIso(firstEmp.pay_period_start) || firstEmp.pay_period_start,
-          period_end: parseDateToIso(firstEmp.pay_period_end) || firstEmp.pay_period_end,
+          period_start: activeRound?.period_start || parseDateToIso(firstEmp.pay_period_start) || firstEmp.pay_period_start,
+          period_end: activeRound?.period_end || parseDateToIso(firstEmp.pay_period_end) || firstEmp.pay_period_end,
           round_type: 'combined',
           storage_box: storageBox || 'Box 179',
           source_filename: parseResult.filename || 'TSheet_Upload',
           notes: `Reconciled with trade '${defaultTrade}' and storage box '${storageBox}'`,
           status: 'finalized',
           items: roundItems,
+          replace_items: true,
         }),
       });
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Failed to save payroll round');
+        throw new Error(err.error || err.detail || 'Failed to save payroll round');
       }
 
       const resData = await res.json();
-      setSavedRoundSuccess(`âœ“ Round successfully archived to database! (ID: ${resData.round_id.slice(0, 8)}...)`);
+      const savedId = resData.round?.id || resData.round_id || activeRound?.id || '';
+      setSavedRoundSuccess(`Saved T-Sheets calculations to payroll round! (ID: ${String(savedId).slice(0, 8)}...)`);
+      onRoundUpdated?.();
     } catch (e: any) {
       console.error('Failed to save payroll round:', e);
       alert(e.message || 'Error saving payroll round');
@@ -686,29 +701,34 @@ export default function TSheetsSyncView({
     }
 
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/payroll/rounds/create`, {
-        method: 'POST',
+      const targetUrl = activeRound?.id
+        ? `/api/hr/rounds/${activeRound.id}`
+        : '/api/hr/rounds';
+      const res = await fetch(targetUrl, {
+        method: activeRound?.id ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           round_name: defaultName,
-          period_start: parseDateToIso(firstEmp.pay_period_start) || firstEmp.pay_period_start,
-          period_end: parseDateToIso(firstEmp.pay_period_end) || firstEmp.pay_period_end,
+          period_start: activeRound?.period_start || parseDateToIso(firstEmp.pay_period_start) || firstEmp.pay_period_start,
+          period_end: activeRound?.period_end || parseDateToIso(firstEmp.pay_period_end) || firstEmp.pay_period_end,
           round_type: 'combined',
           storage_box: storageBox || 'Box 179',
           source_filename: parseResult.filename || 'TSheet_Upload',
           notes: `In-progress draft saved at ${new Date().toLocaleTimeString()} by HR`,
           status: 'draft',
           items: roundItems,
+          replace_items: true,
         }),
       });
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Failed to save draft progress');
+        throw new Error(err.error || err.detail || 'Failed to save draft progress');
       }
 
-      setDraftNotice(`âœ“ Draft progress saved! You can close and reopen this round anytime from Saved Rounds.`);
+      setDraftNotice(`Draft progress saved to active round! You can close and reopen this round anytime from Saved Rounds.`);
       setTimeout(() => setDraftNotice(null), 6000);
+      onRoundUpdated?.();
     } catch (e: any) {
       console.error('Failed to save draft:', e);
       alert(e.message || 'Error saving draft progress');

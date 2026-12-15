@@ -13,6 +13,7 @@ import InvoiceSessionJobsView from '@/components/hr/InvoiceSessionJobsView';
 import InvoiceDocumentCanvas from '@/components/hr/InvoiceDocumentCanvas';
 import ContractsPayrollHubView from '@/components/hr/ContractsPayrollHubView';
 import { processDocumentOcr, isLocalOcrEngineRunning } from '@/lib/hr/ocrClient';
+import { PayrollRoundSummary } from '@/components/hr/HrNavTabs';
 import {
   buildSequentialInvoiceNumber,
   extractMaxFileSequence,
@@ -21,6 +22,8 @@ import {
 
 interface InvoiceReviewViewProps {
   masterJobs: MasterJob[];
+  activeRound?: PayrollRoundSummary | null;
+  onRoundUpdated?: () => void;
   onOpenAuditVault: () => void;
   onJobSelectedForPayment: (job: MasterJob, invoice?: any) => void;
   onOpenJobCpForm?: (job: MasterJob, initialPeriodEnd?: string) => void;
@@ -28,6 +31,8 @@ interface InvoiceReviewViewProps {
 
 export default function InvoiceReviewView({
   masterJobs,
+  activeRound = null,
+  onRoundUpdated,
   onOpenAuditVault,
   onJobSelectedForPayment,
   onOpenJobCpForm,
@@ -37,6 +42,28 @@ export default function InvoiceReviewView({
   const [persistNotice, setPersistNotice] = useState<string | null>(null);
   const [isAutoSaving, setIsAutoSaving] = useState(false);
   const [isRunningOcr, setIsRunningOcr] = useState(false);
+  const [isNotifyingInstallers, setIsNotifyingInstallers] = useState(false);
+
+  const handleNotifyInstallers = async () => {
+    if (!activeRound?.id || isNotifyingInstallers) return;
+    setIsNotifyingInstallers(true);
+    try {
+      const res = await fetch(`/api/hr/rounds/${activeRound.id}/workflow`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'notify_installers' }),
+      });
+      if (res.ok) {
+        setPersistNotice(`Installers notified that "${activeRound.round_name}" invoices are ready for review.`);
+        setTimeout(() => setPersistNotice(null), 6000);
+        onRoundUpdated?.();
+      }
+    } catch (err) {
+      console.warn('Failed to notify installers:', err);
+    } finally {
+      setIsNotifyingInstallers(false);
+    }
+  };
 
   const [currentStep, setCurrentStep] = useState<'bulk_upload' | 'matching' | 'session_jobs'>('bulk_upload');
   const [queue, setQueue] = useState<DocQueueItem[]>([]);
@@ -116,6 +143,7 @@ export default function InvoiceReviewView({
           },
           body: JSON.stringify({
             action: 'upload',
+            payroll_round_id: activeRound?.id || null,
             contractor_name: 'Subcontractor Crew',
             invoice_number: generatedInvoiceNumber,
             job_number: jobNum,
@@ -351,6 +379,7 @@ export default function InvoiceReviewView({
           },
           body: JSON.stringify({
             action: 'upload',
+            payroll_round_id: activeRound?.id || null,
             contractor_name: 'Subcontractor Crew',
             invoice_number: manualInvoiceNumber,
             job_number: selectedJob.job_number,
@@ -654,14 +683,32 @@ export default function InvoiceReviewView({
                 <span className="font-mono font-bold text-slate-800">INV-52286-3</span>).
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setViewMode('hub')}
-              className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center gap-2 border border-slate-300 shadow-xs cursor-pointer shrink-0"
-            >
-              <i className="fa-solid fa-table-list text-slate-500" />
-              <span>Digital Invoices Hub</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {activeRound && (
+                <button
+                  type="button"
+                  disabled={isNotifyingInstallers}
+                  onClick={handleNotifyInstallers}
+                  className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-extrabold transition inline-flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
+                  title="Send an in-app inbox notification to Installers that this round's invoices are ready"
+                >
+                  <i className={`fa-solid ${isNotifyingInstallers ? 'fa-spinner fa-spin' : 'fa-bell'}`} />
+                  <span>
+                    {activeRound.workflow_stage === 'awaiting_installer_approval'
+                      ? 'Re-Notify Installers'
+                      : 'Notify Installers: Ready'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewMode('hub')}
+                className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center gap-2 border border-slate-300 shadow-xs cursor-pointer"
+              >
+                <i className="fa-solid fa-table-list text-slate-500" />
+                <span>Digital Invoices Hub</span>
+              </button>
+            </div>
           </div>
 
           {persistNotice && (

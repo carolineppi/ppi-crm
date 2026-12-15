@@ -4,6 +4,7 @@ import { getHrDbClient } from '@/lib/hr/db';
 
 export interface SubcontractorInvoice {
   id: string;
+  payroll_round_id?: string | null;
   contractor_name: string;
   invoice_number: string;
   job_number: string;
@@ -24,12 +25,13 @@ export interface SubcontractorInvoice {
 }
 
 export async function GET(req: NextRequest) {
-  const { ctx, errorResponse } = await requireApiAuth(['hr', 'admin', 'accounting', 'pm']);
+  const { ctx, errorResponse } = await requireApiAuth(['hr', 'admin', 'accounting', 'pm', 'installer', 'install_coordinator']);
   if (errorResponse || !ctx) return errorResponse!;
   const supabase = getHrDbClient(ctx);
 
   const status = req.nextUrl.searchParams.get('status');
   const jobId = req.nextUrl.searchParams.get('jobId');
+  const roundId = req.nextUrl.searchParams.get('round_id');
 
   let q = supabase
     .from('hr_subcontractor_invoices')
@@ -44,6 +46,7 @@ export async function GET(req: NextRequest) {
 
   if (status && status !== 'all') q = q.eq('status', status);
   if (jobId) q = q.eq('job_id', jobId);
+  if (roundId && roundId !== 'all') q = q.eq('payroll_round_id', roundId);
 
   const { data, error } = await q;
   if (error) {

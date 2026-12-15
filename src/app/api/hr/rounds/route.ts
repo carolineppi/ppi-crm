@@ -3,7 +3,7 @@ import { requireApiAuth } from '@/lib/auth/rbac';
 import { getHrDbClient } from '@/lib/hr/db';
 
 export async function GET(req: NextRequest) {
-  const { ctx, errorResponse } = await requireApiAuth(['hr', 'admin', 'accounting']);
+  const { ctx, errorResponse } = await requireApiAuth(['hr', 'admin', 'accounting', 'installer', 'install_coordinator', 'pm']);
   if (errorResponse || !ctx) return errorResponse!;
   const supabase = getHrDbClient(ctx);
 

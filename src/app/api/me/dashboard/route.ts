@@ -23,7 +23,7 @@ export async function GET() {
       : getDefaultWidgetsForRoles(roles);
 
   const canSeeEstimatorMessages = roles.includes('estimator') || roles.includes('admin');
-  const widgets =
+  const widgetsWithEst =
     canSeeEstimatorMessages && !baseWidgets.some((w) => w.id === 'estimator_messages')
       ? [
           ...baseWidgets.slice(0, 2),
@@ -41,8 +41,26 @@ export async function GET() {
         ]
       : baseWidgets;
 
+  // Ensure every employee type has the Inbox widget on their dashboard
+  const widgets = widgetsWithEst.some((w) => w.id === 'inbox')
+    ? widgetsWithEst
+    : [
+        {
+          id: 'inbox',
+          title: 'My Inbox & Notifications',
+          enabled: true,
+          span: 'full' as const,
+        },
+        ...widgetsWithEst,
+      ];
+
   const today = new Date().toISOString().slice(0, 10);
   const canSeeHr = roles.includes('admin') || roles.includes('hr');
+  const canApproveInvoices =
+    roles.includes('admin') ||
+    roles.includes('installer') ||
+    roles.includes('install_coordinator') ||
+    roles.includes('pm');
 
   // Query via user-scoped SSR client so Postgres RLS also enforces row visibility
   const [bidsRes, jobsRes, payAppsRes, posRes, ticketsRes, coAlertsRes, hrInvoicesRes, hrCpJobsRes, hrRoundsRes, hrWorkersRes, estMessagesRes] = await Promise.all([
@@ -94,12 +112,12 @@ export async function GET() {
           .order('created_at', { ascending: false })
           .limit(10)
       : Promise.resolve({ data: [] as any[] }),
-    canSeeHr
+    canSeeHr || canApproveInvoices
       ? ssr
           .from('hr_subcontractor_invoices')
-          .select('id, invoice_number, contractor_name, job_id, job_number, job_name, amount, status, settlement_status, uploaded_at')
+          .select('id, payroll_round_id, invoice_number, contractor_name, job_id, job_number, job_name, amount, status, settlement_status, uploaded_at')
           .order('uploaded_at', { ascending: false })
-          .limit(40)
+          .limit(60)
       : Promise.resolve({ data: [] as any[] }),
     canSeeHr
       ? ssr
@@ -110,13 +128,13 @@ export async function GET() {
           .order('created_at', { ascending: false })
           .limit(40)
       : Promise.resolve({ data: [] as any[] }),
-    canSeeHr
+    canSeeHr || canApproveInvoices
       ? ssr
           .from('hr_payroll_rounds')
           .select('id, round_name, period_start, period_end, due_date, workflow_stage, status')
-          .in('workflow_stage', ['draft', 'hr_reviewed', 'submitted_to_accounting'])
+          .in('workflow_stage', ['draft', 'awaiting_installer_approval', 'ready_for_export', 'hr_reviewed', 'submitted_to_accounting'])
           .order('period_end', { ascending: false })
-          .limit(5)
+          .limit(10)
       : Promise.resolve({ data: [] as any[] }),
     canSeeHr
       ? ssr
@@ -239,11 +257,103 @@ export async function GET() {
       );
   }
 
+  // Build unified role-aware Inbox notifications for all employee types
+  const inboxNotifications: Array<{
+    id: string;
+    title: string;
+    message: string;
+    href: string;
+    category: string;
+    priority: 'high' | 'normal';
+  }> = [];
+
+  if (canApproveInvoices) {
+    const allHrRounds = hrRoundsRes.data || [];
+    const allHrInvoices = hrInvoicesRes.data || [];
+    const awaitingRounds = allHrRounds.filter(
+      (r: any) => r.workflow_stage === 'awaiting_installer_approval'
+    );
+    const pendingInvCount = allHrInvoices.filter((i: any) => i.status === 'pending').length;
+
+    if (awaitingRounds.length > 0 || pendingInvCount > 0) {
+      const roundLabel = awaitingRounds[0]?.round_name
+        ? ` (${awaitingRounds[0].round_name})`
+        : '';
+      inboxNotifications.push({
+        id: `installer-invoices-${awaitingRounds[0]?.id || 'pending'}`,
+        title: 'You have invoices to review',
+        message: `${pendingInvCount > 0 ? pendingInvCount : 'New'} subcontractor invoice(s)${roundLabel} are ready for your field approval.`,
+        href: '/hr/installer-approvals',
+        category: 'Payroll Approvals',
+        priority: 'high',
+      });
+    }
+  }
+
+  if (canSeeHr) {
+    const approvedUnsettled = (hrInvoicesRes.data || []).filter(
+      (i: any) => i.status === 'approved' && i.settlement_status !== 'settled'
+    ).length;
+    if (approvedUnsettled > 0) {
+      inboxNotifications.push({
+        id: 'hr-approved-invoices',
+        title: `${approvedUnsettled} Approved Invoice${approvedUnsettled === 1 ? '' : 's'} Ready for Payroll`,
+        message: 'Field installers approved subcontractor invoices — ready for payroll calculation & WH-347 forms.',
+        href: '/hr/certified-payroll',
+        category: 'HR & Payroll',
+        priority: 'normal',
+      });
+    }
+  }
+
+  if (roles.includes('accounting') || roles.includes('admin')) {
+    const openCos = (coAlertsRes.data || []).length;
+    if (openCos > 0) {
+      inboxNotifications.push({
+        id: 'accounting-open-cos',
+        title: `${openCos} Pending Change Order${openCos === 1 ? '' : 's'}`,
+        message: 'Review pending change orders awaiting accounting/billing action.',
+        href: '/accounting',
+        category: 'Accounting',
+        priority: 'normal',
+      });
+    }
+  }
+
+  if (roles.includes('warehouse') || roles.includes('pm') || roles.includes('admin')) {
+    const damagedPos = (posRes.data || []).filter((p: any) => p.has_damage_or_shortage).length;
+    if (damagedPos > 0) {
+      inboxNotifications.push({
+        id: 'warehouse-damaged-pos',
+        title: `${damagedPos} PO${damagedPos === 1 ? '' : 's'} Flagged with Damage/Shortage`,
+        message: 'Check the warehouse receiving queue to resolve material discrepancies.',
+        href: '/warehouse',
+        category: 'Warehouse',
+        priority: 'high',
+      });
+    }
+  }
+
+  if (canSeeEstimatorMessages) {
+    const unreadMsgs = estimatorMessages.filter((m: any) => !m.is_read).length;
+    if (unreadMsgs > 0) {
+      inboxNotifications.push({
+        id: 'estimator-unread-msgs',
+        title: `${unreadMsgs} Unread Job Update${unreadMsgs === 1 ? '' : 's'}`,
+        message: 'New client replies, addendums, or award notices require your attention.',
+        href: '/estimator',
+        category: 'Estimating',
+        priority: 'normal',
+      });
+    }
+  }
+
   return NextResponse.json({
     profile,
     widgets,
     isFullOffice,
     data: {
+      inboxNotifications,
       bids: bidsRes.data || [],
       jobs: jobsRes.data || [],
       payApps: payAppsRes.data || [],

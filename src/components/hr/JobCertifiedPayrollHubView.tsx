@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { MasterJob } from '@/app/hr/page';
 import { CpFormType } from '@/lib/hr/cpPdfGenerator';
+import { PayrollRoundSummary } from '@/components/hr/HrNavTabs';
 import {
   PayrollScheduleComputed,
   formatShortDate,
@@ -63,6 +64,7 @@ interface JobCertifiedPayrollHubViewProps {
   onOpenCalculator: (job: MasterJob, invoice?: any) => void;
   masterJobs: MasterJob[];
   activeSchedule?: PayrollScheduleComputed | null;
+  activeRound?: PayrollRoundSummary | null;
   currentUser?: any;
 }
 

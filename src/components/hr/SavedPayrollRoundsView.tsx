@@ -44,9 +44,13 @@ export interface PayrollRoundSummary {
   total_cp_hours: number;
   total_gross_pay: number;
   status: string;
+  workflow_stage?: string;
   notes?: string;
   created_at: string;
   items?: PayrollRoundItem[];
+  invoices?: any[];
+  cp_reports?: any[];
+  audit_events?: any[];
 }
 
 interface SavedPayrollRoundsViewProps {
@@ -71,18 +75,27 @@ export default function SavedPayrollRoundsView({
   // Selected round for detailed modal view
   const [selectedRound, setSelectedRound] = useState<PayrollRoundSummary | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
-  const [detailTab, setDetailTab] = useState<'all' | 'certified' | 'subcontractors'>('all');
+  const [detailTab, setDetailTab] = useState<'all' | 'certified' | 'subcontractors' | 'invoices' | 'cp_reports' | 'audit'>('all');
 
   const fetchRounds = async () => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/payroll/rounds`);
+      const res = await fetch('/api/hr/rounds');
       if (!res.ok) {
         throw new Error(`Failed to load payroll rounds (${res.status})`);
       }
       const data = await res.json();
-      setRounds(data.rounds || []);
+      const mapped: PayrollRoundSummary[] = (data.rounds || []).map((r: any) => ({
+        ...r,
+        total_workers: r.total_workers ?? r.item_count ?? 0,
+        total_hours: Number(r.total_hours || 0),
+        total_cp_hours: Number(r.total_cp_hours || 0),
+        total_gross_pay: Number(r.total_gross_pay ?? r.total_gross ?? 0),
+        storage_box: r.storage_box || 'Box 179',
+        source_filename: r.source_filename || 'Payroll Round',
+      }));
+      setRounds(mapped);
     } catch (err: any) {
       console.error('Error fetching payroll rounds:', err);
       setErrorMsg(err.message || 'Unable to connect to payroll rounds archive.');
@@ -97,18 +110,53 @@ export default function SavedPayrollRoundsView({
 
   const openRoundDetails = async (roundId: string) => {
     setIsLoadingDetail(true);
+    setDetailTab('all');
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/payroll/rounds/${roundId}`);
+      const res = await fetch(`/api/hr/rounds/${roundId}`);
       if (!res.ok) {
         throw new Error(`Failed to load round details (${res.status})`);
       }
       const data = await res.json();
-      setSelectedRound(data.round);
+      const r = data.round || {};
+      const items: PayrollRoundItem[] = data.items || [];
+      setSelectedRound({
+        ...r,
+        total_workers: new Set(items.map((i) => i.employee_name)).size || r.total_workers || 0,
+        total_hours: Number(r.total_hours || 0),
+        total_cp_hours: items.filter((i) => i.is_certified).reduce((s, i) => s + Number(i.hours_worked || 0), 0),
+        total_gross_pay: Number(r.total_gross_pay ?? r.total_gross ?? 0),
+        storage_box: r.storage_box || 'Box 179',
+        source_filename: r.source_filename || 'Payroll Round',
+        items,
+        invoices: data.invoices || [],
+        cp_reports: data.cp_reports || [],
+        audit_events: data.audit_events || [],
+      });
     } catch (err: any) {
       console.error('Error fetching round detail:', err);
       alert(err.message || 'Could not load round details');
     } finally {
       setIsLoadingDetail(false);
+    }
+  };
+
+  const handleExportConnectPayCsv = async (round: PayrollRoundSummary) => {
+    try {
+      const res = await fetch('/api/hr/export-connectpay-csv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ round_id: round.id }),
+      });
+      if (!res.ok) throw new Error('Failed to export ConnectPay CSV');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ConnectPay_${round.period_start}_${round.period_end}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      alert(err?.message || 'Error exporting ConnectPay CSV');
     }
   };
 
@@ -119,10 +167,10 @@ export default function SavedPayrollRoundsView({
       return;
     }
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/payroll/rounds/${round.id}`);
+      const res = await fetch(`/api/hr/rounds/${round.id}`);
       if (res.ok) {
         const data = await res.json();
-        onReopenRound(data.round);
+        onReopenRound({ ...(data.round || round), items: data.items || [] });
       } else {
         onReopenRound(round);
       }
@@ -457,12 +505,20 @@ export default function SavedPayrollRoundsView({
                   </button>
                 )}
                 <button
+                  onClick={() => handleExportConnectPayCsv(selectedRound)}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  title="Export ConnectPay CSV for Accounting"
+                >
+                  <i className="fa-solid fa-file-csv"></i>
+                  <span>ConnectPay CSV</span>
+                </button>
+                <button
                   onClick={() => downloadRoundCsv(selectedRound)}
-                  className="px-3 py-1.5 bg-[#2563EB] hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
+                  className="px-3 py-1.5 bg-[#2563EB] hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
                   title="Download line-item CSV audit report"
                 >
                   <i className="fa-solid fa-download"></i>
-                  <span>Download Audit CSV</span>
+                  <span>Audit CSV</span>
                 </button>
                 <button
                   onClick={() => setSelectedRound(null)}
@@ -507,11 +563,35 @@ export default function SavedPayrollRoundsView({
               </button>
               <button
                 onClick={() => setDetailTab('certified')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition ${
+                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
                   detailTab === 'certified' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-slate-600 hover:text-[#142543]'
                 }`}
               >
-                Certified Jobs Only ({selectedRound.items?.filter((i) => i.is_certified).length || 0})
+                Certified Jobs ({selectedRound.items?.filter((i) => i.is_certified).length || 0})
+              </button>
+              <button
+                onClick={() => setDetailTab('invoices')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  detailTab === 'invoices' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-slate-600 hover:text-[#142543]'
+                }`}
+              >
+                Sub Invoices ({selectedRound.invoices?.length || 0})
+              </button>
+              <button
+                onClick={() => setDetailTab('cp_reports')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  detailTab === 'cp_reports' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-slate-600 hover:text-[#142543]'
+                }`}
+              >
+                WH-347 Reports ({selectedRound.cp_reports?.length || 0})
+              </button>
+              <button
+                onClick={() => setDetailTab('audit')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  detailTab === 'audit' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-slate-600 hover:text-[#142543]'
+                }`}
+              >
+                Audit Log ({selectedRound.audit_events?.length || 0})
               </button>
               <button
                 onClick={() => setDetailTab('subcontractors')}
@@ -528,11 +608,123 @@ export default function SavedPayrollRoundsView({
               {isLoadingDetail ? (
                 <div className="py-12 text-center text-xs text-slate-500">
                   <span className="inline-block w-4 h-4 border-2 border-[#2563EB] border-t-transparent rounded-full animate-spin mr-2"></span>
-                  Loading line items...
+                  Loading pay period audit data...
                 </div>
+              ) : detailTab === 'invoices' ? (
+                !selectedRound.invoices || selectedRound.invoices.length === 0 ? (
+                  <div className="py-12 text-center text-xs text-slate-500">
+                    No subcontractor invoices linked to this payroll round yet.
+                  </div>
+                ) : (
+                  <div className="border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-[#F8FAFC] text-[#142543] font-bold border-b border-slate-200 text-[11px]">
+                        <tr>
+                          <th className="py-2.5 px-3">Invoice #</th>
+                          <th className="py-2.5 px-3">Job # &amp; Name</th>
+                          <th className="py-2.5 px-3">Contractor</th>
+                          <th className="py-2.5 px-3 text-right">Amount</th>
+                          <th className="py-2.5 px-3">Status</th>
+                          <th className="py-2.5 px-3">Reviewed By</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {selectedRound.invoices.map((inv: any) => (
+                          <tr key={inv.id} className="hover:bg-slate-50">
+                            <td className="py-2.5 px-3 font-mono font-bold text-[#142543]">{inv.invoice_number}</td>
+                            <td className="py-2.5 px-3">
+                              <span className="font-mono font-bold text-blue-700">{inv.job_number || '—'}</span>{' '}
+                              <span className="text-slate-600">{inv.job_name || ''}</span>
+                            </td>
+                            <td className="py-2.5 px-3">{inv.contractor_name}</td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold">
+                              ${Number(inv.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                inv.status === 'approved'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : inv.status === 'denied'
+                                    ? 'bg-red-50 text-red-700'
+                                    : 'bg-amber-50 text-amber-800'
+                              }`}>
+                                {inv.status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-500">{inv.reviewed_by || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : detailTab === 'cp_reports' ? (
+                !selectedRound.cp_reports || selectedRound.cp_reports.length === 0 ? (
+                  <div className="py-12 text-center text-xs text-slate-500">
+                    No WH-347 / Certified Payroll reports generated for this pay period yet.
+                  </div>
+                ) : (
+                  <div className="border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-[#F8FAFC] text-[#142543] font-bold border-b border-slate-200 text-[11px]">
+                        <tr>
+                          <th className="py-2.5 px-3">Job # &amp; Name</th>
+                          <th className="py-2.5 px-3">Form / Report #</th>
+                          <th className="py-2.5 px-3 text-right">Workers</th>
+                          <th className="py-2.5 px-3 text-right">Hours</th>
+                          <th className="py-2.5 px-3 text-right">Gross Pay</th>
+                          <th className="py-2.5 px-3">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {selectedRound.cp_reports.map((rep: any) => (
+                          <tr key={rep.id} className="hover:bg-slate-50">
+                            <td className="py-2.5 px-3">
+                              <span className="font-mono font-bold text-blue-700">{rep.job_number}</span>{' '}
+                              <span>{rep.job_name}</span>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono">
+                              {rep.report_type || 'WH-347'} #{rep.payroll_number || '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono">{rep.total_workers ?? 0}</td>
+                            <td className="py-2.5 px-3 text-right font-mono">{Number(rep.total_hours || 0).toFixed(2)}h</td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
+                              ${Number(rep.total_gross_pay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold uppercase">
+                                {rep.status || 'generated'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : detailTab === 'audit' ? (
+                !selectedRound.audit_events || selectedRound.audit_events.length === 0 ? (
+                  <div className="py-12 text-center text-xs text-slate-500">
+                    No workflow audit events recorded for this payroll round yet.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                    {selectedRound.audit_events.map((ev: any) => (
+                      <div key={ev.id} className="px-4 py-3 bg-white flex items-center justify-between gap-4 text-xs">
+                        <div>
+                          <span className="font-mono font-bold text-[#142543] uppercase">{ev.action_type}</span>
+                          <span className="text-slate-500 ml-2">by {ev.actor_email} ({ev.actor_role})</span>
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-400">
+                          {ev.created_at ? new Date(ev.created_at).toLocaleString() : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )
               ) : !selectedRound.items || selectedRound.items.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-500">
-                  No line items found for this payroll round.
+                  No T-Sheet line items saved for this payroll round yet.
                 </div>
               ) : (
                 <div className="border border-slate-200 rounded-xl overflow-hidden shadow-sm">
