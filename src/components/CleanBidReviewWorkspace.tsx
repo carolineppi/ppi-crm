@@ -1664,25 +1664,10 @@ export default function CleanBidReviewWorkspace({
 
               {/* PANEL 3: AI CLASSIFICATION, CONTRACT & JOB/BID VERIFICATION */}
               <div className="w-full lg:w-[430px] xl:w-[480px] shrink-0 overflow-y-auto p-4 space-y-4 bg-slate-50/60">
-              {/* 1. AI Classification & Reasoning Card */}
+              {/* 1. Source, Bid #, Received Date & Confirmed Label Card */}
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-amber-500" />
-                    <span className="text-xs font-bold text-slate-900">
-                      AI Classification Decision
-                    </span>
-                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                      AI Intent: {selectedItem.aiIntent}
-                      {selectedItem.aiConfidence !== null
-                        ? ` (${Math.round(selectedItem.aiConfidence * 100)}%)`
-                        : ''}
-                    </span>
-                    {!selectedItem.sticker && (
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-800">
-                        Needs Label (≤ 85% Certainty)
-                      </span>
-                    )}
+                  <div className="flex items-center gap-2 flex-wrap">
                     {effectivePlatform && (
                       <span
                         className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${getPlatformBadgeClass(
@@ -1706,7 +1691,7 @@ export default function CleanBidReviewWorkspace({
                 </div>
 
                 {/* Portal Quick Actions Bar (BuildingConnected / Procore / SmartBid / TradeTapp) */}
-                {(effectivePortalUrl || effectiveDownloadUrl || effectiveAccessKey || livePlatformParse) && (
+                {(effectivePortalUrl || effectiveDownloadUrl || effectiveAccessKey) && (
                   <div className="flex flex-wrap items-center gap-2 pt-1 pb-0.5">
                     {effectivePortalUrl && (
                       <a
@@ -1744,24 +1729,7 @@ export default function CleanBidReviewWorkspace({
                         <span>Key: {effectiveAccessKey}</span>
                       </button>
                     )}
-                    {livePlatformParse && (
-                      <button
-                        type="button"
-                        onClick={handleApplyPlatformParse}
-                        className="ml-auto px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
-                        title="Fill extracted platform details into the fields below"
-                      >
-                        <Wand2 className="w-3.5 h-3.5 text-blue-600" />
-                        <span>Apply Extracted Details</span>
-                      </button>
-                    )}
                   </div>
-                )}
-
-                {selectedItem.aiExplanation && (
-                  <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-                    {selectedItem.aiExplanation}
-                  </p>
                 )}
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -1821,16 +1789,6 @@ export default function CleanBidReviewWorkspace({
                         <h3 className="text-xs font-bold text-slate-900">
                           Contract &amp; Linked Contractor Bids
                         </h3>
-                        {linkedContract?.contract_number && (
-                          <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
-                            {linkedContract.contract_number}
-                          </span>
-                        )}
-                        {selectedItem.bidNumber && (
-                          <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                            Bid: {selectedItem.bidNumber}
-                          </span>
-                        )}
                       </div>
                       {linkedContract && !isChangingContract && (
                         <div className="flex items-center gap-2 shrink-0">
@@ -1901,24 +1859,36 @@ export default function CleanBidReviewWorkspace({
                             </button>
                           </div>
                         )}
-                        <div className="rounded-lg border border-blue-100 bg-blue-50/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div>
-                            <span className="font-bold text-slate-900">{linkedContract.project_name}</span>
-                            {(linkedContract.project_address_city || linkedContract.project_address_state) && (
-                              <span className="text-slate-600 ml-2">
-                                ({[linkedContract.project_address_street, linkedContract.project_address_city, linkedContract.project_address_state].filter(Boolean).join(', ')})
+                        <div className="rounded-lg border border-blue-100 bg-blue-50/50 px-3 py-2.5 space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                              Contract:
+                            </span>
+                            {linkedContract.contract_number && (
+                              <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-white text-blue-800 border border-blue-200">
+                                {linkedContract.contract_number}
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-2 text-[11px]">
-                            {linkedContract.assigned_estimator_name && (
-                              <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                                Est: {linkedContract.assigned_estimator_name}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="font-bold text-slate-900">{linkedContract.project_name}</span>
+                              {(linkedContract.project_address_city || linkedContract.project_address_state) && (
+                                <span className="text-slate-600 ml-2">
+                                  ({[linkedContract.project_address_street, linkedContract.project_address_city, linkedContract.project_address_state].filter(Boolean).join(', ')})
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px]">
+                              {linkedContract.assigned_estimator_name && (
+                                <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
+                                  Est: {linkedContract.assigned_estimator_name}
+                                </span>
+                              )}
+                              <span className="px-2 py-0.5 rounded-full bg-white border border-blue-200 font-semibold text-blue-800 uppercase">
+                                {linkedContract.status || 'active'}
                               </span>
-                            )}
-                            <span className="px-2 py-0.5 rounded-full bg-white border border-blue-200 font-semibold text-blue-800 uppercase">
-                              {linkedContract.status || 'active'}
-                            </span>
+                            </div>
                           </div>
                         </div>
 
@@ -2105,7 +2075,7 @@ export default function CleanBidReviewWorkspace({
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div>
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
                           Project / Bid Name
@@ -2203,8 +2173,8 @@ export default function CleanBidReviewWorkspace({
                         </select>
                       </div>
 
-                      <div className="sm:col-span-2 grid grid-cols-6 gap-2">
-                        <div className="col-span-3">
+                      <div className="sm:col-span-2 grid grid-cols-2 gap-2">
+                        <div>
                           <label className="block text-[11px] font-medium text-slate-600 mb-1">
                             Street Address
                           </label>
@@ -2216,7 +2186,7 @@ export default function CleanBidReviewWorkspace({
                             className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                           />
                         </div>
-                        <div className="col-span-1">
+                        <div>
                           <label className="block text-[11px] font-medium text-slate-600 mb-1">
                             City
                           </label>
@@ -2225,10 +2195,10 @@ export default function CleanBidReviewWorkspace({
                             value={draftCity}
                             onChange={(e) => setDraftCity(e.target.value)}
                             placeholder="City"
-                            className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                           />
                         </div>
-                        <div className="col-span-1">
+                        <div>
                           <label className="block text-[11px] font-medium text-slate-600 mb-1">
                             State
                           </label>
@@ -2237,10 +2207,10 @@ export default function CleanBidReviewWorkspace({
                             value={draftState}
                             onChange={(e) => setDraftState(e.target.value)}
                             placeholder="State"
-                            className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                           />
                         </div>
-                        <div className="col-span-1">
+                        <div>
                           <label className="block text-[11px] font-medium text-slate-600 mb-1">
                             ZIP
                           </label>
@@ -2249,34 +2219,34 @@ export default function CleanBidReviewWorkspace({
                             value={draftZip}
                             onChange={(e) => setDraftZip(e.target.value)}
                             placeholder="ZIP"
-                            className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                           />
                         </div>
                       </div>
 
-                      <div>
+                      <div className="sm:col-span-2">
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
                           Google Drive Folder / Linked Bid #
                         </label>
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-2 gap-2">
                           <input
                             type="url"
                             value={draftDriveUrl}
                             onChange={(e) => setDraftDriveUrl(e.target.value)}
                             placeholder="Drive folder URL..."
-                            className="col-span-2 h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            className="h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                           />
                           <input
                             type="text"
                             value={draftMatchedBidNumber}
                             onChange={(e) => setDraftMatchedBidNumber(e.target.value)}
                             placeholder="Bid #"
-                            className="col-span-1 h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            className="h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
                           />
                         </div>
                       </div>
 
-                      <div className="sm:col-span-2 xl:col-span-3">
+                      <div className="sm:col-span-2">
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
                           Scope Summary
                         </label>
@@ -2597,7 +2567,7 @@ export default function CleanBidReviewWorkspace({
                       )}
 
                       {!isOutcomeMode && (
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100 text-xs">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 text-xs">
                           <div>
                             <label className="block text-[11px] font-medium text-slate-600 mb-1">
                               Extended / Updated Due Date (optional)
@@ -2653,7 +2623,7 @@ export default function CleanBidReviewWorkspace({
                         <span className="font-semibold">Lost</span> to match directly to an existing Contract &amp; Contractor Bid.
                       </p>
                       {(draftProjectName || draftClientCompany || draftClientName || draftDueDate) && (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px] text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                        <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                           <div>
                             <span className="text-slate-400 block">Detected Project</span>
                             <span className="font-semibold">{draftProjectName || '—'}</span>
