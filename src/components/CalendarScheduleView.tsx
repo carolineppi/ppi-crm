@@ -114,7 +114,6 @@ export default function CalendarScheduleView({
   const [currentDate, setCurrentDate] = useState<Date>(() => new Date());
 
   const [filterEstimator, setFilterEstimator] = useState<string>('ALL');
-  const [showWeekends, setShowWeekends] = useState<boolean>(true);
   const [showUnscheduledDrawer, setShowUnscheduledDrawer] = useState<boolean>(false);
   const [isAssigningInline, setIsAssigningInline] = useState<Record<string, boolean>>({});
   const [draggedBidId, setDraggedBidId] = useState<string | null>(null);
@@ -181,7 +180,7 @@ export default function CalendarScheduleView({
 
   const weekDays = useMemo(() => {
     const days = [];
-    const count = showWeekends ? 7 : 5;
+    const count = 5;
 
     for (let i = 0; i < count; i++) {
       const d = new Date(mondayOfWeek);
@@ -200,7 +199,7 @@ export default function CalendarScheduleView({
     }
 
     return days;
-  }, [mondayOfWeek, showWeekends, todayYmd]);
+  }, [mondayOfWeek, todayYmd]);
 
   // Week range label (e.g. "Nov 9 – Nov 15, 2026")
   const weekRangeLabel = useMemo(() => {
@@ -315,34 +314,8 @@ export default function CalendarScheduleView({
           </div>
         </div>
 
-        {/* Center / Right: View Toggle, Estimator Filter & Unscheduled Drawer Trigger */}
+        {/* Center / Right: Quick Date Picker & Unscheduled Drawer Trigger */}
         <div className="flex items-center gap-2.5 flex-wrap">
-          {/* 5-Day vs 7-Day Toggle */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => setShowWeekends(false)}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
-                !showWeekends
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              5-Day (Mon–Fri)
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowWeekends(true)}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
-                showWeekends
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              7-Day (Full Week)
-            </button>
-          </div>
-
           {/* Quick Date Picker */}
           <div className="relative">
             <input
@@ -370,41 +343,6 @@ export default function CalendarScheduleView({
           >
             <Clock className="w-3.5 h-3.5 text-amber-600" />
             <span>Unscheduled ({unscheduledBids.length})</span>
-          </button>
-
-          {/* Assignment Rules & Notes */}
-          {onOpenRulesModal && (
-            <button
-              type="button"
-              onClick={onOpenRulesModal}
-              className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs transition-colors"
-              title="Manage estimator & contractor assignment rules/notes"
-            >
-              <BookOpen className="w-3.5 h-3.5 text-amber-700" />
-              <span>Rules ({activeRulesCount})</span>
-            </button>
-          )}
-
-          {/* Import Google Calendar (.ics) */}
-          <button
-            type="button"
-            onClick={() => setShowImportModal(true)}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 shadow-2xs transition-colors"
-            title="Import historical & upcoming bids from Google Calendar (.ics)"
-          >
-            <Upload className="w-3.5 h-3.5 text-blue-600" />
-            <span>Import .ics</span>
-          </button>
-
-          {/* Manual + Add Bid */}
-          <button
-            type="button"
-            onClick={() => setShowAddBidModal(true)}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
-            title="Manually add a new bid to the calendar"
-          >
-            <PlusCircle className="w-3.5 h-3.5" />
-            <span>Add Bid</span>
           </button>
         </div>
       </div>
@@ -578,11 +516,7 @@ export default function CalendarScheduleView({
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         {/* Horizontal scroll wrapper for small screens */}
         <div className="overflow-x-auto">
-          <div
-            className={`grid divide-x divide-slate-200 min-w-[840px] ${
-              showWeekends ? 'grid-cols-7' : 'grid-cols-5'
-            }`}
-          >
+          <div className="grid grid-cols-5 divide-x divide-slate-200 min-w-[840px]">
             {weekDays.map((day) => {
               const allDayBids = bidsByDate[day.ymd] || [];
               const dayBids = allDayBids

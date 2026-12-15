@@ -135,7 +135,7 @@ export default function BidCalendarContractsPage() {
   const [contracts, setContracts] = useState<ContractRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState<'queue' | 'calendar'>('queue');
-  const [queueFilter, setQueueFilter] = useState<QueueFilter>('all_active');
+  const [queueFilter, setQueueFilter] = useState<QueueFilter>('needs_estimator');
   const [searchQuery, setSearchQuery] = useState('');
   const [showHistorical, setShowHistorical] = useState(false);
 
@@ -735,7 +735,7 @@ export default function BidCalendarContractsPage() {
               <Inbox className="w-3.5 h-3.5" />
               <span>Contracts Queue</span>
               <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/20 font-mono">
-                {counts.allActive}
+                {counts.needsEstimator}
               </span>
             </button>
 
