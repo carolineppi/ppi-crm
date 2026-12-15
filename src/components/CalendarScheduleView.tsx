@@ -668,44 +668,17 @@ export default function CalendarScheduleView({
                               </span>
 
                               <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onSelectBid(bid);
-                                  }}
-                                  className="text-[10px] font-bold px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 transition-colors shadow-2xs flex items-center gap-0.5"
-                                  title="Reclassify this email if it is not an Invitation to Bid"
-                                >
-                                  <Layers className="w-2.5 h-2.5 text-amber-600" />
-                                  <span>Reclassify</span>
-                                </button>
-
                                 {isNotBidding && (
                                   <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-200 text-slate-700 border border-slate-300">
                                     Not Bidding
                                   </span>
                                 )}
 
-                                {Boolean(bid.attachmentsCount && bid.attachmentsCount > 0) && (
-                                  <span className="text-[10px] text-slate-400 flex items-center gap-0.5 font-mono">
-                                    <Paperclip className="w-3 h-3 text-slate-400" />
-                                    <span>{bid.attachmentsCount}</span>
+                                {bid.bidDueTime && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 flex items-center gap-1">
+                                    <Clock className="w-2.5 h-2.5 text-indigo-600" />
+                                    <span>{bid.bidDueTime}</span>
                                   </span>
-                                )}
-
-                                {bid.googleDriveFolderUrl && (
-                                  <a
-                                    href={bid.googleDriveFolderUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="text-[10px] font-bold px-1.5 py-0.5 rounded border border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 flex items-center gap-0.5 transition-colors"
-                                    title="Open Google Drive Project Folder"
-                                  >
-                                    <FolderArchive className="w-2.5 h-2.5 text-blue-600" />
-                                    <span>Drive</span>
-                                  </a>
                                 )}
                               </div>
                             </div>
@@ -737,40 +710,6 @@ export default function CalendarScheduleView({
                                 📍 {bid.projectAddress}
                               </div>
                             )}
-
-                            {/* Due Time & Handoff Readiness Indicators */}
-                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                              {bid.bidDueTime && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 flex items-center gap-1">
-                                  <Clock className="w-2.5 h-2.5 text-indigo-600" />
-                                  <span>{bid.bidDueTime}</span>
-                                </span>
-                              )}
-                              {!isNotBidding && (
-                                <>
-                                  <span
-                                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
-                                      bid.attachmentsCount && bid.attachmentsCount > 0
-                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                        : 'bg-slate-50 text-slate-400 border-slate-200'
-                                    }`}
-                                    title={bid.attachmentsCount ? `${bid.attachmentsCount} document(s) attached` : 'No documents attached yet'}
-                                  >
-                                    {bid.attachmentsCount ? '✓ Docs' : '○ Docs'}
-                                  </span>
-                                  <span
-                                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
-                                      bid.googleDriveFolderUrl
-                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                        : 'bg-slate-50 text-slate-400 border-slate-200'
-                                    }`}
-                                    title={bid.googleDriveFolderUrl ? 'Google Drive folder linked' : 'Google Drive folder not linked yet'}
-                                  >
-                                    {bid.googleDriveFolderUrl ? '✓ Drive' : '○ Drive'}
-                                  </span>
-                                </>
-                              )}
-                            </div>
 
                             {/* Refused Status & Assignment Rules Overlay */}
                             {isRefused && (
