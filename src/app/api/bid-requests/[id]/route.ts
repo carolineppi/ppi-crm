@@ -16,6 +16,7 @@ interface UpdatePayload {
   contractId?: string | null;
   matchedContractId?: string | null;
   matchedBidId?: string | null;
+  createNewContract?: boolean;
   unlinkContract?: boolean;
   unlinkMatch?: boolean;
   newSticker?: string;
@@ -803,6 +804,41 @@ export async function PATCH(
         .eq('id', id)
         .single();
       if (reFetched) updated = reFetched;
+    } else if (body.createNewContract) {
+      try {
+        const newContract = await createContractRecord(supabase, {
+          projectName:
+            (body.projectName ?? updated.project_name ?? updated.email_subject ?? 'Untitled Project') as string,
+          street: (body.projectAddressStreet ?? updated.project_address_street) || null,
+          city: (body.projectAddressCity ?? updated.project_address_city) || null,
+          state: (body.projectAddressState ?? updated.project_address_state) || null,
+          zip: (body.projectAddressZip ?? updated.project_address_zip) || null,
+          scopeSummary: (body.scopeSummary ?? updated.scope_summary) || null,
+          bidDueDate: (body.bidDueDate ?? updated.bid_due_date) || null,
+          bidDueTime: (body.bidDueTime ?? updated.raw_payload?.bid_due_time) || null,
+          assignedEstimatorName:
+            (body.assignedEstimator ?? updated.raw_payload?.assigned_estimator_name) || null,
+          googleDriveFolderUrl:
+            (body.googleDriveFolderUrl ?? updated.google_drive_folder_url) || null,
+        });
+        await attachBidToContract(supabase, {
+          bidId: id,
+          contractId: newContract.id,
+          isItb: true,
+        });
+        const { data: reFetched } = await supabase
+          .from('bid_requests')
+          .select('*')
+          .eq('id', id)
+          .single();
+        if (reFetched) updated = reFetched;
+      } catch (createErr: any) {
+        console.error('Error creating new contract:', createErr);
+        return NextResponse.json(
+          { error: createErr?.message || 'Failed to create new contract' },
+          { status: 500 }
+        );
+      }
     }
 
     // 5. Cascade Estimator Assignment across the Contract and linked Addendums / Sibling Bids (ITB records only, or explicit non-empty estimator assignment)

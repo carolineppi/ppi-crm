@@ -75,6 +75,7 @@ interface ReviewEmailItem {
   clientCompany: string;
   clientName: string;
   clientPhone: string;
+  clientEmail: string;
   street: string;
   city: string;
   state: string;
@@ -178,6 +179,12 @@ function mapRawBidToReviewItem(r: any): ReviewEmailItem {
     clientCompany: r.client_company || aiAnalysis?.clientCompany || '',
     clientName: r.client_name || aiAnalysis?.clientName || '',
     clientPhone: r.client_phone || aiAnalysis?.clientPhone || '',
+    clientEmail:
+      r.raw_payload?.client_email ||
+      r.raw_payload?.contact_email ||
+      aiAnalysis?.contactEmail ||
+      aiAnalysis?.clientEmail ||
+      '',
     street: r.project_address_street || '',
     city: r.project_address_city || '',
     state: r.project_address_state || '',
@@ -305,6 +312,7 @@ export default function CleanBidReviewWorkspace({
   const [draftClientCompany, setDraftClientCompany] = useState('');
   const [draftClientName, setDraftClientName] = useState('');
   const [draftClientPhone, setDraftClientPhone] = useState('');
+  const [draftContactEmail, setDraftContactEmail] = useState('');
   const [draftStreet, setDraftStreet] = useState('');
   const [draftCity, setDraftCity] = useState('');
   const [draftState, setDraftState] = useState('');
@@ -482,6 +490,18 @@ export default function CleanBidReviewWorkspace({
   const effectiveDownloadUrl = selectedItem?.downloadUrl || livePlatformParse?.downloadUrl || null;
   const effectiveAccessKey = selectedItem?.accessKey || livePlatformParse?.accessKey || null;
 
+  // Auto-fill Contact Email from AI/Platform Template Matcher if empty and not a portal/no-reply address
+  useEffect(() => {
+    const parsedEmail = livePlatformParse?.contactEmail?.trim();
+    if (!parsedEmail || draftContactEmail.trim()) return;
+    const isPortalOrNoReply = /(noreply|no-reply|buildingconnected|procore|smartbid|pipelinesuite|pantera|downtobid|reproconnect|tradetapp)/i.test(
+      parsedEmail
+    );
+    if (!isPortalOrNoReply) {
+      setDraftContactEmail(parsedEmail);
+    }
+  }, [livePlatformParse?.contactEmail, selectedItem?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handleApplyPlatformParse = () => {
     if (!livePlatformParse) return;
     if (livePlatformParse.suggestedSticker) setDraftCategory(livePlatformParse.suggestedSticker);
@@ -489,6 +509,7 @@ export default function CleanBidReviewWorkspace({
     if (livePlatformParse.clientCompany) setDraftClientCompany(livePlatformParse.clientCompany);
     if (livePlatformParse.contactName) setDraftClientName(livePlatformParse.contactName);
     if (livePlatformParse.contactPhone) setDraftClientPhone(livePlatformParse.contactPhone);
+    if (livePlatformParse.contactEmail) setDraftContactEmail(livePlatformParse.contactEmail);
     if (livePlatformParse.addressStreet) setDraftStreet(livePlatformParse.addressStreet);
     if (livePlatformParse.addressCity) setDraftCity(livePlatformParse.addressCity);
     if (livePlatformParse.addressState) setDraftState(livePlatformParse.addressState);
@@ -586,6 +607,7 @@ export default function CleanBidReviewWorkspace({
     setDraftClientCompany(selectedItem.clientCompany || '');
     setDraftClientName(selectedItem.clientName || '');
     setDraftClientPhone(selectedItem.clientPhone || '');
+    setDraftContactEmail(selectedItem.clientEmail || '');
     setDraftStreet(selectedItem.street || '');
     setDraftCity(selectedItem.city || '');
     setDraftState(selectedItem.state || '');
@@ -908,6 +930,54 @@ export default function CleanBidReviewWorkspace({
       }
     } catch (err: any) {
       showToast(`Error: ${err.message || 'Network error'}`);
+    } finally {
+      setIsLinkingContract(false);
+    }
+  };
+
+  const handleCreateNewContract = async () => {
+    if (!selectedItem || isLinkingContract) return;
+    setIsLinkingContract(true);
+    try {
+      const res = await fetch(`/api/bid-requests/${selectedItem.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          createNewContract: true,
+          newSticker: draftCategory || 'ITB',
+          projectName: draftProjectName || selectedItem.projectName,
+          clientCompany: draftClientCompany || selectedItem.clientCompany,
+          clientName: draftClientName || selectedItem.clientName,
+          clientPhone: draftClientPhone || selectedItem.clientPhone,
+          projectAddressStreet: draftStreet || selectedItem.street,
+          projectAddressCity: draftCity || selectedItem.city,
+          projectAddressState: draftState || selectedItem.state,
+          projectAddressZip: draftZip || selectedItem.zip,
+          scopeSummary: draftScopeSummary || selectedItem.scopeSummary,
+          bidDueDate: draftDueDate || null,
+          bidDueTime: draftDueTime || null,
+          assignedEstimator: draftEstimator || null,
+          googleDriveFolderUrl: draftDriveUrl || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(`Failed to create contract: ${data?.details || data?.error || 'Error'}`);
+        return;
+      }
+      const updatedItem = mapRawBidToReviewItem(data.bidRequest);
+      const cached = detailCacheRef.current.get(selectedItem.id);
+      const merged = cached ? { ...updatedItem, ...cached } : updatedItem;
+      setItems((prev) => prev.map((it) => (it.id === selectedItem.id ? merged : it)));
+      setIsChangingContract(false);
+      await refreshContractContext(merged);
+      showToast(
+        data.bidRequest?.bid_number
+          ? `Created & linked new Contract (${data.bidRequest.bid_number})`
+          : 'Created & linked new Contract.'
+      );
+    } catch (err: any) {
+      showToast(`Error: ${err?.message || 'Network error'}`);
     } finally {
       setIsLinkingContract(false);
     }
@@ -1961,9 +2031,31 @@ export default function CleanBidReviewWorkspace({
                       </div>
                     ) : (
                       <div className="space-y-2.5">
-                        <p className="text-[11px] text-slate-500">
-                          Not linked to a Contract yet. Link this email to an existing Contract if another GC is bidding the same job, or confirm below to create a new Contract automatically.
-                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[11px] text-slate-600 flex-1 min-w-[200px]">
+                            {contractSuggestions.length === 0 ? (
+                              <>
+                                <strong className="text-slate-900">No existing Contract match found.</strong>{' '}
+                                Confirming this email will automatically create a new Contract, or click{' '}
+                                <strong>+ Create New Contract</strong> now.
+                              </>
+                            ) : (
+                              <>
+                                Possible existing Contracts below (if another GC is bidding the exact same job). If this is a separate job, click{' '}
+                                <strong>+ Create New Contract</strong>.
+                              </>
+                            )}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleCreateNewContract}
+                            disabled={isLinkingContract}
+                            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shrink-0 disabled:opacity-50 cursor-pointer shadow-2xs"
+                            title="Create a brand-new Contract for this bid (e.g. different floor or department in the same building)"
+                          >
+                            {isLinkingContract ? 'Creating...' : '+ Create New Contract'}
+                          </button>
+                        </div>
 
                         {contractSuggestions.length > 0 && (
                           <div className="space-y-1.5">
@@ -2156,21 +2248,15 @@ export default function CleanBidReviewWorkspace({
 
                       <div>
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          Assign Estimator
+                          Contact Email
                         </label>
-                        <select
-                          value={draftEstimator}
-                          onChange={(e) => setDraftEstimator(e.target.value)}
-                          className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        >
-                          <option value="">Unassigned</option>
-                          {estimatorsList.map((est) => (
-                            <option key={est} value={est}>
-                              {est}
-                            </option>
-                          ))}
-                          <option value="Not Bidding">Not Bidding</option>
-                        </select>
+                        <input
+                          type="email"
+                          value={draftContactEmail}
+                          onChange={(e) => setDraftContactEmail(e.target.value)}
+                          placeholder="contact@contractor.com"
+                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
                       </div>
 
                       <div className="sm:col-span-2 grid grid-cols-2 gap-2">
