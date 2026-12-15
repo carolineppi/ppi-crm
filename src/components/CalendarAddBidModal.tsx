@@ -484,9 +484,9 @@ export default function CalendarAddBidModal({
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || 'Failed to create bid');
+        setError(data?.error || `Failed to create bid (HTTP ${res.status})`);
         return;
       }
 

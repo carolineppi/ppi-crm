@@ -348,6 +348,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const { ctx, errorResponse } = await requireApiAuth(['admin', 'calendar_manager', 'estimator', 'pm']);
+  if (errorResponse || !ctx) return errorResponse!;
+
   try {
     const body = await request.json();
     const projectName = typeof body.projectName === 'string' ? body.projectName.trim() : '';
@@ -507,6 +510,8 @@ export async function POST(request: NextRequest) {
         is_labeled: true,
         human_verified: true,
         human_label: 'ITB',
+        calendar_confirmed_at: nowIso,
+        calendar_confirmed_by: ctx.profile?.full_name || ctx.user.email || 'Manual Entry',
       },
     };
 
@@ -548,7 +553,10 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({ success: true, bidRequest: inserted }, { status: 201 });
+    return NextResponse.json(
+      { success: true, bidRequest: inserted, contractId: targetContractId },
+      { status: 201 }
+    );
   } catch (err: any) {
     console.error('Exception in POST /api/bid-requests:', err);
     return NextResponse.json(

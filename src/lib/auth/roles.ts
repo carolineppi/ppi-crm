@@ -258,7 +258,7 @@ export function getAllowedNavLinks(profile: UserProfile | null) {
   const allLinks = [
     { href: '/dashboard', label: 'My Dashboard', key: 'dashboard' },
     { href: '/', label: 'Bid Calendar', key: 'calendar' },
-    { href: '/bid-calendar', label: 'Bid Calendar (Clean)', key: 'calendar_clean' },
+    { href: '/bid-calendar', label: 'Bid Email Ingestion', key: 'calendar_clean' },
     { href: '/estimator', label: 'Estimator', key: 'estimator' },
     { href: '/jobs', label: 'Jobs', key: 'jobs' },
     { href: '/pm', label: 'PM Portal', key: 'pm' },

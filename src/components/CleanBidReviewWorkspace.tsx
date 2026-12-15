@@ -1225,7 +1225,7 @@ export default function CleanBidReviewWorkspace({
       if (selectedId === targetId) {
         setSelectedId(nextItem ? nextItem.id : null);
       }
-      showToast('Removed from Bid Calendar Clean inbox.');
+      showToast('Removed from Bid Email Ingestion inbox.');
     } catch (err: any) {
       showToast(`Error: ${err?.message || 'Network error'}`);
     } finally {
@@ -1269,7 +1269,7 @@ export default function CleanBidReviewWorkspace({
       {/* Compact Top Workspace Header */}
       <div className="bg-white rounded-xl border border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-2xs shrink-0">
         <div className="flex items-center gap-3 flex-wrap">
-          <h2 className="text-sm font-bold text-slate-900">Bid Calendar Queue</h2>
+          <h2 className="text-sm font-bold text-slate-900">Bid Email Ingestion</h2>
 
           {/* Queue vs Historical (Approved) View Switcher */}
           <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
@@ -1653,7 +1653,7 @@ export default function CleanBidReviewWorkspace({
                   onClick={() => handleDeleteFromInbox(selectedItem.id)}
                   disabled={isSaving || isConfirming || isLinkingContract}
                   className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                  title="Remove this email from the Bid Calendar Clean inbox"
+                  title="Remove this email from the Bid Email Ingestion inbox"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Delete from Inbox</span>

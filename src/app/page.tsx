@@ -172,7 +172,7 @@ export default function BidCalendarContractsPage() {
   const fetchContracts = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await fetch('/api/contracts?limit=500');
+      const res = await fetch('/api/contracts?scope=calendar&limit=500');
       const data = await res.json();
       if (Array.isArray(data.contracts)) {
         setContracts(data.contracts);

@@ -136,10 +136,15 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const enriched = rows.map((c: any) => {
+    const enrichedAll = rows.map((c: any) => {
       const allLinked = bidsByContract.get(c.id) || [];
       const contractorBids = allLinked.filter(
         (b: any) => !b.is_flagged_duplicate && isConfirmedItbRecord(b) && Boolean(b.bid_number)
+      );
+      const hasApprovedOrManualBid = allLinked.some(
+        (b: any) =>
+          Boolean(b.raw_payload?.calendar_confirmed_at) ||
+          b.raw_payload?.source === 'manual_calendar_entry'
       );
       const updatesCount = allLinked.length - contractorBids.length;
       const attCount = allLinked.reduce(
@@ -178,6 +183,7 @@ export async function GET(request: NextRequest) {
       const cart = cartByContract.get(c.id) || null;
       return {
         ...c,
+        hasApprovedOrManualBid,
         bid_due_date: effectiveBidDueDate,
         bid_due_time: effectiveBidDueTime,
         allGcs,
@@ -220,6 +226,11 @@ export async function GET(request: NextRequest) {
           : null,
       };
     });
+
+    const enriched =
+      scope === 'calendar'
+        ? enrichedAll.filter((c: any) => c.hasApprovedOrManualBid)
+        : enrichedAll;
 
     return NextResponse.json({ contracts: enriched });
   } catch (err: any) {
