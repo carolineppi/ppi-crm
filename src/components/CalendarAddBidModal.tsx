@@ -293,8 +293,6 @@ export default function CalendarAddBidModal({
     });
   }, [existingBids, bidDueDate, projectName, customerQuery]);
 
-  if (!isOpen) return null;
-
   const handleSelectCustomer = (c: CustomerOption) => {
     setSelectedCustomer(c);
     setCustomerQuery(c.name);
@@ -413,6 +411,8 @@ export default function CalendarAddBidModal({
 
     return () => clearTimeout(timer);
   }, [isOpen, selectedContract, contractQuery, projectName, street, city, stateCode]);
+
+  if (!isOpen) return null;
 
   const handleBrowseContracts = async () => {
     setLoadingContracts(true);
