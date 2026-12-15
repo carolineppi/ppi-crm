@@ -29,7 +29,57 @@ export async function GET(request: NextRequest) {
     // Use user-scoped SSR client so Postgres RLS automatically scopes estimators to their assigned bids
     const supabase = ctx.ssr;
 
-    const selectQuery = `
+    const useLightReviewSelect = scope === 'review_queue' && isSummary;
+
+    const selectQuery = useLightReviewSelect
+      ? `
+      id,
+      contract_id,
+      bid_number,
+      email_subject,
+      sender_email,
+      sender_name,
+      email_received_at,
+      project_name,
+      client_company,
+      client_name,
+      client_phone,
+      is_flagged_duplicate,
+      triage_status,
+      assigned_estimator_id,
+      assigned_estimator_name:raw_payload->>assigned_estimator_name,
+      bid_due_date,
+      bid_due_time:raw_payload->>bid_due_time,
+      email_intent,
+      filter_status,
+      is_forwarded,
+      forwarded_by,
+      original_sender_email,
+      original_sender_name,
+      platform:raw_payload->>platform,
+      portal_url:raw_payload->>portal_url,
+      download_url:raw_payload->>download_url,
+      access_key:raw_payload->>access_key,
+      calendar_confirmed_at:raw_payload->>calendar_confirmed_at,
+      calendar_confirmed_by:raw_payload->>calendar_confirmed_by,
+      intent_confidence,
+      matched_bid_id,
+      matched_bid_number,
+      match_confidence,
+      match_reason,
+      match_status,
+      estimator_status,
+      is_human_labeled,
+      human_label,
+      human_labeled_at,
+      google_drive_folder_url,
+      project_address_street,
+      project_address_city,
+      project_address_state,
+      project_address_zip,
+      created_at
+    `.replace(/\s+/g, ' ').trim()
+      : `
       id,
       contract_id,
       contract:contract_id (
@@ -70,7 +120,6 @@ export async function GET(request: NextRequest) {
       original_sender_email,
       original_sender_name,
       ${isSummary ? '' : 'scope_summary, intent_explanation, ml_llm_review:raw_payload->ml_llm_review,'}
-      ${scope === 'review_queue' && isSummary ? 'scope_summary, intent_explanation,' : ''}
       ai_analysis:raw_payload->ai_analysis,
       platform:raw_payload->>platform,
       portal_url:raw_payload->>portal_url,
@@ -107,7 +156,7 @@ export async function GET(request: NextRequest) {
 
     let query = supabase
       .from('bid_requests')
-      .select(selectQuery as any, { count: 'exact' });
+      .select(selectQuery as any, { count: scope === 'review_queue' ? 'estimated' : 'exact' });
 
     // If an Admin is using "View As Estimator", enforce the estimator's assigned scope
     if (
@@ -200,21 +249,24 @@ export async function GET(request: NextRequest) {
     }
 
     const orderColumn =
-      scope === 'review_queue'
-        ? 'email_received_at'
-        : scope === 'estimator'
+      scope === 'estimator'
         ? 'bid_due_date'
         : 'created_at';
+    const fetchSpan = scope === 'review_queue' ? limit + 1 : limit;
     const { data, count, error } = await query
       .order(orderColumn, { ascending: scope === 'estimator', nullsFirst: false })
-      .range(offset, offset + limit - 1);
+      .range(offset, offset + fetchSpan - 1);
 
     if (error) {
       console.error('Supabase query error in /api/bid-requests:', error);
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    const rows = (data || []).map((r: any) => {
+    const rawData = data || [];
+    const hasMoreRows = scope === 'review_queue' ? rawData.length > limit : false;
+    const slicedData = scope === 'review_queue' ? rawData.slice(0, limit) : rawData;
+
+    const rows = slicedData.map((r: any) => {
       if (!Array.isArray(r.attachments)) return r;
       return {
         ...r,
@@ -269,32 +321,11 @@ export async function GET(request: NextRequest) {
           return db - da;
         });
       }
-
-      const daysNum = daysParam === 'all' || q ? null : Math.max(1, parseInt(daysParam, 10) || 30);
-      const sinceIso = daysNum ? new Date(Date.now() - daysNum * 86400000).toISOString() : null;
-
-      let qCountQuery = supabase
-        .from('bid_requests')
-        .select('id', { count: 'exact', head: true })
-        .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
-        .is('raw_payload->>dismissed_duplicate_at', null)
-        .is('raw_payload->>calendar_confirmed_at', null);
-
-      let aCountQuery = supabase
-        .from('bid_requests')
-        .select('id', { count: 'exact', head: true })
-        .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
-        .is('raw_payload->>dismissed_duplicate_at', null)
-        .not('raw_payload->>calendar_confirmed_at', 'is', null);
-
-      if (sinceIso) {
-        qCountQuery = qCountQuery.gte('created_at', sinceIso);
-        aCountQuery = aCountQuery.gte('created_at', sinceIso);
+      if (approvedFilter === '1') {
+        approvedCount = count ?? rows.length;
+      } else {
+        queueCount = count ?? rows.length;
       }
-
-      const [qRes, aRes] = await Promise.all([qCountQuery, aCountQuery]);
-      queueCount = qRes.count ?? undefined;
-      approvedCount = aRes.count ?? undefined;
     }
 
     return NextResponse.json({
@@ -302,7 +333,7 @@ export async function GET(request: NextRequest) {
       totalCount,
       queueCount,
       approvedCount,
-      hasMore: offset + rows.length < totalCount,
+      hasMore: scope === 'review_queue' ? hasMoreRows : offset + rows.length < totalCount,
       limit,
       offset,
     });

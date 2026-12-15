@@ -1020,3 +1020,56 @@ export async function PATCH(
     );
   }
 }
+
+/**
+ * Removes an email from the Bid Calendar Clean inbox without breaking any linked contracts/jobs.
+ */
+export async function DELETE(
+  _request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { requireApiAuth } = await import('@/lib/auth/rbac');
+  const { ctx, errorResponse } = await requireApiAuth(['admin', 'calendar_manager']);
+  if (errorResponse || !ctx) return errorResponse!;
+
+  try {
+    const { id } = await params;
+    const supabase = createServerSupabaseClient();
+
+    const { data: existing, error: fetchErr } = await supabase
+      .from('bid_requests')
+      .select('id, raw_payload')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (fetchErr || !existing) {
+      return NextResponse.json({ error: 'Bid request not found' }, { status: 404 });
+    }
+
+    const nextPayload = {
+      ...(existing.raw_payload && typeof existing.raw_payload === 'object' ? existing.raw_payload : {}),
+      dismissed_duplicate_at: new Date().toISOString(),
+      dismissed_by: ctx.profile?.full_name || ctx.user.email || 'Calendar Manager',
+    };
+
+    const { error: updErr } = await supabase
+      .from('bid_requests')
+      .update({
+        triage_status: 'archived',
+        raw_payload: nextPayload,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id);
+
+    if (updErr) {
+      return NextResponse.json({ error: updErr.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ success: true, deletedFromInbox: true });
+  } catch (err: any) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to remove email from inbox' },
+      { status: 500 }
+    );
+  }
+}

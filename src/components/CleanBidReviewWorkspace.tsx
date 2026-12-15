@@ -27,6 +27,7 @@ import {
   Unlink,
   Copy,
   AlertCircle,
+  Trash2,
 } from 'lucide-react';
 import EmailDocumentViewer from '@/components/EmailDocumentViewer';
 import { formatFriendlyDate, getEstimatorColor, getYearFromIsoOrDate, normalizeDateToYyyyMmDd } from '@/lib/date-utils';
@@ -290,7 +291,8 @@ export default function CleanBidReviewWorkspace({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [serverTotalCount, setServerTotalCount] = useState(0);
-  const [daysWindow, setDaysWindow] = useState<'7' | '30' | '90' | 'all'>('30');
+  const [hasMoreServer, setHasMoreServer] = useState(false);
+  const [daysWindow, setDaysWindow] = useState<'7' | '14' | '30' | '90' | 'all'>('7');
   const [loadError, setLoadError] = useState<string | null>(null);
   const itemsPerPage = 50;
 
@@ -390,6 +392,7 @@ export default function CleanBidReviewWorkspace({
       if (typeof data.queueCount === 'number') setQueueCount(data.queueCount);
       if (typeof data.approvedCount === 'number') setApprovedCount(data.approvedCount);
       if (typeof data.totalCount === 'number') setServerTotalCount(data.totalCount);
+      setHasMoreServer(Boolean(data.hasMore));
 
       const hydrated = mapped.map((m: ReviewEmailItem) => {
         const cached = detailCacheRef.current.get(m.id);
@@ -1134,6 +1137,32 @@ export default function CleanBidReviewWorkspace({
     }
   };
 
+  const handleDeleteFromInbox = async (targetId: string) => {
+    setIsSaving(true);
+    try {
+      const res = await fetch(`/api/bid-requests/${targetId}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(`Failed to remove: ${data?.error || 'Server error'}`);
+        return;
+      }
+      const nextItem =
+        selectedId === targetId
+          ? filteredItems.find((it) => it.id !== targetId) || null
+          : selectedItem;
+      setItems((prev) => prev.filter((it) => it.id !== targetId));
+      setQueueCount((c) => Math.max(0, c - 1));
+      if (selectedId === targetId) {
+        setSelectedId(nextItem ? nextItem.id : null);
+      }
+      showToast('Removed from Bid Calendar Clean inbox.');
+    } catch (err: any) {
+      showToast(`Error: ${err?.message || 'Network error'}`);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleMoveBackToQueue = async () => {
     if (!selectedItem) return;
     setIsSaving(true);
@@ -1232,13 +1261,14 @@ export default function CleanBidReviewWorkspace({
           <select
             value={daysWindow}
             onChange={(e) => {
-              setDaysWindow(e.target.value as '7' | '30' | '90' | 'all');
+              setDaysWindow(e.target.value as '7' | '14' | '30' | '90' | 'all');
               setCurrentPage(1);
             }}
             className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             title="Filter emails by received window"
           >
             <option value="7">Last 7 Days</option>
+            <option value="14">Last 14 Days</option>
             <option value="30">Last 30 Days</option>
             <option value="90">Last 90 Days</option>
             <option value="all">All Emails</option>
@@ -1340,7 +1370,7 @@ export default function CleanBidReviewWorkspace({
                 <button
                   type="button"
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={safePage >= totalPages}
+                  disabled={!hasMoreServer && safePage >= totalPages}
                   className="p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -1547,6 +1577,17 @@ export default function CleanBidReviewWorkspace({
                     <span>Return to Queue</span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => handleDeleteFromInbox(selectedItem.id)}
+                  disabled={isSaving || isConfirming || isLinkingContract}
+                  className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  title="Remove this email from the Bid Calendar Clean inbox"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete from Inbox</span>
+                </button>
 
                 <button
                   type="button"
