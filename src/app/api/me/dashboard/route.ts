@@ -67,9 +67,9 @@ export async function GET() {
     roles.includes('admin') || roles.includes('calendar_manager') || roles.includes('estimator')
       ? ssr
           .from('bid_requests')
-          .select('id, bid_number, project_name, client_company, bid_due_date, triage_status, estimator_status, assigned_estimator_name:raw_payload->>assigned_estimator_name')
+          .select('id, bid_number, project_name, client_company, bid_due_date, bid_due_time, triage_status, estimator_status, assigned_estimator_id, assigned_estimator_name:raw_payload->>assigned_estimator_name, created_at, updated_at')
           .order('bid_due_date', { ascending: true, nullsFirst: false })
-          .limit(30)
+          .limit(150)
       : Promise.resolve({ data: [] as any[] }),
     ssr
       .from('jobs')
@@ -335,15 +335,43 @@ export async function GET() {
   }
 
   if (canSeeEstimatorMessages) {
-    const unreadMsgs = estimatorMessages.filter((m: any) => !m.is_read).length;
-    if (unreadMsgs > 0) {
+    const myNameLower = (profile.full_name || '').trim().toLowerCase();
+    const isEstOnly = roles.includes('estimator') && !roles.includes('admin');
+    const completedStatuses = new Set(['bid_submitted', 'quoted', 'won', 'lost', 'declined', 'no_bid']);
+
+    const myAssignedIncompleteBids = (bidsRes.data || []).filter((b: any) => {
+      const status = String(b.estimator_status || '').toLowerCase();
+      if (completedStatuses.has(status)) return false;
+      if (!isEstOnly) return status === 'assigned';
+      const matchesId = b.assigned_estimator_id && b.assigned_estimator_id === profile.id;
+      const matchesName =
+        myNameLower &&
+        String(b.assigned_estimator_name || '').trim().toLowerCase() === myNameLower;
+      return (matchesId || matchesName) && (!status || status === 'assigned');
+    });
+
+    if (myAssignedIncompleteBids.length > 0) {
+      const firstBid = myAssignedIncompleteBids[0];
+      inboxNotifications.push({
+        id: `estimator-assigned-bids-${myAssignedIncompleteBids.length}`,
+        title: `${myAssignedIncompleteBids.length} New Bid${myAssignedIncompleteBids.length === 1 ? '' : 's'} Assigned to You`,
+        message: `${firstBid.project_name || 'Untitled Bid'} (Due ${firstBid.bid_due_date || 'TBD'})${myAssignedIncompleteBids.length > 1 ? ` and ${myAssignedIncompleteBids.length - 1} more` : ''}.`,
+        href: '/estimator',
+        category: 'Bid Assignment',
+        priority: 'high',
+      });
+    }
+
+    const unreadItems = estimatorMessages.filter((m: any) => !m.is_read);
+    if (unreadItems.length > 0) {
+      const latest = unreadItems[0];
       inboxNotifications.push({
         id: 'estimator-unread-msgs',
-        title: `${unreadMsgs} Unread Job Update${unreadMsgs === 1 ? '' : 's'}`,
-        message: 'New client replies, addendums, or award notices require your attention.',
+        title: `${unreadItems.length} Bid Update${unreadItems.length === 1 ? '' : 's'} from Calendar Manager`,
+        message: `${latest.project_name || 'Bid'}: ${latest.email_subject || 'New update attached'}`,
         href: '/estimator',
-        category: 'Estimating',
-        priority: 'normal',
+        category: 'Bid Update',
+        priority: 'high',
       });
     }
   }

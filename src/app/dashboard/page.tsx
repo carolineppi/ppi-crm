@@ -49,6 +49,7 @@ function DashboardContent() {
   const [loadingEstEmail, setLoadingEstEmail] = useState(false);
   const [dismissedPopupIds, setDismissedPopupIds] = useState<string[]>([]);
   const [estMsgFilter, setEstMsgFilter] = useState<'all' | 'unread'>('all');
+  const [bidDueWindow, setBidDueWindow] = useState<'today' | 'today_tomorrow' | 'this_week'>('this_week');
 
   const loadDashboard = async (silent = false) => {
     if (!silent) setIsLoading(true);
@@ -900,46 +901,185 @@ function DashboardContent() {
               }
 
               if (w.id === 'my_bids') {
-                const list =
-                  w.scope === 'mine' && myName
-                    ? (data.bids || []).filter(
-                        (b: any) =>
-                          (b.assigned_estimator_name || b.raw_payload?.assigned_estimator_name || '').toLowerCase() === myName
-                      )
+                const completedStatuses = new Set([
+                  'bid_submitted',
+                  'quoted',
+                  'won',
+                  'lost',
+                  'declined',
+                  'no_bid',
+                ]);
+                const myAssignedBids =
+                  w.scope === 'mine'
+                    ? (data.bids || []).filter((b: any) => {
+                        const matchesId =
+                          b.assigned_estimator_id &&
+                          profile?.id &&
+                          b.assigned_estimator_id === profile.id;
+                        const matchesName =
+                          myName &&
+                          (
+                            b.assigned_estimator_name ||
+                            b.raw_payload?.assigned_estimator_name ||
+                            ''
+                          )
+                            .trim()
+                            .toLowerCase() === myName;
+                        return matchesId || matchesName;
+                      })
                     : data.bids || [];
+
+                const incompleteBids = myAssignedBids.filter((b: any) => {
+                  const st = String(b.estimator_status || '').toLowerCase();
+                  const triage = String(b.triage_status || '').toLowerCase();
+                  if (completedStatuses.has(st)) return false;
+                  if (triage === 'archived' || triage === 'spam') return false;
+                  return true;
+                });
+
+                const now = new Date();
+                const toYmd = (d: Date) => {
+                  const y = d.getFullYear();
+                  const m = String(d.getMonth() + 1).padStart(2, '0');
+                  const day = String(d.getDate()).padStart(2, '0');
+                  return `${y}-${m}-${day}`;
+                };
+                const todayYmd = toYmd(now);
+                const tomorrowDate = new Date(now);
+                tomorrowDate.setDate(now.getDate() + 1);
+                const tomorrowYmd = toYmd(tomorrowDate);
+                const weekEndDate = new Date(now);
+                weekEndDate.setDate(now.getDate() + 7);
+                const weekEndYmd = toYmd(weekEndDate);
+
+                const normalizeDue = (raw?: string | null) =>
+                  raw ? String(raw).slice(0, 10) : '';
+
+                const overdueCount = incompleteBids.filter((b: any) => {
+                  const d = normalizeDue(b.bid_due_date);
+                  return Boolean(d) && d < todayYmd;
+                }).length;
+
+                const filteredBids = incompleteBids.filter((b: any) => {
+                  const d = normalizeDue(b.bid_due_date);
+                  if (!d) return false;
+                  if (bidDueWindow === 'today') return d === todayYmd;
+                  if (bidDueWindow === 'today_tomorrow') {
+                    return d === todayYmd || d === tomorrowYmd;
+                  }
+                  return d >= todayYmd && d <= weekEndYmd;
+                });
+
                 return (
                   <div
                     key={w.id}
                     className={`${spanClass} bg-white rounded-xl border border-slate-200 p-4 space-y-3`}
                   >
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-xs font-extrabold uppercase text-slate-600 flex items-center gap-1.5">
-                        <FileText className="w-4 h-4 text-blue-600" />
-                        <span>{w.title}</span>
-                      </h2>
-                      <Link href="/estimator" className="text-xs font-bold text-blue-700 hover:underline">
-                        Open →
-                      </Link>
-                    </div>
-                    <div className="divide-y divide-slate-100 text-xs">
-                      {list.slice(0, 6).map((b: any) => (
-                        <div key={b.id} className="py-2 flex items-center justify-between gap-2">
-                          <div>
-                            <div className="font-bold text-slate-900">
-                              {b.bid_number ? `${b.bid_number} — ` : ''}
-                              {b.project_name || 'Untitled Bid'}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              {b.client_company || 'GC'} • Due: {b.bid_due_date || 'TBD'}
-                            </div>
-                          </div>
-                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold uppercase">
-                            {b.estimator_status || b.triage_status || 'open'}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-xs font-extrabold uppercase text-slate-600 flex items-center gap-1.5">
+                          <FileText className="w-4 h-4 text-blue-600" />
+                          <span>
+                            {w.scope === 'mine' ? 'Upcoming Bids Due' : w.title}
                           </span>
+                        </h2>
+                        <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-black">
+                          {filteredBids.length} due
+                        </span>
+                        {overdueCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 text-[10px] font-black">
+                            {overdueCount} overdue
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setBidDueWindow('today')}
+                            className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                              bidDueWindow === 'today'
+                                ? 'bg-slate-900 text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Today
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBidDueWindow('today_tomorrow')}
+                            className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                              bidDueWindow === 'today_tomorrow'
+                                ? 'bg-slate-900 text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Today &amp; Tomorrow
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBidDueWindow('this_week')}
+                            className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                              bidDueWindow === 'this_week'
+                                ? 'bg-blue-600 text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            This Week
+                          </button>
                         </div>
-                      ))}
-                      {list.length === 0 && (
-                        <div className="py-4 text-slate-400 text-center">No bids in this view.</div>
+                        <Link href="/estimator" className="text-xs font-bold text-blue-700 hover:underline">
+                          Open →
+                        </Link>
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-slate-100 text-xs max-h-80 overflow-y-auto">
+                      {filteredBids.slice(0, 12).map((b: any) => {
+                        const dueYmd = normalizeDue(b.bid_due_date);
+                        const isToday = dueYmd === todayYmd;
+                        return (
+                          <Link
+                            key={b.id}
+                            href="/estimator"
+                            className="py-2.5 px-1.5 rounded-lg hover:bg-slate-50 flex items-center justify-between gap-2 transition"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 truncate">
+                                {b.bid_number ? `${b.bid_number} — ` : ''}
+                                {b.project_name || 'Untitled Bid'}
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {b.client_company || 'GC'} &bull; Due:{' '}
+                                <span className={isToday ? 'font-bold text-red-600' : 'font-semibold text-slate-700'}>
+                                  {b.bid_due_date || 'TBD'}
+                                  {b.bid_due_time ? ` @ ${b.bid_due_time}` : ''}
+                                </span>
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                isToday
+                                  ? 'bg-red-50 text-red-700 border border-red-200'
+                                  : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {b.estimator_status || b.triage_status || 'assigned'}
+                            </span>
+                          </Link>
+                        );
+                      })}
+                      {filteredBids.length === 0 && (
+                        <div className="py-6 text-slate-400 text-center">
+                          No incomplete bids due{' '}
+                          {bidDueWindow === 'today'
+                            ? 'today'
+                            : bidDueWindow === 'today_tomorrow'
+                              ? 'today or tomorrow'
+                              : 'this week'}
+                          .
+                        </div>
                       )}
                     </div>
                   </div>

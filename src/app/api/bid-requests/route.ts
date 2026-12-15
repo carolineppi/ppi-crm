@@ -19,9 +19,11 @@ export async function GET(request: NextRequest) {
     const scope = sp.get('scope') || 'all'; // 'calendar' | 'estimator' | 'review_queue' | 'all'
     const approvedFilter = sp.get('approved'); // '1' (approved history) | '0' (unapproved queue)
     const estimatorFilter = (sp.get('estimator') || '').trim();
+    const platformFilter = (sp.get('platform') || '').trim();
+    const daysParam = (sp.get('days') || '30').trim();
     const q = (sp.get('q') || '').trim();
-    const maxLimit = scope === 'review_queue' ? 2500 : 1000;
-    const limit = Math.min(maxLimit, Math.max(25, Number(sp.get('limit')) || 300));
+    const maxLimit = scope === 'review_queue' ? 200 : 1000;
+    const limit = Math.min(maxLimit, Math.max(20, Number(sp.get('limit')) || 50));
     const offset = Math.max(0, Number(sp.get('offset')) || 0);
 
     // Use user-scoped SSR client so Postgres RLS automatically scopes estimators to their assigned bids
@@ -124,11 +126,23 @@ export async function GET(request: NextRequest) {
         `bid_due_date.gte.${thirtyDaysAgo},triage_status.in.(pending_triage,in_triage,ready_for_assignment),created_at.gte.${fortyFiveDaysAgo}`
       );
     } else if (scope === 'review_queue') {
-      // Actual incoming emails from Nov 12, 2026 onward (exclude bulk imported Google Calendar entries & discarded duplicates)
+      // Exclude bulk imported Google Calendar entries & discarded duplicates
       query = query
-        .gte('email_received_at', '2026-11-12T00:00:00Z')
         .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
         .is('raw_payload->>dismissed_duplicate_at', null);
+
+      // Apply indexed created_at window unless searching or explicitly requesting 'all'
+      const daysNum = daysParam === 'all' || q ? null : Math.max(1, parseInt(daysParam, 10) || 30);
+      if (daysNum) {
+        const sinceIso = new Date(Date.now() - daysNum * 86400000).toISOString();
+        query = query.gte('created_at', sinceIso);
+      }
+
+      if (platformFilter === 'NONE') {
+        query = query.is('raw_payload->>platform', null);
+      } else if (platformFilter && platformFilter !== 'ALL') {
+        query = query.eq('raw_payload->>platform', platformFilter);
+      }
 
       if (approvedFilter === '1') {
         query = query.not('raw_payload->>calendar_confirmed_at', 'is', null);
@@ -215,14 +229,20 @@ export async function GET(request: NextRequest) {
     });
     const totalCount = count ?? rows.length;
 
-    if (rows.length > 0) {
+    if (rows.length > 0 && scope !== 'review_queue') {
       const bidIds = rows.map((r: any) => r.id);
-      const { data: linkedJobs } = await supabase
-        .from('jobs')
-        .select('bid_request_id')
-        .in('bid_request_id', bidIds);
-      if (linkedJobs && linkedJobs.length > 0) {
-        const wonSet = new Set(linkedJobs.map((j: any) => j.bid_request_id).filter(Boolean));
+      const wonSet = new Set<string>();
+      for (let i = 0; i < bidIds.length; i += 100) {
+        const batch = bidIds.slice(i, i + 100);
+        const { data: linkedJobs } = await supabase
+          .from('jobs')
+          .select('bid_request_id')
+          .in('bid_request_id', batch);
+        for (const j of linkedJobs || []) {
+          if (j.bid_request_id) wonSet.add(j.bid_request_id);
+        }
+      }
+      if (wonSet.size > 0) {
         const toSync: string[] = [];
         for (const r of rows as any[]) {
           if (wonSet.has(r.id) && r.estimator_status !== 'won') {
@@ -250,22 +270,29 @@ export async function GET(request: NextRequest) {
         });
       }
 
-      const [qRes, aRes] = await Promise.all([
-        supabase
-          .from('bid_requests')
-          .select('id', { count: 'exact', head: true })
-          .gte('email_received_at', '2026-11-12T00:00:00Z')
-          .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
-          .is('raw_payload->>dismissed_duplicate_at', null)
-          .is('raw_payload->>calendar_confirmed_at', null),
-        supabase
-          .from('bid_requests')
-          .select('id', { count: 'exact', head: true })
-          .gte('email_received_at', '2026-11-12T00:00:00Z')
-          .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
-          .is('raw_payload->>dismissed_duplicate_at', null)
-          .not('raw_payload->>calendar_confirmed_at', 'is', null),
-      ]);
+      const daysNum = daysParam === 'all' || q ? null : Math.max(1, parseInt(daysParam, 10) || 30);
+      const sinceIso = daysNum ? new Date(Date.now() - daysNum * 86400000).toISOString() : null;
+
+      let qCountQuery = supabase
+        .from('bid_requests')
+        .select('id', { count: 'exact', head: true })
+        .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
+        .is('raw_payload->>dismissed_duplicate_at', null)
+        .is('raw_payload->>calendar_confirmed_at', null);
+
+      let aCountQuery = supabase
+        .from('bid_requests')
+        .select('id', { count: 'exact', head: true })
+        .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
+        .is('raw_payload->>dismissed_duplicate_at', null)
+        .not('raw_payload->>calendar_confirmed_at', 'is', null);
+
+      if (sinceIso) {
+        qCountQuery = qCountQuery.gte('created_at', sinceIso);
+        aCountQuery = aCountQuery.gte('created_at', sinceIso);
+      }
+
+      const [qRes, aRes] = await Promise.all([qCountQuery, aCountQuery]);
       queueCount = qRes.count ?? undefined;
       approvedCount = aRes.count ?? undefined;
     }

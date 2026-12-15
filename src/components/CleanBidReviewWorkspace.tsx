@@ -289,7 +289,10 @@ export default function CleanBidReviewWorkspace({
   const [platformFilter, setPlatformFilter] = useState<string>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 75;
+  const [serverTotalCount, setServerTotalCount] = useState(0);
+  const [daysWindow, setDaysWindow] = useState<'7' | '30' | '90' | 'all'>('30');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const itemsPerPage = 50;
 
   const [estimatorsList, setEstimatorsList] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
@@ -357,57 +360,52 @@ export default function CleanBidReviewWorkspace({
 
   const fetchItems = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
-      const allMapped: ReviewEmailItem[] = [];
-      let offset = 0;
-      let hasMore = true;
-      let pageGuard = 0;
-
-      while (hasMore && pageGuard < 5) {
-        pageGuard++;
-        const params = new URLSearchParams({
-          scope: 'review_queue',
-          approved: view === 'history' ? '1' : '0',
-          summary: '1',
-          limit: '1000',
-          offset: String(offset),
-        });
-        const res = await fetch(`/api/bid-requests?${params.toString()}`);
-        const data = await res.json();
-        if (!Array.isArray(data?.bidRequests)) break;
-
-        const mapped = data.bidRequests.map(mapRawBidToReviewItem);
-        allMapped.push(...mapped);
-
-        if (typeof data.queueCount === 'number') setQueueCount(data.queueCount);
-        if (typeof data.approvedCount === 'number') setApprovedCount(data.approvedCount);
-
-        hasMore = Boolean(data.hasMore) && mapped.length > 0;
-        offset += mapped.length;
+      const offset = (currentPage - 1) * itemsPerPage;
+      const params = new URLSearchParams({
+        scope: 'review_queue',
+        approved: view === 'history' ? '1' : '0',
+        summary: '1',
+        limit: String(itemsPerPage),
+        offset: String(offset),
+        days: daysWindow,
+      });
+      if (searchQuery.trim()) {
+        params.set('q', searchQuery.trim());
+      }
+      if (platformFilter !== 'ALL') {
+        params.set('platform', platformFilter);
       }
 
-      if (view === 'history') {
-        allMapped.sort((a, b) => {
-          const da = a.calendarConfirmedAt ? new Date(a.calendarConfirmedAt).getTime() : 0;
-          const db = b.calendarConfirmedAt ? new Date(b.calendarConfirmedAt).getTime() : 0;
-          return db - da;
-        });
+      const res = await fetch(`/api/bid-requests?${params.toString()}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `Failed to load emails (HTTP ${res.status})`);
       }
 
-      const hydrated = allMapped.map((m: ReviewEmailItem) => {
+      const rawList = Array.isArray(data?.bidRequests) ? data.bidRequests : [];
+      const mapped = rawList.map(mapRawBidToReviewItem);
+
+      if (typeof data.queueCount === 'number') setQueueCount(data.queueCount);
+      if (typeof data.approvedCount === 'number') setApprovedCount(data.approvedCount);
+      if (typeof data.totalCount === 'number') setServerTotalCount(data.totalCount);
+
+      const hydrated = mapped.map((m: ReviewEmailItem) => {
         const cached = detailCacheRef.current.get(m.id);
         return cached ? { ...m, ...cached } : m;
       });
       setItems(hydrated);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to fetch review queue:', err);
+      setLoadError(err?.message || 'Failed to load bid emails.');
+      setItems([]);
     } finally {
       setIsLoading(false);
     }
-  }, [view]);
+  }, [view, currentPage, itemsPerPage, daysWindow, searchQuery, platformFilter]);
 
   useEffect(() => {
-    setCurrentPage(1);
     setSelectedId(null);
     fetchItems();
   }, [fetchItems]);
@@ -978,12 +976,12 @@ export default function CleanBidReviewWorkspace({
     }
   };
 
-  const totalItems = filteredItems.length;
+  const totalItems = Math.max(serverTotalCount, filteredItems.length);
   const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
   const startIndex = (safePage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, totalItems);
-  const paginatedItems = filteredItems.slice(startIndex, endIndex);
+  const endIndex = Math.min(startIndex + filteredItems.length, totalItems);
+  const paginatedItems = filteredItems;
 
   const currentIndex = useMemo(
     () => (selectedItem ? filteredItems.findIndex((i) => i.id === selectedItem.id) : -1),
@@ -1232,6 +1230,21 @@ export default function CleanBidReviewWorkspace({
           </div>
 
           <select
+            value={daysWindow}
+            onChange={(e) => {
+              setDaysWindow(e.target.value as '7' | '30' | '90' | 'all');
+              setCurrentPage(1);
+            }}
+            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            title="Filter emails by received window"
+          >
+            <option value="7">Last 7 Days</option>
+            <option value="30">Last 30 Days</option>
+            <option value="90">Last 90 Days</option>
+            <option value="all">All Emails</option>
+          </select>
+
+          <select
             value={categoryFilter}
             onChange={(e) => {
               setCategoryFilter(e.target.value);
@@ -1337,7 +1350,20 @@ export default function CleanBidReviewWorkspace({
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-200/80">
-            {isLoading ? (
+            {loadError ? (
+              <div className="p-6 text-center space-y-2">
+                <div className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+                  {loadError}
+                </div>
+                <button
+                  type="button"
+                  onClick={fetchItems}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : isLoading ? (
               <div className="p-10 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
                 <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
                 <span>Loading emails from Nov 12, 2026+...</span>
