@@ -314,29 +314,32 @@ export default function EmployeePayrollTable({
                   </td>
                 </tr>
               ) : (
-                filteredEmployees.map((emp) => {
+                filteredEmployees.map((emp, idx) => {
+                  const empId = String(emp.employee_id || (emp as any).id || '');
                   const has401k = emp.benefits?.has_401k ?? false;
                   const hasHealth = emp.benefits?.has_health_insurance ?? false;
                   const baseRate = emp.current_rate?.base_hourly_rate;
+                  const firstInitial = (emp.first_name?.[0] || emp.full_name?.[0] || '?').toUpperCase();
+                  const lastInitial = (emp.last_name?.[0] || '').toUpperCase();
 
                   return (
                     <tr
-                      key={emp.employee_id}
+                      key={empId || `${emp.full_name || 'emp'}-${idx}`}
                       className="hover:bg-slate-50 transition group"
                     >
                       {/* Name Column with initials avatar */}
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3">
                           <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 text-[#2563EB] font-bold flex items-center justify-center text-xs group-hover:border-[#2563EB] transition">
-                            {emp.first_name[0]}
-                            {emp.last_name[0]}
+                            {firstInitial}
+                            {lastInitial}
                           </div>
                           <div>
                             <div className="font-bold text-[#142543] group-hover:text-[#2563EB] transition">
-                              {emp.full_name}
+                              {emp.full_name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || 'Unnamed Employee'}
                             </div>
                             <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400">
-                              <span>ID: {emp.employee_id.slice(0, 8)}...</span>
+                              <span>{empId ? `ID: ${empId.slice(0, 8)}...` : 'ID: —'}</span>
                               {emp.tsheets_user_id && (
                                 <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-50 text-[#2563EB] border border-blue-200">
                                   T-Sheets #{emp.tsheets_user_id}
