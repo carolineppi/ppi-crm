@@ -171,6 +171,8 @@ export default function TSheetsSyncView({
       } else if (activeSchedule?.round_name) {
         setRoundNameInput(activeSchedule.round_name);
       }
+      if (activeRound?.period_start) setApiDateStart(activeRound.period_start);
+      if (activeRound?.period_end) setApiDateEnd(activeRound.period_end);
     }
   }, [activeRound, activeSchedule, loadedRoundData]);
 
@@ -305,10 +307,11 @@ export default function TSheetsSyncView({
   // Fetch registered canonical workers on mount
   const fetchWorkers = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/workers`);
+      const res = await fetch('/api/hr/employees');
       const data = await res.json();
-      if (data.workers) {
-        setWorkersList(data.workers);
+      const list = data.workers || data.employees || [];
+      if (Array.isArray(list)) {
+        setWorkersList(list);
       }
     } catch (err) {
       console.error('Failed to load workers database:', err);
@@ -362,9 +365,28 @@ export default function TSheetsSyncView({
   };
 
   const [isSyncingApi, setIsSyncingApi] = useState(false);
-  const [apiDateStart, setApiDateStart] = useState<string>('2026-09-01');
-  const [apiDateEnd, setApiDateEnd] = useState<string>('2026-09-30');
+  const [apiDateStart, setApiDateStart] = useState<string>(activeRound?.period_start || '2026-09-01');
+  const [apiDateEnd, setApiDateEnd] = useState<string>(activeRound?.period_end || '2026-09-30');
   const [showApiDateModal, setShowApiDateModal] = useState(false);
+  const [connTestResult, setConnTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [isTestingConn, setIsTestingConn] = useState(false);
+
+  const handleTestTSheetsConnection = async () => {
+    setIsTestingConn(true);
+    setConnTestResult(null);
+    try {
+      const res = await fetch('/api/hr/tsheets/test-connection');
+      const data = await res.json().catch(() => ({}));
+      setConnTestResult({
+        ok: Boolean(res.ok && data.connected),
+        message: data.message || data.error || `Status ${res.status}`,
+      });
+    } catch (err: any) {
+      setConnTestResult({ ok: false, message: err?.message || 'Network error testing TSheets' });
+    } finally {
+      setIsTestingConn(false);
+    }
+  };
 
   // Directly pull timesheets from QuickBooks Time / TSheets REST API
   const handleSyncLiveApi = async (startD?: string, endD?: string) => {
@@ -387,7 +409,7 @@ export default function TSheetsSyncView({
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.message || errJson.detail || `Server returned error (${res.status})`);
+        throw new Error(errJson.error || errJson.message || errJson.detail || `Server returned error (${res.status})`);
       }
 
       const data: ParsedTSheetsResult = await res.json();
@@ -415,7 +437,7 @@ export default function TSheetsSyncView({
     formData.append('file', uploadFile);
 
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/tsheets/parse`, {
+      const res = await fetch('/api/hr/tsheets/parse', {
         method: 'POST',
         body: formData,
       });
@@ -524,7 +546,7 @@ export default function TSheetsSyncView({
     setErrorMsg(null);
 
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/tsheets/reconcile-connectpay`, {
+      const res = await fetch('/api/hr/tsheets/reconcile-connectpay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -537,7 +559,7 @@ export default function TSheetsSyncView({
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Reconciliation failed');
+        throw new Error(err.error || err.detail || 'Reconciliation failed');
       }
 
       const data = await res.json();
@@ -1432,7 +1454,27 @@ export default function TSheetsSyncView({
               </div>
             </div>
 
-            <div className="flex items-center justify-end pt-2">
+            {connTestResult && (
+              <div
+                className={`p-2.5 rounded-xl border text-xs font-semibold ${
+                  connTestResult.ok
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-700'
+                }`}
+              >
+                {connTestResult.message}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <button
+                type="button"
+                onClick={handleTestTSheetsConnection}
+                disabled={isTestingConn}
+                className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                {isTestingConn ? 'Testing...' : 'Test Connection'}
+              </button>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setShowApiDateModal(false)}

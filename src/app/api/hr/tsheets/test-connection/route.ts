@@ -4,7 +4,7 @@ import { requireApiAuth } from '@/lib/auth/rbac';
 const TSHEETS_BASE_URL = process.env.TSHEETS_BASE_URL || 'https://rest.tsheets.com/api/v1';
 
 function getTSheetsToken(): string | null {
-  let token = process.env.TSHEETS_API_TOKEN;
+  let token = process.env.TSHEETS_ACCESS_TOKEN || process.env.TSHEETS_API_TOKEN;
   if (token && token.startsWith('Bearer ')) {
     token = token.replace('Bearer ', '').trim();
   }

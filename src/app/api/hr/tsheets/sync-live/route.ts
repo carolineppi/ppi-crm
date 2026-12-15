@@ -9,12 +9,15 @@ export async function POST(req: NextRequest) {
   if (errorResponse || !ctx) return errorResponse!;
   const supabase = getHrDbClient(ctx);
 
-  const accessToken = process.env.TSHEETS_ACCESS_TOKEN;
+  let accessToken = process.env.TSHEETS_ACCESS_TOKEN || process.env.TSHEETS_API_TOKEN || '';
+  if (accessToken.startsWith('Bearer ')) {
+    accessToken = accessToken.replace('Bearer ', '').trim();
+  }
   if (!accessToken) {
     return NextResponse.json(
       {
         error:
-          'TSHEETS_ACCESS_TOKEN is not configured in environment variables. Upload a TSheets PDF/text export or configure QuickBooks Time OAuth credentials.',
+          'TSHEETS_ACCESS_TOKEN (or TSHEETS_API_TOKEN) is not configured in Vercel/environment variables. Add it in Project Settings > Environment Variables, or upload a TSheets PDF/CSV export.',
       },
       { status: 400 }
     );
@@ -28,7 +31,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'start_date and end_date are required' }, { status: 400 });
   }
 
-  const baseUrl = 'https://rest.tsheets.com/api/v1';
+  const baseUrl = process.env.TSHEETS_BASE_URL || 'https://rest.tsheets.com/api/v1';
   const headers = { Authorization: `Bearer ${accessToken}` };
 
   const url = `${baseUrl}/timesheets?start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}&supplemental_data=yes`;
@@ -110,7 +113,35 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const employees = Array.from(empMap.values());
+  const employees = Array.from(empMap.values()).map((emp: any) => {
+    const breakdownMap = new Map<string, any>();
+    for (const s of emp.shifts) {
+      const key = s.job_code || s.raw_text || 'GENERAL';
+      if (!breakdownMap.has(key)) {
+        breakdownMap.set(key, {
+          job_code: s.job_code || 'GENERAL',
+          job_name: s.job_name || s.raw_text || 'General',
+          is_certified: Boolean(s.is_certified),
+          is_warehouse: Boolean(s.is_warehouse),
+          total_hours: 0,
+          dates_worked: [],
+          notes: [],
+          shift_count: 0,
+          linked_master_job: s.linked_master_job || null,
+        });
+      }
+      const jb = breakdownMap.get(key);
+      jb.total_hours = Math.round((jb.total_hours + Number(s.duration || 0)) * 100) / 100;
+      jb.shift_count += 1;
+      if (s.date && !jb.dates_worked.includes(s.date)) jb.dates_worked.push(s.date);
+      if (s.notes && !jb.notes.includes(s.notes)) jb.notes.push(s.notes);
+    }
+    emp.job_breakdown = Array.from(breakdownMap.values());
+    const totalH = Number(emp.summary.total_hours || 0);
+    emp.summary.regular_hours = Math.min(totalH, 80);
+    emp.summary.ot_hours = Math.max(0, Math.round((totalH - 80) * 100) / 100);
+    return emp;
+  });
   await supabase.from('hr_raw_timesheet_imports').insert({
     source_type: 'tsheets_live_api',
     file_name: `live_${startDate}_to_${endDate}`,
