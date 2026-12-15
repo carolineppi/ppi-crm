@@ -176,17 +176,35 @@ export default function EstimatorWorkspacePage() {
         const bestRepByGroup: Record<string, any> = {};
         const contractorBidsByGroup: Record<string, any[]> = {};
 
-        const getGroupKey = (r: any) =>
-          r.contract_id
-            ? `contract:${r.contract_id}`
-            : r.duplicate_group_id
-              ? `group:${r.duplicate_group_id}`
-              : null;
+        const getGroupKey = (r: any) => {
+          if (r.contract_id) return `contract:${r.contract_id}`;
+          if (r.duplicate_group_id) return `group:${r.duplicate_group_id}`;
+          const baseBid =
+            r.contract?.contract_number ||
+            (r.bid_number ? String(r.bid_number).replace(/-\d+$/, '').trim() : '');
+          if (baseBid) return `bid:${baseBid.toUpperCase()}`;
+          const rawProj = (
+            r.contract?.project_name ||
+            r.project_name ||
+            r.ai_analysis?.projectName ||
+            ''
+          )
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, ' ')
+            .trim();
+          const due = normalizeDateToYyyyMmDd(r.contract?.bid_due_date || r.bid_due_date) || '';
+          if (rawProj && rawProj !== 'untitled project') {
+            return `proj:${rawProj}|${due}`;
+          }
+          return null;
+        };
 
         const scoreRecord = (r: any) => {
           let score = 0;
+          if (r.contract_id) score += 200;
           if (r.bid_number) score += 100;
           if (r.filter_status !== 'auto_filtered' && r.filter_status !== 'duplicate_folder') score += 50;
+          if (r.assigned_estimator_name || r.raw_payload?.assigned_estimator_name) score += 40;
           if (!r.is_flagged_duplicate) score += 25;
           if (r.email_intent === 'invitation_to_bid') score += 10;
           return score;

@@ -175,10 +175,11 @@ export async function GET(request: NextRequest) {
         `bid_due_date.gte.${thirtyDaysAgo},triage_status.in.(pending_triage,in_triage,ready_for_assignment),created_at.gte.${fortyFiveDaysAgo}`
       );
     } else if (scope === 'review_queue') {
-      // Exclude bulk imported Google Calendar entries & discarded duplicates
+      // Exclude bulk imported Google Calendar entries, discarded duplicates, and emails removed from inbox
       query = query
         .or('raw_payload->>source.is.null,raw_payload->>source.neq.google_calendar_import')
-        .is('raw_payload->>dismissed_duplicate_at', null);
+        .is('raw_payload->>dismissed_duplicate_at', null)
+        .is('raw_payload->>removed_from_inbox_at', null);
 
       // Apply indexed created_at window unless searching or explicitly requesting 'all'
       const daysNum = daysParam === 'all' || q ? null : Math.max(1, parseInt(daysParam, 10) || 30);

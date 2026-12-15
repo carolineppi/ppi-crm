@@ -1048,14 +1048,13 @@ export async function DELETE(
 
     const nextPayload = {
       ...(existing.raw_payload && typeof existing.raw_payload === 'object' ? existing.raw_payload : {}),
-      dismissed_duplicate_at: new Date().toISOString(),
-      dismissed_by: ctx.profile?.full_name || ctx.user.email || 'Calendar Manager',
+      removed_from_inbox_at: new Date().toISOString(),
+      removed_from_inbox_by: ctx.profile?.full_name || ctx.user.email || 'Calendar Manager',
     };
 
     const { error: updErr } = await supabase
       .from('bid_requests')
       .update({
-        triage_status: 'archived',
         raw_payload: nextPayload,
         updated_at: new Date().toISOString(),
       })

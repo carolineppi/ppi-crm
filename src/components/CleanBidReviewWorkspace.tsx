@@ -1344,10 +1344,10 @@ export default function CleanBidReviewWorkspace({
         </div>
       </div>
 
-      {/* FULL-PAGE SPLIT 2-PANE VIEW */}
+      {/* FULL-PAGE 3-PANEL INBOX VIEW */}
       <div className="flex-1 min-h-0 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col lg:flex-row">
-        {/* LEFT PANE: EMAIL QUEUE LIST */}
-        <div className="w-full lg:w-[390px] xl:w-[430px] flex-shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col bg-slate-50/70 min-h-[260px] lg:min-h-0">
+        {/* PANEL 1: EMAIL INBOX LIST */}
+        <div className="w-full lg:w-[300px] xl:w-[330px] flex-shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col bg-slate-50/70 min-h-[240px] lg:min-h-0">
           <div className="px-3.5 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between text-xs shrink-0">
             <span className="font-semibold text-slate-700">
               {view === 'history'
@@ -1632,8 +1632,38 @@ export default function CleanBidReviewWorkspace({
               </div>
             </div>
 
-            {/* Scrollable Detail Review + Email Viewer */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+            {/* 2-Column Inner Split: Panel 2 (Selected Email) + Panel 3 (AI Classification, Contract & Verification) */}
+            <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+              {/* PANEL 2: SELECTED EMAIL VIEWER */}
+              <div className="flex-1 min-w-0 overflow-y-auto p-4 border-b lg:border-b-0 lg:border-r border-slate-200 bg-white">
+                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
+                  {loadingBodyId === selectedItem.id ? (
+                    <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-500">
+                      <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                      <span>Loading email body &amp; attachments...</span>
+                    </div>
+                  ) : (
+                    <EmailDocumentViewer
+                      id={selectedItem.id}
+                      subject={selectedItem.subject}
+                      senderName={selectedItem.senderName}
+                      senderEmail={selectedItem.senderEmail}
+                      receivedAt={formatShortTimestamp(selectedItem.rawReceivedAt)}
+                      isForwarded={selectedItem.isForwarded}
+                      forwardedBy={selectedItem.forwardedBy}
+                      originalSenderName={selectedItem.originalSenderName}
+                      originalSenderEmail={selectedItem.originalSenderEmail}
+                      bodyText={selectedItem.bodyText}
+                      bodyHtml={selectedItem.bodyHtml}
+                      attachments={selectedItem.attachments}
+                      maxHeight="h-[calc(100vh-270px)]"
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* PANEL 3: AI CLASSIFICATION, CONTRACT & JOB/BID VERIFICATION */}
+              <div className="w-full lg:w-[430px] xl:w-[480px] shrink-0 overflow-y-auto p-4 space-y-4 bg-slate-50/60">
               {/* 1. AI Classification & Reasoning Card */}
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2666,31 +2696,6 @@ export default function CleanBidReviewWorkspace({
                   )}
                 </div>
               )}
-
-              {/* 3. Full Email Document Viewer */}
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
-                {loadingBodyId === selectedItem.id ? (
-                  <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-500">
-                    <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-                    <span>Loading email body &amp; attachments...</span>
-                  </div>
-                ) : (
-                  <EmailDocumentViewer
-                    id={selectedItem.id}
-                    subject={selectedItem.subject}
-                    senderName={selectedItem.senderName}
-                    senderEmail={selectedItem.senderEmail}
-                    receivedAt={formatShortTimestamp(selectedItem.rawReceivedAt)}
-                    isForwarded={selectedItem.isForwarded}
-                    forwardedBy={selectedItem.forwardedBy}
-                    originalSenderName={selectedItem.originalSenderName}
-                    originalSenderEmail={selectedItem.originalSenderEmail}
-                    bodyText={selectedItem.bodyText}
-                    bodyHtml={selectedItem.bodyHtml}
-                    attachments={selectedItem.attachments}
-                    maxHeight="h-[520px]"
-                  />
-                )}
               </div>
             </div>
           </div>
