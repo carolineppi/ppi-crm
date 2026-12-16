@@ -216,7 +216,17 @@ export default function EstimatorWorkspacePage() {
           return score;
         };
 
-        data.bidRequests.forEach((r: any) => {
+        // Filter out bogus recurring Google Calendar imports (> 6 months in the future, e.g. 2027-2099 anniversaries)
+        const sixMonthsOutIso = new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10);
+        const validBidRequests = data.bidRequests.filter((r: any) => {
+          if (r.raw_payload?.source === 'google_calendar_import' && r.bid_due_date) {
+            const ymd = normalizeDateToYyyyMmDd(r.bid_due_date);
+            if (ymd && ymd > sixMonthsOutIso) return false;
+          }
+          return true;
+        });
+
+        validBidRequests.forEach((r: any) => {
           const gk = getGroupKey(r);
           if (gk) {
             groupCounts[gk] = (groupCounts[gk] || 0) + 1;
@@ -243,13 +253,20 @@ export default function EstimatorWorkspacePage() {
 
             if (!r.is_flagged_duplicate && isConfirmedItb && r.bid_number) {
               if (!contractorBidsByGroup[gk]) contractorBidsByGroup[gk] = [];
-              contractorBidsByGroup[gk].push({
-                id: r.id,
-                bidNumber: r.bid_number || null,
-                clientCompany: r.client_company || r.ai_analysis?.clientCompany || r.sender_name || 'Direct Client',
-                estimatorStatus: r.estimator_status || 'assigned',
-                bidDueDate: r.bid_due_date || null,
-              });
+              const gcName = r.client_company || r.ai_analysis?.clientCompany || r.sender_name || 'Direct Client';
+              const gcKey = gcName.trim().toLowerCase();
+              const alreadyHasGc = contractorBidsByGroup[gk].some(
+                (cb: any) => (cb.clientCompany || '').trim().toLowerCase() === gcKey
+              );
+              if (!alreadyHasGc) {
+                contractorBidsByGroup[gk].push({
+                  id: r.id,
+                  bidNumber: r.bid_number || null,
+                  clientCompany: gcName,
+                  estimatorStatus: r.estimator_status || 'assigned',
+                  bidDueDate: r.bid_due_date || null,
+                });
+              }
             }
             const existing = bestRepByGroup[gk];
             if (!existing || scoreRecord(r) > scoreRecord(existing)) {
@@ -259,7 +276,7 @@ export default function EstimatorWorkspacePage() {
         });
 
         // Deduplicate by Contract (or duplicate_group_id) so each Contract appears ONCE on the Estimator Portal
-        const dedupedRows = data.bidRequests.filter((r: any) => {
+        const dedupedRows = validBidRequests.filter((r: any) => {
           const gk = getGroupKey(r);
           if (!gk) return true;
           return bestRepByGroup[gk]?.id === r.id;

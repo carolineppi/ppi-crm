@@ -27,6 +27,7 @@ import {
   ShoppingCart,
   Unlink,
   Trash2,
+  PlusCircle,
 } from 'lucide-react';
 import EmailDocumentViewer from './EmailDocumentViewer';
 import BidDocumentManager from './BidDocumentManager';
@@ -116,6 +117,14 @@ export default function EstimatorJobModal({
   const [contractorBids, setContractorBids] = useState<any[]>([]);
   const [wonOverrideBid, setWonOverrideBid] = useState<any | null>(null);
   const [updatingContractorId, setUpdatingContractorId] = useState<string | null>(null);
+  const [showAddContractor, setShowAddContractor] = useState(false);
+  const [newContractorName, setNewContractorName] = useState('');
+  const [newContractorDueDate, setNewContractorDueDate] = useState('');
+  const [newContractorContact, setNewContractorContact] = useState('');
+  const [newContractorEmail, setNewContractorEmail] = useState('');
+  const [newContractorPhone, setNewContractorPhone] = useState('');
+  const [isAddingContractor, setIsAddingContractor] = useState(false);
+  const [addContractorError, setAddContractorError] = useState<string | null>(null);
   const [detachingEmailId, setDetachingEmailId] = useState<string | null>(null);
   const [deletingAttachmentKey, setDeletingAttachmentKey] = useState<string | null>(null);
   const [emails, setEmails] = useState<RelatedEmail[]>([]);
@@ -230,6 +239,95 @@ export default function EstimatorJobModal({
       }
     } catch (err) {
       console.error('Failed contractor bid update:', err);
+    } finally {
+      setUpdatingContractorId(null);
+    }
+  };
+
+  const handleAddContractor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const company = newContractorName.trim();
+    if (!company) {
+      setAddContractorError('Contractor / GC name is required.');
+      return;
+    }
+    setIsAddingContractor(true);
+    setAddContractorError(null);
+    try {
+      const targetContractId = contractInfo?.id || job?.contractId || null;
+      const defaultDue =
+        newContractorDueDate ||
+        normalizeDateToYyyyMmDd(contractInfo?.bid_due_date || job?.bidDueDate) ||
+        null;
+
+      const res = await fetch('/api/bid-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contractId: targetContractId,
+          projectName: contractInfo?.project_name || job?.projectName || 'Untitled Project',
+          clientCompany: company,
+          clientName: newContractorContact.trim() || null,
+          clientEmail: newContractorEmail.trim() || null,
+          clientPhone: newContractorPhone.trim() || null,
+          bidDueDate: defaultDue,
+          assignedEstimator: contractInfo?.assigned_estimator_name || job?.assignedEstimator || null,
+          inviteSource: 'Manual Contractor Entry',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Failed to add contractor');
+      }
+
+      const refreshed = await fetch(`/api/bid-requests/${bidId}/related`).then((r) => r.json());
+      if (refreshed?.contractorBids) setContractorBids(refreshed.contractorBids);
+      if (refreshed?.contract) setContractInfo(refreshed.contract);
+      if (onJobUpdated) onJobUpdated();
+
+      setNewContractorName('');
+      setNewContractorDueDate('');
+      setNewContractorContact('');
+      setNewContractorEmail('');
+      setNewContractorPhone('');
+      setShowAddContractor(false);
+    } catch (err: any) {
+      setAddContractorError(err?.message || 'Failed to add contractor');
+    } finally {
+      setIsAddingContractor(false);
+    }
+  };
+
+  const handleRemoveContractor = async (targetBid: any) => {
+    if (!targetBid?.id) return;
+    const confirmed = window.confirm(
+      `Remove "${targetBid.clientCompany || 'this contractor'}" (${targetBid.bidNumber || 'bid'}) from this contract?`
+    );
+    if (!confirmed) return;
+
+    setUpdatingContractorId(targetBid.id);
+    try {
+      const targetContractId = contractInfo?.id || job?.contractId;
+      const res = targetContractId
+        ? await fetch(`/api/contracts/${targetContractId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ unlinkBidId: targetBid.id }),
+          })
+        : await fetch(`/api/bid-requests/${targetBid.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ unlinkContract: true }),
+          });
+
+      if (res.ok) {
+        const refreshed = await fetch(`/api/bid-requests/${bidId}/related`).then((r) => r.json());
+        if (refreshed?.contractorBids) setContractorBids(refreshed.contractorBids);
+        if (refreshed?.contract) setContractInfo(refreshed.contract);
+        if (onJobUpdated) onJobUpdated();
+      }
+    } catch (err) {
+      console.error('Failed to remove contractor:', err);
     } finally {
       setUpdatingContractorId(null);
     }
@@ -572,7 +670,115 @@ export default function EstimatorJobModal({
                         1 shared quote price applies across all GCs below. Marking one contractor as <strong>Won</strong> creates the active Job and automatically closes competing GCs as <strong>Lost</strong>.
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewContractorDueDate(
+                          normalizeDateToYyyyMmDd(contractInfo?.bid_due_date || job?.bidDueDate) || ''
+                        );
+                        setAddContractorError(null);
+                        setShowAddContractor((prev) => !prev);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer shrink-0"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" />
+                      <span>{showAddContractor ? 'Cancel' : '+ Add Contractor'}</span>
+                    </button>
                   </div>
+
+                  {showAddContractor && (
+                    <form
+                      onSubmit={handleAddContractor}
+                      className="bg-white rounded-xl border border-blue-200 p-4 space-y-3 shadow-2xs text-xs"
+                    >
+                      <div className="font-bold text-slate-900">Add Contractor (GC) to This Contract</div>
+                      {addContractorError && (
+                        <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                          {addContractorError}
+                        </div>
+                      )}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Contractor / GC Name *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={newContractorName}
+                            onChange={(e) => setNewContractorName(e.target.value)}
+                            placeholder="e.g. Whiting-Turner Contracting"
+                            className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Due Date
+                          </label>
+                          <input
+                            type="date"
+                            value={newContractorDueDate}
+                            onChange={(e) => setNewContractorDueDate(e.target.value)}
+                            className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Contact Name (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={newContractorContact}
+                            onChange={(e) => setNewContractorContact(e.target.value)}
+                            placeholder="Estimator / PM name"
+                            className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Email (Optional)
+                            </label>
+                            <input
+                              type="email"
+                              value={newContractorEmail}
+                              onChange={(e) => setNewContractorEmail(e.target.value)}
+                              placeholder="email@gc.com"
+                              className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Phone (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={newContractorPhone}
+                              onChange={(e) => setNewContractorPhone(e.target.value)}
+                              placeholder="Phone"
+                              className="w-full h-8 px-2 rounded-md border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddContractor(false)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={isAddingContractor}
+                          className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50 cursor-pointer"
+                        >
+                          {isAddingContractor ? 'Adding...' : 'Add Contractor'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
 
                   <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
                     <table className="w-full text-xs text-left">
@@ -661,6 +867,17 @@ export default function EstimatorJobModal({
                                       className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold disabled:opacity-50"
                                     >
                                       Lost
+                                    </button>
+                                  )}
+                                  {contractorBids.length > 1 && cb.estimatorStatus !== 'won' && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => handleRemoveContractor(cb)}
+                                      className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                                      title="Remove this contractor from the contract"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                   )}
                                 </div>
