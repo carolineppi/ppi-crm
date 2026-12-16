@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { requireApiAuth } from '@/lib/auth/rbac';
+import { generatePoNumber } from '@/lib/jobs/poNumber';
 
 export async function GET(
   _request: NextRequest,
@@ -55,11 +56,25 @@ export async function POST(
             0
           );
 
+    const vendorName = String(body.vendor || 'Supplier').trim();
+    let poNumberVal = body.poNumber ? String(body.poNumber).trim() : '';
+    if (!poNumberVal) {
+      const [{ data: jobRow }, { data: existingPos }] = await Promise.all([
+        supabase.from('jobs').select('job_number').eq('id', id).maybeSingle(),
+        supabase.from('job_purchase_orders').select('po_number').eq('job_id', id),
+      ]);
+      poNumberVal = generatePoNumber(
+        jobRow?.job_number,
+        vendorName,
+        (existingPos || []).map((p: any) => p.po_number)
+      );
+    }
+
     const payload = {
       job_id: id,
       supplier_id: body.supplierId || null,
-      po_number: String(body.poNumber || `PO-${Date.now().toString().slice(-5)}`).trim(),
-      vendor: String(body.vendor || 'Supplier').trim(),
+      po_number: poNumberVal,
+      vendor: vendorName,
       status: body.status || 'draft',
       order_date: body.orderDate || null,
       expected_delivery_date: body.expectedDeliveryDate || null,

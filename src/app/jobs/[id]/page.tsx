@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   Building2,
@@ -180,6 +180,30 @@ export default function JobViewerPage() {
   };
 
   const [suppliersList, setSuppliersList] = useState<Array<{ id: string; name: string }>>([]);
+  const router = useRouter();
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [isDeletingJob, setIsDeletingJob] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const handleDeleteJob = async () => {
+    if (!jobId) return;
+    setIsDeletingJob(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch(`/api/jobs/${jobId}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDeleteError(data?.error || `Failed to delete job (HTTP ${res.status})`);
+        return;
+      }
+      router.push('/jobs');
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Failed to delete job');
+    } finally {
+      setIsDeletingJob(false);
+    }
+  };
   const [driveConfigured, setDriveConfigured] = useState<boolean>(true);
   const [driveFolderUrl, setDriveFolderUrl] = useState<string | null>(null);
   const [driveFiles, setDriveFiles] = useState<any[]>([]);
@@ -1348,6 +1372,19 @@ export default function JobViewerPage() {
               </button>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteConfirmInput('');
+              setDeleteError(null);
+              setShowDeleteModal(true);
+            }}
+            className="w-full px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-colors"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>Delete Job</span>
+          </button>
         </div>
 
         {/* Right 2 Columns: Scope Line Items + Optional Add-Ons + PO & CO Snapshots */}
@@ -2331,6 +2368,76 @@ export default function JobViewerPage() {
           </div>
         </div>
       </div>
+
+      {showDeleteModal && (() => {
+        const expectedConfirm = (job?.job_number || 'DELETE').trim();
+        const isConfirmed =
+          deleteConfirmInput.trim().toLowerCase() === expectedConfirm.toLowerCase();
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    Delete Job Permanently
+                  </h3>
+                  <p className="text-sm text-slate-600 mt-1">
+                    Are you sure you want to delete job:{' '}
+                    <strong className="text-slate-900">
+                      {job?.job_number ? `${job.job_number} ` : ''}
+                      {job?.project_name || 'Untitled Job'}
+                    </strong>
+                    ?
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700">
+                  Type <span className="font-mono text-rose-700">{expectedConfirm}</span> to confirm
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={deleteConfirmInput}
+                  onChange={(e) => setDeleteConfirmInput(e.target.value)}
+                  placeholder={expectedConfirm}
+                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 font-mono focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+
+              {deleteError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-semibold">
+                  {deleteError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={isDeletingJob}
+                  onClick={() => setShowDeleteModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!isConfirmed || isDeletingJob}
+                  onClick={handleDeleteJob}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isDeletingJob ? 'Deleting...' : 'Delete Job'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

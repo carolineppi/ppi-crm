@@ -226,11 +226,28 @@ export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { errorResponse } = await requireApiAuth(['admin']);
-  if (errorResponse) return errorResponse;
+  const { ctx, errorResponse } = await requireApiAuth(['admin', 'pm']);
+  if (errorResponse || !ctx) return errorResponse!;
   try {
     const { id } = await params;
     const supabase = createServerSupabaseClient();
+
+    if (!ctx.profile.roles.includes('admin')) {
+      const { data: jobRow } = await supabase
+        .from('jobs')
+        .select('project_manager')
+        .eq('id', id)
+        .maybeSingle();
+      const userName = (ctx.profile.full_name || '').trim().toLowerCase();
+      const pmName = (jobRow?.project_manager || '').trim().toLowerCase();
+      if (!jobRow || !userName || pmName !== userName) {
+        return NextResponse.json(
+          { error: 'Forbidden: you can only delete jobs assigned to you.' },
+          { status: 403 }
+        );
+      }
+    }
+
     const { error } = await supabase.from('jobs').delete().eq('id', id);
 
     if (error) {

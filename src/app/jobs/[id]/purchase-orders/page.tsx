@@ -15,6 +15,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { getJobLineItemsOrderStatus } from '@/lib/jobs/lineItemOrderStatus';
+import { generatePoNumber } from '@/lib/jobs/poNumber';
 import { getSubmittalSummary } from '@/lib/jobs/submittals';
 import PurchaseOrderPrintModal from '@/components/PurchaseOrderPrintModal';
 
@@ -52,6 +53,7 @@ export default function JobPurchaseOrdersPage() {
   const [items, setItems] = useState<POItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingPoId, setEditingPoId] = useState<string | null>(null);
+  const [poNumberManuallyEdited, setPoNumberManuallyEdited] = useState(false);
   const [printingPo, setPrintingPo] = useState<any | null>(null);
 
   const loadData = async () => {
@@ -66,8 +68,14 @@ export default function JobPurchaseOrdersPage() {
         setPurchaseOrders(pos);
         setChangeOrders(data.changeOrders || []);
         setQuoteCarts(Array.isArray(data.quoteCarts) ? data.quoteCarts : []);
-        const prefix = data.job.job_number || 'JOB';
-        setPoNumber(`${prefix}-PO-${String(pos.length + 1).padStart(2, '0')}`);
+        setPoNumberManuallyEdited(false);
+        setPoNumber(
+          generatePoNumber(
+            data.job.job_number,
+            vendor,
+            pos.map((p: any) => p.po_number)
+          )
+        );
       }
     } finally {
       setIsLoading(false);
@@ -211,8 +219,16 @@ export default function JobPurchaseOrdersPage() {
 
   const resetForm = () => {
     setEditingPoId(null);
+    setPoNumberManuallyEdited(false);
     setVendor('');
     setSupplierId(null);
+    setPoNumber(
+      generatePoNumber(
+        job?.job_number,
+        '',
+        purchaseOrders.map((p: any) => p.po_number)
+      )
+    );
     setStatus('ordered');
     setOrderDate(new Date().toISOString().slice(0, 10));
     setExpectedDeliveryDate('');
@@ -223,6 +239,7 @@ export default function JobPurchaseOrdersPage() {
 
   const startEditingPo = (po: any) => {
     setEditingPoId(po.id);
+    setPoNumberManuallyEdited(true);
     setPoNumber(po.po_number || '');
     setVendor(po.vendor || '');
     setSupplierId(po.supplier_id || null);
@@ -427,7 +444,10 @@ export default function JobPurchaseOrdersPage() {
               type="text"
               required
               value={poNumber}
-              onChange={(e) => setPoNumber(e.target.value)}
+              onChange={(e) => {
+                setPoNumberManuallyEdited(true);
+                setPoNumber(e.target.value);
+              }}
               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono font-bold"
             />
           </div>
@@ -448,6 +468,15 @@ export default function JobPurchaseOrdersPage() {
                   (s) => s.name.toLowerCase() === val.trim().toLowerCase()
                 );
                 setSupplierId(match ? match.id : null);
+                if (!editingPoId && !poNumberManuallyEdited) {
+                  setPoNumber(
+                    generatePoNumber(
+                      job?.job_number,
+                      val,
+                      purchaseOrders.map((p: any) => p.po_number)
+                    )
+                  );
+                }
               }}
               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-semibold"
             />
