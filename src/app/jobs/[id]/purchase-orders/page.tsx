@@ -37,6 +37,7 @@ export default function JobPurchaseOrdersPage() {
   const [job, setJob] = useState<any>(null);
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
   const [changeOrders, setChangeOrders] = useState<any[]>([]);
+  const [quoteCarts, setQuoteCarts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   const [poNumber, setPoNumber] = useState('');
@@ -64,6 +65,7 @@ export default function JobPurchaseOrdersPage() {
         const pos = data.purchaseOrders || [];
         setPurchaseOrders(pos);
         setChangeOrders(data.changeOrders || []);
+        setQuoteCarts(Array.isArray(data.quoteCarts) ? data.quoteCarts : []);
         const prefix = data.job.job_number || 'JOB';
         setPoNumber(`${prefix}-PO-${String(pos.length + 1).padStart(2, '0')}`);
       }
@@ -152,6 +154,22 @@ export default function JobPurchaseOrdersPage() {
         )
       : vendorFiltered;
 
+    // Build pre-markup material unitCost lookup from linked quote cart(s) for jobs created before unitCost was saved on line_items
+    const preferredCart =
+      quoteCarts.find((c: any) => c.status === 'quoted') || quoteCarts[0] || null;
+    const cartCostById = new Map<string, number>();
+    const cartCostBySku = new Map<string, number>();
+    const cartCostByDesc = new Map<string, number>();
+    if (Array.isArray(preferredCart?.items)) {
+      for (const ci of preferredCart.items) {
+        const c = Number(ci?.unitCost) || 0;
+        if (c <= 0) continue;
+        if (ci.priceItemId) cartCostById.set(String(ci.priceItemId), c);
+        if (ci.sku) cartCostBySku.set(String(ci.sku).trim().toLowerCase(), c);
+        if (ci.description) cartCostByDesc.set(String(ci.description).trim().toLowerCase(), c);
+      }
+    }
+
     setItems(
       finalItems.map(({ it, origIdx }) => {
         const statusInfo = orderStatusSummary.byIndex[origIdx];
@@ -160,8 +178,23 @@ export default function JobPurchaseOrdersPage() {
           onlyUnordered && statusInfo?.status === 'partial'
             ? Math.max(1, baseQty - statusInfo.orderedQty)
             : baseQty;
+        const explicitUnitCost = Number(it.unitCost) || 0;
+        const matchedCartCost =
+          (it.id ? cartCostById.get(String(it.id)) : undefined) ??
+          (it.sku ? cartCostBySku.get(String(it.sku).trim().toLowerCase()) : undefined) ??
+          (it.description
+            ? cartCostByDesc.get(String(it.description).trim().toLowerCase())
+            : undefined) ??
+          0;
         const rawUnitPrice = Number(it.unitPrice) || 0;
-        const estPrice = rawUnitPrice > 0 ? rawUnitPrice : fallbackUnitCost;
+        const estPrice =
+          explicitUnitCost > 0
+            ? explicitUnitCost
+            : matchedCartCost > 0
+              ? matchedCartCost
+              : rawUnitPrice > 0
+                ? rawUnitPrice
+                : fallbackUnitCost;
         return {
           sourceLineItemId: it.id || null,
           sourceLineNumber: it.lineNumber || origIdx + 1,

@@ -166,6 +166,7 @@ export interface JobLineItemFromCart {
   quantity: number;
   unit: string;
   unitPrice: number;
+  unitCost?: number;
   section?: string;
   isAddon?: boolean;
   addonStatus?: 'pending' | 'approved' | 'declined';
@@ -195,6 +196,7 @@ export function buildJobLineItemsFromQuoteCart(cart: any): {
       quantity: Math.max(1, Number(it.quantity) || 1),
       unit: it.unitLabel || 'EA',
       unitPrice: Math.round((Number(it.unitCost) || 0) * mult * 100) / 100,
+      unitCost: Math.round((Number(it.unitCost) || 0) * 100) / 100,
       section: it.section || undefined,
     }));
     const quoteTotal =
@@ -249,6 +251,7 @@ export function buildJobLineItemsFromQuoteCart(cart: any): {
         quantity: qty,
         unit: it.unitLabel || 'EA',
         unitPrice,
+        unitCost: Math.round(itemCost * 100) / 100,
         section: sectionName,
       });
     }

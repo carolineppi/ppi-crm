@@ -44,11 +44,27 @@ export async function GET(
       return NextResponse.json({ error: 'Job not found' }, { status: 404 });
     }
 
+    let quoteCarts: any[] = [];
+    const jobRow = jobRes.data;
+    if (jobRow.contract_id || jobRow.bid_request_id) {
+      const filters: string[] = [];
+      if (jobRow.contract_id) filters.push(`contract_id.eq.${jobRow.contract_id}`);
+      if (jobRow.bid_request_id) filters.push(`bid_request_id.eq.${jobRow.bid_request_id}`);
+      const { data: carts } = await supabase
+        .from('job_quote_carts')
+        .select('id, title, status, markup_percent, items, sections, updated_at')
+        .or(filters.join(','))
+        .order('updated_at', { ascending: false })
+        .limit(5);
+      if (Array.isArray(carts)) quoteCarts = carts;
+    }
+
     return NextResponse.json({
       job: jobRes.data,
       purchaseOrders: poRes.data || [],
       changeOrders: coRes.data || [],
       payApplications: payAppsRes.data || [],
+      quoteCarts,
     });
   } catch (err: any) {
     return NextResponse.json(
