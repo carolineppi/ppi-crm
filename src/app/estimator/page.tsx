@@ -160,11 +160,10 @@ export default function EstimatorWorkspacePage() {
   const handleSelectEstimator = (name: string) => {
     setSelectedEstimator(name);
     localStorage.setItem('ppi_current_estimator', name);
-    fetchBids(name);
   };
 
   const fetchBids = async (
-    estimatorOverride?: string | unknown,
+    _estimatorOverride?: string | unknown,
     opts?: { q?: string; offset?: number; append?: boolean }
   ) => {
     const append = Boolean(opts?.append);
@@ -174,350 +173,100 @@ export default function EstimatorWorkspacePage() {
       setLoadError(null);
     }
     try {
-      const targetEstimator =
-        typeof estimatorOverride === 'string' ? estimatorOverride : selectedEstimator;
       const params = new URLSearchParams({
-        summary: '1',
         scope: 'estimator',
-        limit: !targetEstimator || targetEstimator === 'ALL' ? '1000' : '250',
-        offset: String(opts?.offset ?? 0),
+        limit: '500',
       });
-      if (targetEstimator && targetEstimator !== 'ALL' && targetEstimator !== '__UNMATCHED__') {
-        params.set('estimator', targetEstimator);
-      }
       const qVal = (opts?.q ?? searchQuery).trim();
       if (qVal) {
         params.set('q', qVal);
       }
-      const [res, cartsRes] = await Promise.all([
-        fetch(`/api/bid-requests?${params.toString()}`),
-        fetch('/api/pricing/cart'),
-      ]);
+      const res = await fetch(`/api/contracts?${params.toString()}`);
       const data = await res.json().catch(() => null);
-      if (!res.ok || !data || data.error || !Array.isArray(data.bidRequests)) {
+      if (!res.ok || !data || data.error || !Array.isArray(data.contracts)) {
         const msg =
           data?.error || `Failed to load bids (HTTP ${res.status}). Please click Retry.`;
         setLoadError(msg);
         return;
       }
-      const cartsData = await cartsRes.json().catch(() => ({ carts: [] }));
-      const cartsByBidId: Record<string, any[]> = {};
-      const cartsByContractId: Record<string, any[]> = {};
-      if (Array.isArray(cartsData.carts)) {
-        cartsData.carts.forEach((c: any) => {
-          if (c.contract_id) {
-            if (!cartsByContractId[c.contract_id]) cartsByContractId[c.contract_id] = [];
-            cartsByContractId[c.contract_id].push(c);
-          }
-          if (c.bid_request_id) {
-            if (!cartsByBidId[c.bid_request_id]) cartsByBidId[c.bid_request_id] = [];
-            cartsByBidId[c.bid_request_id].push(c);
-          }
-        });
-      }
-      if (data.bidRequests && Array.isArray(data.bidRequests)) {
-        // Group emails/bids at Contract level first (fallback to duplicate_group_id)
-        const groupCounts: Record<string, number> = {};
-        const cartsByGroupId: Record<string, any[]> = {};
-        const bestRepByGroup: Record<string, any> = {};
-        const contractorBidsByGroup: Record<string, any[]> = {};
-
-        const getGroupKey = (r: any) => {
-          const rawContractNum = (r.contract?.contract_number || '').trim();
-          const rawBidNum = (r.bid_number || '').trim();
-          const strippedBidNum =
-            rawBidNum && rawBidNum.split('-').length >= 3
-              ? rawBidNum.replace(/-\d+$/, '').trim()
-              : rawBidNum;
-          const baseBid = rawContractNum || strippedBidNum;
-          if (baseBid) return `bid:${baseBid.toUpperCase()}`;
-
-          if (r.contract_id) return `contract:${r.contract_id}`;
-          if (r.duplicate_group_id) return `group:${r.duplicate_group_id}`;
-
-          const rawProj = (
-            r.contract?.project_name ||
-            r.project_name ||
-            r.ai_analysis?.projectName ||
-            ''
+      if (Array.isArray(data.contracts)) {
+        const mapped: JobItem[] = data.contracts.map((c: any) => {
+          const contractorBids = Array.isArray(c.contractorBids) ? c.contractorBids : [];
+          const firstBid = contractorBids[0] || null;
+          const contractStatusResolved = contractorBids.some(
+            (cb: any) => cb.estimatorStatus === 'won'
           )
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, ' ')
-            .trim();
-          const due = normalizeDateToYyyyMmDd(r.contract?.bid_due_date || r.bid_due_date) || '';
-          if (rawProj && rawProj !== 'untitled project') {
-            return `proj:${rawProj}|${due}`;
-          }
-          return null;
-        };
+            ? 'won'
+            : contractorBids.length > 0 &&
+                contractorBids.every((cb: any) => cb.estimatorStatus === 'lost')
+              ? 'lost'
+              : c.status &&
+                  ['won', 'lost', 'bid_submitted', 'in_progress', 'quoted'].includes(c.status)
+                ? c.status
+                : firstBid?.estimatorStatus || 'assigned';
 
-        const scoreRecord = (r: any) => {
-          let score = 0;
-          if (r.contract_id) score += 200;
-          if (r.bid_number) score += 100;
-          if (r.filter_status !== 'auto_filtered' && r.filter_status !== 'duplicate_folder') score += 50;
-          if (r.assigned_estimator_name || r.raw_payload?.assigned_estimator_name) score += 40;
-          if (!r.is_flagged_duplicate) score += 25;
-          if (r.email_intent === 'invitation_to_bid') score += 10;
-          return score;
-        };
-
-        // Filter out bogus recurring Google Calendar imports (> 6 months in the future, e.g. 2027-2099 anniversaries)
-        const sixMonthsOutIso = new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10);
-        const validBidRequests = data.bidRequests.filter((r: any) => {
-          if (r.raw_payload?.source === 'google_calendar_import' && r.bid_due_date) {
-            const ymd = normalizeDateToYyyyMmDd(r.bid_due_date);
-            if (ymd && ymd > sixMonthsOutIso) return false;
-          }
-          return true;
+          return {
+            id: c.representativeBidId || firstBid?.id || c.id,
+            contractId: c.id,
+            contractNumber: c.contract_number || null,
+            bidNumber: c.representativeBidNumber || firstBid?.bidNumber || c.contract_number || null,
+            contractorBids,
+            projectName: c.project_name || c.representativeSubject || 'Untitled Project',
+            clientCompany:
+              (Array.isArray(c.allGcs) && c.allGcs[0]) ||
+              firstBid?.clientCompany ||
+              'Direct Client',
+            clientName: c.representativeClientName || firstBid?.clientName || null,
+            clientPhone: c.representativeClientPhone || firstBid?.clientPhone || null,
+            addressStreet: c.project_address_street || null,
+            addressCity: c.project_address_city || null,
+            addressState: c.project_address_state || null,
+            addressZip: c.project_address_zip || null,
+            estimatorNotes: c.estimator_notes || null,
+            projectAddress:
+              [
+                c.project_address_street,
+                c.project_address_city,
+                c.project_address_state,
+                c.project_address_zip,
+              ]
+                .filter(Boolean)
+                .join(', ') || null,
+            jobCode: null,
+            assignedEstimator: c.assigned_estimator_name || null,
+            estimatorStatus: contractStatusResolved as any,
+            bidDueDate: c.bid_due_date || null,
+            bidDueTime: c.bid_due_time || firstBid?.bidDueTime || null,
+            googleDriveFolderUrl: c.google_drive_folder_url || null,
+            scopeSummary: c.scope_summary || firstBid?.scopeSummary || null,
+            receivedAt: new Date(
+              c.representativeReceivedAt || c.created_at
+            ).toLocaleDateString([], {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric',
+            }),
+            subject: c.representativeSubject || c.project_name || 'Untitled Project',
+            senderEmail: c.representativeSenderEmail || firstBid?.senderEmail || '',
+            senderName:
+              c.representativeSenderName ||
+              firstBid?.clientName ||
+              'Unknown Sender',
+            attachmentsCount: Number(c.attachmentsCount || 0),
+            duplicateCount: Math.max(0, Number(c.updatesCount || 0)),
+            quoteSummary: c.quoteCart || null,
+            sticker: 'ITB',
+            isForwarded: false,
+            forwardedBy: null,
+            originalSenderName: null,
+            originalSenderEmail: null,
+          };
         });
 
-        validBidRequests.forEach((r: any) => {
-          const gk = getGroupKey(r);
-          if (gk) {
-            groupCounts[gk] = (groupCounts[gk] || 0) + 1;
-            if (r.contract_id && cartsByContractId[r.contract_id]?.length) {
-              cartsByGroupId[gk] = cartsByContractId[r.contract_id];
-            } else if (cartsByBidId[r.id]?.length) {
-              if (!cartsByGroupId[gk]) cartsByGroupId[gk] = [];
-              cartsByGroupId[gk].push(...cartsByBidId[r.id]);
-            }
-            const isConfirmedItb = (() => {
-              const isHuman = Boolean(
-                r.is_human_labeled ||
-                  r.raw_payload?.is_labeled === true ||
-                  r.raw_payload?.human_verified === true
-              );
-              const rawHumanLabel =
-                r.human_label || r.raw_payload?.human_label || r.raw_payload?.custom_category;
-              if (isHuman && rawHumanLabel) {
-                return rawHumanLabel === 'ITB' || rawHumanLabel === 'invitation_to_bid';
-              }
-              const conf = typeof r.intent_confidence === 'number' ? r.intent_confidence : null;
-              return r.email_intent === 'invitation_to_bid' && conf !== null && conf > 0.85;
-            })();
-
-            if (!r.is_flagged_duplicate && isConfirmedItb && r.bid_number) {
-              if (!contractorBidsByGroup[gk]) contractorBidsByGroup[gk] = [];
-              const gcName = r.client_company || r.ai_analysis?.clientCompany || r.sender_name || 'Direct Client';
-              const gcKey = gcName.trim().toLowerCase();
-              const alreadyHasGc = contractorBidsByGroup[gk].some(
-                (cb: any) => (cb.clientCompany || '').trim().toLowerCase() === gcKey
-              );
-              if (!alreadyHasGc) {
-                contractorBidsByGroup[gk].push({
-                  id: r.id,
-                  bidNumber: r.bid_number || null,
-                  clientCompany: gcName,
-                  estimatorStatus: r.estimator_status || 'assigned',
-                  bidDueDate: r.bid_due_date || null,
-                });
-              }
-            }
-            const existing = bestRepByGroup[gk];
-            if (!existing || scoreRecord(r) > scoreRecord(existing)) {
-              bestRepByGroup[gk] = r;
-            }
-          }
-        });
-
-        // Deduplicate by Contract (or duplicate_group_id) so each Contract appears ONCE on the Estimator Portal
-        const dedupedRows = validBidRequests.filter((r: any) => {
-          const gk = getGroupKey(r);
-          if (!gk) return true;
-          return bestRepByGroup[gk]?.id === r.id;
-        });
-
-        // Filter: Keep active assigned contracts that are future or overdue within 7 days (never no_bid / >7d overdue)
-        const sevenDaysAgoMs = (() => {
-          const d = new Date();
-          d.setHours(0, 0, 0, 0);
-          d.setDate(d.getDate() - 7);
-          return d.getTime();
-        })();
-
-        const mapped: JobItem[] = dedupedRows
-          .filter((r: any) => {
-            if (r.estimator_status === 'no_bid' || r.estimator_status === 'declined') {
-              return false;
-            }
-            const effectiveDue = r.contract?.bid_due_date || r.bid_due_date;
-            if (effectiveDue) {
-              const ymd = normalizeDateToYyyyMmDd(effectiveDue);
-              if (ymd && new Date(`${ymd}T00:00:00`).getTime() < sevenDaysAgoMs) {
-                return false;
-              }
-            }
-            const activeStatuses = new Set(['in_progress', 'quoted', 'bid_submitted', 'won', 'lost']);
-            if (r.estimator_status && activeStatuses.has(r.estimator_status)) {
-              return true;
-            }
-            const rawAssigned =
-              r.assigned_estimator_name ||
-              r.raw_payload?.assigned_estimator_name ||
-              r.contract?.assigned_estimator_name;
-            const hasEstimator = Boolean(
-              rawAssigned &&
-              rawAssigned !== 'Not Bidding' &&
-              rawAssigned !== 'No Bid'
-            );
-            if (hasEstimator) return true;
-            return !r.is_flagged_duplicate || r.email_intent === 'invitation_to_bid';
-          })
-          .map((r: any) => {
-            const isHuman = Boolean(
-              r.is_human_labeled ||
-              r.duplicate_resolution === 'human_verified' ||
-              r.raw_payload?.is_labeled === true ||
-              r.raw_payload?.human_verified === true
-            );
-            const rawHumanLabel = r.human_label || r.raw_payload?.human_label || r.raw_payload?.custom_category;
-
-            let sticker: string = 'ITB';
-            if (isHuman && rawHumanLabel) {
-              if (
-                rawHumanLabel === 'Addendum' ||
-                rawHumanLabel === 'RFI/Forms' ||
-                rawHumanLabel === 'RFI / Scope' ||
-                rawHumanLabel === 'Scopes of Work' ||
-                rawHumanLabel === 'Addendum / RFI'
-              ) {
-                sticker = 'Addendum';
-              } else if (rawHumanLabel === 'Won') {
-                sticker = 'Won';
-              } else if (rawHumanLabel === 'Lost') {
-                sticker = 'Lost';
-              } else if (rawHumanLabel === 'Spam') {
-                sticker = 'Spam';
-              } else if (rawHumanLabel === 'Date Reminder') {
-                sticker = 'Date Reminder';
-              } else {
-                sticker = rawHumanLabel;
-              }
-            } else {
-              if (r.email_intent === 'addendum_update') sticker = 'Addendum';
-              else if (r.email_intent === 'bid_won' || r.email_intent === 'contractor_awarded') sticker = 'Won';
-              else if (r.email_intent === 'bid_lost') sticker = 'Lost';
-              else if (r.email_intent === 'spam_noise') sticker = 'Spam';
-              else if (r.email_intent === 'date_reminder') sticker = 'Date Reminder';
-              else sticker = 'ITB';
-            }
-
-            const rawAssigned =
-              r.assigned_estimator_name ||
-              r.raw_payload?.assigned_estimator_name ||
-              null;
-
-            const assignedName =
-              rawAssigned && rawAssigned !== 'Not Bidding' && rawAssigned !== 'No Bid'
-                ? rawAssigned
-                : null;
-
-            const rawAtts = Array.isArray(r.attachments)
-              ? r.attachments
-              : Array.isArray(r.raw_payload?.attachments)
-              ? r.raw_payload.attachments
-              : [];
-
-            const gk = getGroupKey(r);
-            const totalInGroup = gk ? groupCounts[gk] || 1 : 1;
-            const groupContractorBids = gk ? contractorBidsByGroup[gk] || [] : [];
-            const contractStatusResolved =
-              groupContractorBids.some((cb: any) => cb.estimatorStatus === 'won')
-                ? 'won'
-                : groupContractorBids.length > 0 && groupContractorBids.every((cb: any) => cb.estimatorStatus === 'lost')
-                  ? 'lost'
-                  : r.contract?.status && ['won', 'lost', 'bid_submitted', 'in_progress', 'quoted'].includes(r.contract.status)
-                    ? r.contract.status
-                    : r.estimator_status || 'assigned';
-
-            return {
-              id: r.id,
-              contractId: r.contract_id || r.contract?.id || null,
-              contractNumber:
-                r.contract?.contract_number ||
-                (r.bid_number ? String(r.bid_number).replace(/-\d+$/, '') : null),
-              bidNumber: r.bid_number || null,
-              contractorBids: groupContractorBids,
-              projectName:
-                r.contract?.project_name ||
-                r.project_name ||
-                r.ai_analysis?.projectName ||
-                r.email_subject ||
-                'Untitled Project',
-              clientCompany: r.client_company || r.ai_analysis?.clientCompany || 'Direct Client',
-              clientName: r.client_name || null,
-              clientPhone: r.client_phone || null,
-              addressStreet: r.project_address_street || null,
-              addressCity: r.project_address_city || null,
-              addressState: r.project_address_state || null,
-              addressZip: r.project_address_zip || null,
-              estimatorNotes: r.raw_payload?.estimator_notes || null,
-              projectAddress:
-                [
-                  r.project_address_street || r.contract?.project_address_street,
-                  r.project_address_city || r.contract?.project_address_city,
-                  r.project_address_state || r.contract?.project_address_state,
-                  r.project_address_zip || r.contract?.project_address_zip,
-                ]
-                  .filter(Boolean)
-                  .join(', ') || null,
-              jobCode: r.job_code,
-              assignedEstimator: assignedName || r.contract?.assigned_estimator_name || null,
-              estimatorStatus: contractStatusResolved,
-              bidDueDate: r.contract?.bid_due_date || r.bid_due_date,
-              bidDueTime: r.contract?.bid_due_time || r.bid_due_time || r.raw_payload?.bid_due_time || null,
-              googleDriveFolderUrl: r.google_drive_folder_url || null,
-              scopeSummary: r.scope_summary || r.ai_analysis?.scopeSummary || null,
-              receivedAt: new Date(r.email_received_at || r.created_at).toLocaleDateString([], {
-                month: 'short',
-                day: 'numeric',
-                year: 'numeric',
-              }),
-              subject: r.email_subject || 'Untitled Email',
-              senderEmail: r.sender_email || '',
-              senderName: r.sender_name || r.sender_email?.split('@')[0] || 'Unknown Sender',
-              attachmentsCount: rawAtts.length,
-              duplicateCount: Math.max(0, totalInGroup - 1),
-              quoteSummary: (() => {
-                const list =
-                  (r.contract_id ? cartsByContractId[r.contract_id] : null) ||
-                  (gk ? cartsByGroupId[gk] : null) ||
-                  cartsByBidId[r.id] ||
-                  [];
-                const validCarts = list.filter((c: any) => Array.isArray(c.items) && c.items.length > 0);
-                if (validCarts.length === 0) return null;
-                const c = validCarts[0];
-                const subtotal = c.items.reduce(
-                  (s: number, it: any) => s + (Number(it.unitCost) || 0) * (Number(it.quantity) || 0),
-                  0
-                );
-                const mult = 1 + (Number(c.markup_percent ?? 0) || 0) / 100;
-                return {
-                  status: c.status,
-                  itemCount: c.items.length,
-                  quoteTotal: subtotal * mult,
-                  scopeCount: validCarts.length,
-                };
-              })(),
-              sticker: sticker as any,
-              isForwarded: Boolean(r.is_forwarded),
-              forwardedBy: r.forwarded_by,
-              originalSenderName: r.original_sender_name,
-              originalSenderEmail: r.original_sender_email,
-            };
-          });
-
-        setBids((prev) => {
-          if (!opts?.append) return mapped;
-          const seen = new Set(prev.map((p) => p.id));
-          return [...prev, ...mapped.filter((m) => !seen.has(m.id))];
-        });
-        setLoadedRawCount((prev) =>
-          opts?.append ? prev + data.bidRequests.length : data.bidRequests.length
-        );
-        setHasMoreBids(Boolean(data.hasMore));
-        setTotalAvailableBids(Number(data.totalCount || mapped.length));
+        setBids(mapped);
+        setLoadedRawCount(mapped.length);
+        setHasMoreBids(false);
+        setTotalAvailableBids(mapped.length);
         setHasLoadedOnce(true);
       }
     } catch (err) {

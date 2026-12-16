@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
       ctx.profile.roles.includes('admin') ||
       ctx.profile.roles.includes('calendar_manager');
     if (!canSeeAllBids) {
-      query = query.eq('assigned_estimator_name', ctx.profile.full_name || '__UNMATCHED__');
+      query = query.ilike('assigned_estimator_name', ctx.profile.full_name || '__UNMATCHED__');
     } else if (estimator && estimator !== 'ALL') {
       if (estimator === 'UNASSIGNED') {
         query = query.is('assigned_estimator_name', null);
@@ -109,7 +109,7 @@ export async function GET(request: NextRequest) {
             .limit(1000),
           supabase
             .from('job_quote_carts')
-            .select('id, contract_id, bid_request_id, title, status, items, updated_at')
+            .select('id, contract_id, bid_request_id, title, status, markup_percent, items, updated_at')
             .in('contract_id', chunk)
             .order('updated_at', { ascending: false })
             .limit(500),
@@ -155,8 +155,16 @@ export async function GET(request: NextRequest) {
     }
 
     const cartByContract = new Map<string, any>();
+    const cartCountByContract = new Map<string, number>();
     for (const c of carts || []) {
-      if (c.contract_id && !cartByContract.has(c.contract_id)) {
+      if (!c.contract_id) continue;
+      if (Array.isArray(c.items) && c.items.length > 0) {
+        cartCountByContract.set(
+          c.contract_id,
+          (cartCountByContract.get(c.contract_id) || 0) + 1
+        );
+      }
+      if (!cartByContract.has(c.contract_id)) {
         cartByContract.set(c.contract_id, c);
       }
     }
@@ -206,9 +214,25 @@ export async function GET(request: NextRequest) {
       const effectiveBidDueTime = earliestDueTime || c.bid_due_time || null;
 
       const cart = cartByContract.get(c.id) || null;
+      const repBid = contractorBids[0] || allLinked[0] || null;
+      const cartItems = Array.isArray(cart?.items) ? cart.items : [];
+      const cartSubtotal = cartItems.reduce(
+        (s: number, it: any) => s + (Number(it.unitCost) || 0) * (Number(it.quantity) || 0),
+        0
+      );
+      const cartMult = 1 + (Number(cart?.markup_percent ?? 0) || 0) / 100;
+
       return {
         ...c,
         hasApprovedOrManualBid,
+        representativeBidId: repBid?.id || null,
+        representativeBidNumber: repBid?.bid_number || null,
+        representativeSubject: repBid?.email_subject || c.project_name || 'Untitled Project',
+        representativeSenderEmail: repBid?.sender_email || '',
+        representativeSenderName: repBid?.sender_name || null,
+        representativeClientName: repBid?.client_name || null,
+        representativeClientPhone: repBid?.client_phone || null,
+        representativeReceivedAt: repBid?.email_received_at || c.created_at,
         bid_due_date: effectiveBidDueDate,
         bid_due_time: effectiveBidDueTime,
         allGcs,
@@ -241,14 +265,17 @@ export async function GET(request: NextRequest) {
         updatesCount,
         totalEmailsCount: allLinked.length,
         attachmentsCount: attCount,
-        quoteCart: cart
-          ? {
-              id: cart.id,
-              title: cart.title,
-              status: cart.status,
-              itemCount: Array.isArray(cart.items) ? cart.items.length : 0,
-            }
-          : null,
+        quoteCart:
+          cart && cartItems.length > 0
+            ? {
+                id: cart.id,
+                title: cart.title,
+                status: cart.status,
+                itemCount: cartItems.length,
+                quoteTotal: cartSubtotal * cartMult,
+                scopeCount: cartCountByContract.get(c.id) || 1,
+              }
+            : null,
       };
     });
 
