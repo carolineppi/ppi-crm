@@ -164,11 +164,26 @@ export async function GET(request: NextRequest) {
     const canSeeAllBids =
       ctx.profile.roles.includes('admin') ||
       ctx.profile.roles.includes('calendar_manager');
-    if (!canSeeAllBids) {
-      query = query.eq(
-        'raw_payload->>assigned_estimator_name',
-        ctx.profile.full_name || '__UNMATCHED__'
-      );
+    const targetEstimatorName = !canSeeAllBids
+      ? (ctx.profile.full_name || '__UNMATCHED__').trim()
+      : scope === 'estimator' && estimatorFilter && estimatorFilter !== 'ALL'
+        ? estimatorFilter.trim()
+        : null;
+
+    if (targetEstimatorName) {
+      const { data: estContracts } = await supabase
+        .from('contracts')
+        .select('id')
+        .ilike('assigned_estimator_name', targetEstimatorName)
+        .limit(500);
+      const estContractIds = (estContracts || []).map((c: any) => c.id).filter(Boolean);
+      if (estContractIds.length > 0) {
+        query = query.or(
+          `raw_payload->>assigned_estimator_name.ilike.${targetEstimatorName},contract_id.in.(${estContractIds.join(',')})`
+        );
+      } else {
+        query = query.ilike('raw_payload->>assigned_estimator_name', targetEstimatorName);
+      }
     }
 
     if (scope === 'calendar' && !q) {
@@ -209,14 +224,10 @@ export async function GET(request: NextRequest) {
       cutoffDate.setDate(cutoffDate.getDate() - 7);
       const cutoffIso = cutoffDate.toISOString();
 
-      if (canSeeAllBids) {
-        if (estimatorFilter && estimatorFilter !== 'ALL') {
-          query = query.eq('raw_payload->>assigned_estimator_name', estimatorFilter);
-        } else {
-          query = query.or(
-            'estimator_status.in.(in_progress,quoted,bid_submitted,won,lost),raw_payload->>assigned_estimator_name.not.is.null'
-          );
-        }
+      if (canSeeAllBids && (!estimatorFilter || estimatorFilter === 'ALL')) {
+        query = query.or(
+          'estimator_status.in.(in_progress,quoted,bid_submitted,won,lost),raw_payload->>assigned_estimator_name.not.is.null'
+        );
       }
 
       // Only show future jobs or jobs overdue within 1 week; exclude no-bid / declined & discarded duplicates

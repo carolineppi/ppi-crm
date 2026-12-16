@@ -179,7 +179,7 @@ export default function EstimatorWorkspacePage() {
       const params = new URLSearchParams({
         summary: '1',
         scope: 'estimator',
-        limit: '250',
+        limit: !targetEstimator || targetEstimator === 'ALL' ? '1000' : '250',
         offset: String(opts?.offset ?? 0),
       });
       if (targetEstimator && targetEstimator !== 'ALL' && targetEstimator !== '__UNMATCHED__') {
@@ -352,7 +352,10 @@ export default function EstimatorWorkspacePage() {
             if (r.estimator_status && activeStatuses.has(r.estimator_status)) {
               return true;
             }
-            const rawAssigned = r.assigned_estimator_name || r.raw_payload?.assigned_estimator_name;
+            const rawAssigned =
+              r.assigned_estimator_name ||
+              r.raw_payload?.assigned_estimator_name ||
+              r.contract?.assigned_estimator_name;
             const hasEstimator = Boolean(
               rawAssigned &&
               rawAssigned !== 'Not Bidding' &&
@@ -588,7 +591,10 @@ export default function EstimatorWorkspacePage() {
   const estimatorCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     estimatorsList.forEach((est) => {
-      counts[est] = bids.filter((b) => b.assignedEstimator === est).length;
+      const estLower = est.trim().toLowerCase();
+      counts[est] = bids.filter(
+        (b) => (b.assignedEstimator || '').trim().toLowerCase() === estLower
+      ).length;
     });
     counts['ALL'] = bids.filter((b) => Boolean(b.assignedEstimator)).length;
     return counts;
@@ -597,7 +603,10 @@ export default function EstimatorWorkspacePage() {
   // Filter bids by active estimator
   const estimatorBids = bids.filter((b) => {
     if (selectedEstimator === 'ALL') return Boolean(b.assignedEstimator);
-    return b.assignedEstimator === selectedEstimator;
+    return (
+      (b.assignedEstimator || '').trim().toLowerCase() ===
+      selectedEstimator.trim().toLowerCase()
+    );
   });
 
   // Calculate metrics
