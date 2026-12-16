@@ -518,9 +518,21 @@ export default function JobPurchaseOrdersPage() {
               Click <strong>Load All Scope Items</strong> or <strong>Add Item</strong> to build this Purchase Order.
             </div>
           ) : (
-            <div className="divide-y divide-slate-200">
+            <div className="divide-y divide-slate-200 overflow-x-auto">
+              <div className="px-2 py-1.5 bg-slate-100 text-[10px] font-bold uppercase tracking-wider text-slate-500 hidden md:grid md:grid-cols-[56px_140px_120px_1fr_96px_96px_32px] gap-2 items-center">
+                <span className="text-center">Qty</span>
+                <span>Brand</span>
+                <span>SKU</span>
+                <span>Description</span>
+                <span className="text-right">Est. Unit</span>
+                <span className="text-right">Actual $</span>
+                <span />
+              </div>
               {items.map((it, idx) => (
-                <div key={idx} className="p-2 grid grid-cols-12 gap-2 items-center">
+                <div
+                  key={idx}
+                  className="p-2 grid grid-cols-2 md:grid-cols-[56px_140px_120px_1fr_96px_96px_32px] gap-2 items-center"
+                >
                   <input
                     type="number"
                     min={1}
@@ -532,7 +544,20 @@ export default function JobPurchaseOrdersPage() {
                         )
                       )
                     }
-                    className="col-span-1 px-1.5 py-1 rounded border border-slate-300 text-center font-bold"
+                    className="px-1.5 py-1 rounded border border-slate-300 text-center font-bold"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Brand"
+                    value={it.manufacturer || ''}
+                    onChange={(e) =>
+                      setItems((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, manufacturer: e.target.value } : row
+                        )
+                      )
+                    }
+                    className="px-2 py-1 rounded border border-slate-300 font-medium text-slate-800"
                   />
                   <input
                     type="text"
@@ -543,7 +568,7 @@ export default function JobPurchaseOrdersPage() {
                         prev.map((row, i) => (i === idx ? { ...row, sku: e.target.value } : row))
                       )
                     }
-                    className="col-span-2 px-2 py-1 rounded border border-slate-300 font-mono"
+                    className="px-2 py-1 rounded border border-slate-300 font-mono"
                   />
                   <input
                     type="text"
@@ -554,10 +579,10 @@ export default function JobPurchaseOrdersPage() {
                         prev.map((row, i) => (i === idx ? { ...row, description: e.target.value } : row))
                       )
                     }
-                    className="col-span-4 px-2 py-1 rounded border border-slate-300"
+                    className="col-span-2 md:col-span-1 px-2 py-1 rounded border border-slate-300"
                   />
                   <div
-                    className="col-span-2 px-2 py-1 rounded bg-slate-100 border border-slate-200 text-right text-[11px] font-mono text-slate-600"
+                    className="px-2 py-1 rounded bg-slate-100 border border-slate-200 text-right text-[11px] font-mono text-slate-600"
                     title="Unalterable Estimate Unit Price"
                   >
                     {it.estimatedUnitCost !== null && it.estimatedUnitCost !== undefined
@@ -577,12 +602,12 @@ export default function JobPurchaseOrdersPage() {
                         )
                       )
                     }
-                    className="col-span-2 px-2 py-1 rounded border border-slate-300 text-right font-semibold"
+                    className="px-2 py-1 rounded border border-slate-300 text-right font-semibold"
                   />
                   <button
                     type="button"
                     onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
-                    className="col-span-1 flex justify-center text-slate-400 hover:text-rose-600"
+                    className="flex justify-center text-slate-400 hover:text-rose-600"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -722,7 +747,13 @@ export default function JobPurchaseOrdersPage() {
                       {poItems.map((it: any, i: number) => (
                         <div key={i} className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
                           <span>
-                            <strong>{it.quantity}x</strong> {it.sku ? `[${it.sku}] ` : ''}
+                            <strong>{it.quantity}x</strong>{' '}
+                            {it.manufacturer ? (
+                              <span className="font-semibold text-slate-700">
+                                {it.manufacturer} &middot;{' '}
+                              </span>
+                            ) : null}
+                            {it.sku ? `[${it.sku}] ` : ''}
                             {it.description}
                           </span>
                           <span className="font-semibold">
