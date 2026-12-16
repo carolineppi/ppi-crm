@@ -113,6 +113,7 @@ export default function PricingPage() {
   // Quote Cart & Job Linking
   const [showCartDrawer, setShowCartDrawer] = useState(false);
   const [cartId, setCartId] = useState<string | null>(null);
+  const [cartStorageKey, setCartStorageKey] = useState<string | null>(null);
   const [cartItems, setCartItems] = useState<QuoteCartItem[]>([]);
   const [linkedBidId, setLinkedBidId] = useState<string>('');
   const [linkedContractId, setLinkedContractId] = useState<string>('');
@@ -243,10 +244,20 @@ export default function PricingPage() {
       })
       .catch(() => {});
     if (typeof window !== 'undefined') {
+      const mePromise = fetch('/api/me')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((me) =>
+          me?.profile?.id
+            ? `ppi_active_quote_cart_v1_${me.profile.id}`
+            : 'ppi_active_quote_cart_v1_anon'
+        )
+        .catch(() => 'ppi_active_quote_cart_v1_anon');
+
       const sp = new URLSearchParams(window.location.search);
       const bidIdParam = sp.get('bidId');
       const contractIdParam = sp.get('contractId');
       if (bidIdParam || contractIdParam) {
+        mePromise.then((k) => setCartStorageKey(k));
         if (bidIdParam) setLinkedBidId(bidIdParam);
         if (contractIdParam) setLinkedContractId(contractIdParam);
         setShowCartDrawer(true);
@@ -354,37 +365,40 @@ export default function PricingPage() {
           })
           .finally(() => setCartHydrated(true));
       } else {
-        try {
-          const raw = localStorage.getItem('ppi_active_quote_cart_v1');
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed && typeof parsed === 'object') {
-              if (parsed.cartId) setCartId(parsed.cartId);
-              if (parsed.linkedBidId) setLinkedBidId(parsed.linkedBidId);
-              if (parsed.linkedContractId) setLinkedContractId(parsed.linkedContractId);
-              if (parsed.cartTitle) setCartTitle(parsed.cartTitle);
-              if (parsed.cartMarkup !== undefined) setCartMarkup(String(parsed.cartMarkup));
-              if (parsed.cartNotes !== undefined) setCartNotes(parsed.cartNotes);
-              if (Array.isArray(parsed.cartItems)) setCartItems(parsed.cartItems);
-              if (Array.isArray(parsed.cartSections) && parsed.cartSections.length > 0) {
-                setCartSections(parsed.cartSections);
-                setActiveSectionName(parsed.activeSectionName || parsed.cartSections[0].name);
+        mePromise.then((resolvedKey) => {
+          setCartStorageKey(resolvedKey);
+          try {
+            const raw = localStorage.getItem(resolvedKey);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed && typeof parsed === 'object') {
+                if (parsed.cartId) setCartId(parsed.cartId);
+                if (parsed.linkedBidId) setLinkedBidId(parsed.linkedBidId);
+                if (parsed.linkedContractId) setLinkedContractId(parsed.linkedContractId);
+                if (parsed.cartTitle) setCartTitle(parsed.cartTitle);
+                if (parsed.cartMarkup !== undefined) setCartMarkup(String(parsed.cartMarkup));
+                if (parsed.cartNotes !== undefined) setCartNotes(parsed.cartNotes);
+                if (Array.isArray(parsed.cartItems)) setCartItems(parsed.cartItems);
+                if (Array.isArray(parsed.cartSections) && parsed.cartSections.length > 0) {
+                  setCartSections(parsed.cartSections);
+                  setActiveSectionName(parsed.activeSectionName || parsed.cartSections[0].name);
+                }
               }
             }
+          } catch {
+            // ignore corrupted localStorage
           }
-        } catch {
-          // ignore corrupted localStorage
-        }
-        setCartHydrated(true);
+          setCartHydrated(true);
+        });
       }
     }
   }, [fetchBooks, fetchGroups, fetchBidsAndCarts]);
 
   useEffect(() => {
-    if (!cartHydrated || typeof window === 'undefined') return;
+    if (!cartHydrated || !cartStorageKey || typeof window === 'undefined') return;
     try {
       localStorage.setItem(
-        'ppi_active_quote_cart_v1',
+        cartStorageKey,
         JSON.stringify({
           cartId,
           linkedBidId,
@@ -400,7 +414,7 @@ export default function PricingPage() {
     } catch {
       // ignore storage quota errors
     }
-  }, [cartHydrated, cartId, linkedBidId, cartTitle, cartMarkup, cartNotes, cartItems, cartSections, activeSectionName]);
+  }, [cartHydrated, cartStorageKey, cartId, linkedBidId, linkedContractId, cartTitle, cartMarkup, cartNotes, cartItems, cartSections, activeSectionName]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -708,9 +722,9 @@ export default function PricingPage() {
     setCartMarkup('0');
     setCartNotes('');
     setBidLinkSearch('');
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && cartStorageKey) {
       try {
-        localStorage.removeItem('ppi_active_quote_cart_v1');
+        localStorage.removeItem(cartStorageKey);
       } catch {
         // ignore
       }
@@ -914,28 +928,6 @@ export default function PricingPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Link
-              href="/estimator"
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 border border-slate-700"
-            >
-              Estimator Portal
-            </Link>
-            <Link
-              href="/jobs"
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-emerald-300 border border-slate-700"
-            >
-              Jobs &amp; PM
-            </Link>
-            <button
-              type="button"
-              onClick={handleAutoTag}
-              disabled={isAutoTagging}
-              className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
-              title="Run AI-assisted granular preliminary tagging on untagged items"
-            >
-              {isAutoTagging ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-              <span>{isAutoTagging ? 'Tagging...' : `AI Auto-Tag (${untaggedCount})`}</span>
-            </button>
             <button
               type="button"
               onClick={() => {

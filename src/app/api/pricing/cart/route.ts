@@ -1,14 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 
+async function getOwnedBidAndContractIds(supabase: any, fullName: string) {
+  const name = (fullName || '').trim();
+  if (!name) return { contractIds: new Set<string>(), bidIds: new Set<string>() };
+  const [contractsRes, bidsRes] = await Promise.all([
+    supabase.from('contracts').select('id').eq('assigned_estimator_name', name),
+    supabase.from('bid_requests').select('id').eq('raw_payload->>assigned_estimator_name', name),
+  ]);
+  return {
+    contractIds: new Set<string>((contractsRes.data || []).map((c: any) => c.id)),
+    bidIds: new Set<string>((bidsRes.data || []).map((b: any) => b.id)),
+  };
+}
+
 export async function GET(request: NextRequest) {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
-  const { errorResponse } = await requireApiAuth(['admin', 'calendar_manager', 'estimator', 'pm']);
-  if (errorResponse) return errorResponse;
+  const { ctx, errorResponse } = await requireApiAuth(['admin', 'calendar_manager', 'estimator', 'pm']);
+  if (errorResponse || !ctx) return errorResponse!;
   try {
     const bidId = request.nextUrl.searchParams.get('bidId');
     const contractIdParam = request.nextUrl.searchParams.get('contractId');
     const supabase = createServerSupabaseClient();
+    const hasFullCartAccess =
+      ctx.profile.roles.includes('admin') || ctx.profile.roles.includes('calendar_manager');
+    const owned = hasFullCartAccess
+      ? null
+      : await getOwnedBidAndContractIds(supabase, ctx.profile.full_name);
 
     if (contractIdParam || bidId) {
       let resolvedContractId = contractIdParam || null;
@@ -40,6 +58,16 @@ export async function GET(request: NextRequest) {
       if (error) {
         return NextResponse.json({ error: error.message }, { status: 500 });
       }
+      if (
+        data &&
+        owned &&
+        !(
+          (data.contract_id && owned.contractIds.has(data.contract_id)) ||
+          (data.bid_request_id && owned.bidIds.has(data.bid_request_id))
+        )
+      ) {
+        return NextResponse.json({ cart: null });
+      }
       return NextResponse.json({ cart: data || null });
     }
 
@@ -47,13 +75,23 @@ export async function GET(request: NextRequest) {
       .from('job_quote_carts')
       .select('*')
       .order('updated_at', { ascending: false })
-      .limit(25);
+      .limit(hasFullCartAccess ? 25 : 100);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ carts: data || [] });
+    const scopedCarts = owned
+      ? (data || [])
+          .filter(
+            (c: any) =>
+              (c.contract_id && owned.contractIds.has(c.contract_id)) ||
+              (c.bid_request_id && owned.bidIds.has(c.bid_request_id))
+          )
+          .slice(0, 25)
+      : data || [];
+
+    return NextResponse.json({ carts: scopedCarts });
   } catch (err: any) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to load quote cart' },
@@ -64,8 +102,8 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
-  const { errorResponse } = await requireApiAuth(['admin', 'calendar_manager', 'estimator']);
-  if (errorResponse) return errorResponse;
+  const { ctx, errorResponse } = await requireApiAuth(['admin', 'calendar_manager', 'estimator']);
+  if (errorResponse || !ctx) return errorResponse!;
   try {
     const body = await request.json();
     const {
@@ -82,6 +120,8 @@ export async function POST(request: NextRequest) {
 
     const now = new Date().toISOString();
     const supabase = createServerSupabaseClient();
+    const hasFullCartAccess =
+      ctx.profile.roles.includes('admin') || ctx.profile.roles.includes('calendar_manager');
 
     let resolvedContractId: string | null = bodyContractId || null;
     if (!resolvedContractId && bidRequestId) {
@@ -91,6 +131,36 @@ export async function POST(request: NextRequest) {
         .eq('id', bidRequestId)
         .maybeSingle();
       resolvedContractId = b?.contract_id || null;
+    }
+
+    if (!hasFullCartAccess) {
+      const owned = await getOwnedBidAndContractIds(supabase, ctx.profile.full_name);
+      if (
+        (resolvedContractId && !owned.contractIds.has(resolvedContractId)) ||
+        (bidRequestId && !owned.bidIds.has(bidRequestId))
+      ) {
+        return NextResponse.json(
+          { error: 'Forbidden: you can only save quotes for your own assigned bids.' },
+          { status: 403 }
+        );
+      }
+      if (id) {
+        const { data: existingCart } = await supabase
+          .from('job_quote_carts')
+          .select('contract_id, bid_request_id')
+          .eq('id', id)
+          .maybeSingle();
+        if (
+          existingCart &&
+          ((existingCart.contract_id && !owned.contractIds.has(existingCart.contract_id)) ||
+            (existingCart.bid_request_id && !owned.bidIds.has(existingCart.bid_request_id)))
+        ) {
+          return NextResponse.json(
+            { error: 'Forbidden: you cannot overwrite another estimator quote cart.' },
+            { status: 403 }
+          );
+        }
+      }
     }
 
     const payload: Record<string, any> = {
@@ -217,8 +287,8 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
-  const { errorResponse } = await requireApiAuth(['admin', 'calendar_manager', 'estimator']);
-  if (errorResponse) return errorResponse;
+  const { ctx, errorResponse } = await requireApiAuth(['admin', 'calendar_manager', 'estimator']);
+  if (errorResponse || !ctx) return errorResponse!;
   try {
     const id = request.nextUrl.searchParams.get('id');
     if (!id) {
@@ -226,6 +296,26 @@ export async function DELETE(request: NextRequest) {
     }
 
     const supabase = createServerSupabaseClient();
+    const hasFullCartAccess =
+      ctx.profile.roles.includes('admin') || ctx.profile.roles.includes('calendar_manager');
+    if (!hasFullCartAccess) {
+      const owned = await getOwnedBidAndContractIds(supabase, ctx.profile.full_name);
+      const { data: existingCart } = await supabase
+        .from('job_quote_carts')
+        .select('contract_id, bid_request_id')
+        .eq('id', id)
+        .maybeSingle();
+      if (
+        existingCart &&
+        ((existingCart.contract_id && !owned.contractIds.has(existingCart.contract_id)) ||
+          (existingCart.bid_request_id && !owned.bidIds.has(existingCart.bid_request_id)))
+      ) {
+        return NextResponse.json(
+          { error: 'Forbidden: you cannot delete another estimator quote cart.' },
+          { status: 403 }
+        );
+      }
+    }
     const { error } = await supabase.from('job_quote_carts').delete().eq('id', id);
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });

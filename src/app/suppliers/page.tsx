@@ -137,18 +137,6 @@ export default function SuppliersPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Link href="/" className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700">
-              Calendar
-            </Link>
-            <Link href="/estimator" className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700">
-              Estimator
-            </Link>
-            <Link href="/jobs" className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700">
-              Jobs
-            </Link>
-            <Link href="/customers" className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700">
-              Customers
-            </Link>
             <button
               type="button"
               onClick={() => setShowNewModal(true)}
