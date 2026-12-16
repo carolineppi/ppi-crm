@@ -158,13 +158,15 @@ export async function GET(request: NextRequest) {
       .from('bid_requests')
       .select(selectQuery as any, { count: scope === 'review_queue' ? 'estimated' : 'exact' });
 
-    // If an Admin is using "View As Estimator", enforce the estimator's assigned scope
-    if (
-      ctx.isViewingAs &&
-      ctx.profile.roles.includes('estimator') &&
-      !ctx.profile.roles.includes('calendar_manager')
-    ) {
-      query = query.eq('raw_payload->>assigned_estimator_name', ctx.profile.full_name);
+    // Enforce per-estimator scope for anyone who is not an Admin or Calendar Manager
+    const canSeeAllBids =
+      ctx.profile.roles.includes('admin') ||
+      ctx.profile.roles.includes('calendar_manager');
+    if (!canSeeAllBids) {
+      query = query.eq(
+        'raw_payload->>assigned_estimator_name',
+        ctx.profile.full_name || '__UNMATCHED__'
+      );
     }
 
     if (scope === 'calendar' && !q) {

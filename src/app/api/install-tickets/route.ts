@@ -3,7 +3,7 @@ import { createServerSupabaseClient } from '@/lib/supabase/server';
 
 export async function GET(request: NextRequest) {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
-  const { errorResponse } = await requireApiAuth([
+  const { ctx, errorResponse } = await requireApiAuth([
     'admin',
     'install_coordinator',
     'installer',
@@ -140,6 +140,29 @@ export async function GET(request: NextRequest) {
     }
 
     let filteredTickets = allTickets;
+    const hasFullTicketAccess = ['admin', 'install_coordinator', 'warehouse'].some((r) =>
+      ctx.profile.roles.includes(r as any)
+    );
+    if (!hasFullTicketAccess) {
+      const userId = ctx.profile.id;
+      const userNameLower = (ctx.profile.full_name || '').trim().toLowerCase();
+      const isPm = ctx.profile.roles.includes('pm');
+      const isInstaller = ctx.profile.roles.includes('installer');
+      filteredTickets = filteredTickets.filter((t: any) => {
+        const assignedToInstaller =
+          (Array.isArray(t.assigned_installer_ids) &&
+            t.assigned_installer_ids.includes(userId)) ||
+          (userNameLower &&
+            typeof t.assigned_crew === 'string' &&
+            t.assigned_crew.toLowerCase().includes(userNameLower));
+        const assignedToPm =
+          isPm &&
+          userNameLower &&
+          typeof t.job?.project_manager === 'string' &&
+          t.job.project_manager.trim().toLowerCase() === userNameLower;
+        return (isInstaller && assignedToInstaller) || assignedToPm;
+      });
+    }
     if (jobId) {
       filteredTickets = filteredTickets.filter((t) => t.job_id === jobId);
     }

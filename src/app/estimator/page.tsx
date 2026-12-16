@@ -107,23 +107,36 @@ export default function EstimatorWorkspacePage() {
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [estimatorsList, setEstimatorsList] = useState<string[]>(ESTIMATORS);
+  const [canSwitchEstimator, setCanSwitchEstimator] = useState(false);
 
-  // Load saved estimator from localStorage or default to ALL
+  // Determine user role/scope from /api/me; only real Admins (not viewing-as) can switch estimators
   useEffect(() => {
-    const saved = localStorage.getItem('ppi_current_estimator');
-    if (saved) {
-      setSelectedEstimator(saved);
-    } else {
-      setSelectedEstimator('ALL');
-    }
-    fetch('/api/employees')
-      .then((r) => r.json())
-      .then((d) => {
-        if (Array.isArray(d.estimators) && d.estimators.length > 0) {
-          setEstimatorsList(d.estimators);
+    let active = true;
+    fetch('/api/me')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((me) => {
+        if (!active || !me?.profile) return;
+        const canSwitch = Boolean(me.isRealAdmin && !me.isViewingAs);
+        setCanSwitchEstimator(canSwitch);
+        if (canSwitch) {
+          const saved = localStorage.getItem('ppi_current_estimator');
+          setSelectedEstimator(saved || 'ALL');
+          fetch('/api/employees')
+            .then((r) => r.json())
+            .then((d) => {
+              if (active && Array.isArray(d.estimators) && d.estimators.length > 0) {
+                setEstimatorsList(d.estimators);
+              }
+            })
+            .catch(() => {});
+        } else {
+          setSelectedEstimator(me.profile.full_name || '__UNMATCHED__');
         }
       })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleSelectEstimator = (name: string) => {
@@ -634,46 +647,7 @@ export default function EstimatorWorkspacePage() {
           </h1>
         </div>
 
-        {/* Global Navigation Tabs to Dispatch & Calendar */}
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/"
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all flex items-center gap-1.5 border border-white/10"
-          >
-            <Inbox className="w-3.5 h-3.5" />
-            <span>Dispatch Feed</span>
-          </Link>
-
-          <Link
-            href="/?view=calendar"
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all flex items-center gap-1.5 border border-white/10"
-          >
-            <CalendarIcon className="w-3.5 h-3.5" />
-            <span>Calendar Schedule</span>
-          </Link>
-
-          <Link
-            href="/pricing"
-            className="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-bold transition-all flex items-center gap-1.5 border border-emerald-400/30"
-          >
-            <span>💰 Price Book</span>
-          </Link>
-
-          <Link
-            href="/jobs"
-            className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-bold transition-all flex items-center gap-1.5 border border-amber-400/30"
-          >
-            <Briefcase className="w-3.5 h-3.5" />
-            <span>Active Jobs</span>
-          </Link>
-
-          <Link
-            href="/pm"
-            className="px-3.5 py-2 rounded-xl bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 text-xs font-bold transition-all flex items-center gap-1.5 border border-teal-400/30"
-          >
-            <span>📋 PM Portal</span>
-          </Link>
-
           <button
             onClick={fetchBids}
             disabled={isLoading}
@@ -685,7 +659,8 @@ export default function EstimatorWorkspacePage() {
         </div>
       </div>
 
-      {/* Estimator Profile Switcher Bar */}
+      {/* Estimator Profile Switcher Bar (Admin only) */}
+      {canSwitchEstimator && (
       <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs font-bold text-slate-500 flex items-center gap-1 mr-1">
@@ -775,6 +750,7 @@ export default function EstimatorWorkspacePage() {
           Viewing: <strong className="text-slate-900">{selectedEstimator === 'ALL' ? 'All Estimators' : selectedEstimator}</strong>
         </div>
       </div>
+      )}
 
       {/* Metrics Row */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">

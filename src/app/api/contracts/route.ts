@@ -37,13 +37,12 @@ export async function GET(request: NextRequest) {
       .order('created_at', { ascending: false })
       .limit(limit);
 
-    // Enforce View-As estimator filtering
-    if (
-      ctx.isViewingAs &&
-      ctx.profile.roles.includes('estimator') &&
-      !ctx.profile.roles.includes('calendar_manager')
-    ) {
-      query = query.eq('assigned_estimator_name', ctx.profile.full_name);
+    // Enforce per-estimator scope for anyone who is not an Admin or Calendar Manager
+    const canSeeAllBids =
+      ctx.profile.roles.includes('admin') ||
+      ctx.profile.roles.includes('calendar_manager');
+    if (!canSeeAllBids) {
+      query = query.eq('assigned_estimator_name', ctx.profile.full_name || '__UNMATCHED__');
     } else if (estimator && estimator !== 'ALL') {
       if (estimator === 'UNASSIGNED') {
         query = query.is('assigned_estimator_name', null);

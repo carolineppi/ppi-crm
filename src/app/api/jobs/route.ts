@@ -5,7 +5,7 @@ import { getJobLineItemsOrderStatus } from '@/lib/jobs/lineItemOrderStatus';
 import { requireApiAuth } from '@/lib/auth/rbac';
 
 export async function GET(request: NextRequest) {
-  const { errorResponse } = await requireApiAuth([
+  const { ctx, errorResponse } = await requireApiAuth([
     'admin',
     'calendar_manager',
     'estimator',
@@ -18,6 +18,17 @@ export async function GET(request: NextRequest) {
   if (errorResponse) return errorResponse;
   try {
     const supabase = createServerSupabaseClient();
+    const userName = ctx.profile.full_name || '__UNMATCHED__';
+    const hasFullJobAccess = [
+      'admin',
+      'accounting',
+      'warehouse',
+      'install_coordinator',
+      'hr',
+      'calendar_manager',
+    ].some((r) => ctx.profile.roles.includes(r as any));
+    const isPmScoped = !hasFullJobAccess && ctx.profile.roles.includes('pm');
+    const isEstimatorScoped = !hasFullJobAccess && !isPmScoped && ctx.profile.roles.includes('estimator');
     const bidId = request.nextUrl.searchParams.get('bidId');
     const scope = request.nextUrl.searchParams.get('scope') || 'all';
     const includeHistoricalParam = request.nextUrl.searchParams.get('includeHistorical');
@@ -35,6 +46,13 @@ export async function GET(request: NextRequest) {
 
       if (error) {
         return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      if (
+        data &&
+        ((isPmScoped && data.project_manager !== userName && data.estimator_name !== userName) ||
+          (isEstimatorScoped && data.estimator_name !== userName))
+      ) {
+        return NextResponse.json({ job: null });
       }
       return NextResponse.json({ job: data });
     }
@@ -54,7 +72,11 @@ export async function GET(request: NextRequest) {
       jobsQuery = jobsQuery.eq('is_historical_import', true);
     }
 
-    if (pmFilter === 'unassigned') {
+    if (isPmScoped) {
+      jobsQuery = jobsQuery.eq('project_manager', userName);
+    } else if (isEstimatorScoped) {
+      jobsQuery = jobsQuery.eq('estimator_name', userName);
+    } else if (pmFilter === 'unassigned') {
       jobsQuery = jobsQuery.or('project_manager.is.null,project_manager.eq.');
     } else if (pmFilter === 'assigned') {
       jobsQuery = jobsQuery.not('project_manager', 'is', null).neq('project_manager', '');
