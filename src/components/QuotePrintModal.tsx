@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Printer, X, CheckCircle2 } from 'lucide-react';
 import {
   QuoteCartItem,
@@ -18,6 +18,7 @@ interface QuotePrintModalProps {
   contractorName?: string | null;
   bidNumber?: string | null;
   estimatorName?: string | null;
+  estimatorEmail?: string | null;
   markupPercent: number;
   notes?: string | null;
   items: QuoteCartItem[];
@@ -37,6 +38,7 @@ export default function QuotePrintModal({
   contractorName,
   bidNumber,
   estimatorName,
+  estimatorEmail,
   markupPercent,
   notes,
   items,
@@ -44,6 +46,46 @@ export default function QuotePrintModal({
   bidSwitchedToQuoted,
 }: QuotePrintModalProps) {
   const [showLinePrices, setShowLinePrices] = useState(false);
+  const [resolvedEmail, setResolvedEmail] = useState<string>(
+    estimatorEmail || 'harrison@partitionplus.com'
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (estimatorEmail && estimatorEmail.trim()) {
+      setResolvedEmail(estimatorEmail.trim());
+      return;
+    }
+    let active = true;
+    const targetName = (estimatorName || '').trim().toLowerCase();
+    if (targetName) {
+      fetch('/api/employees')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!active || !Array.isArray(d?.employees)) return;
+          const match = d.employees.find(
+            (e: any) => String(e.fullName || '').trim().toLowerCase() === targetName
+          );
+          if (match?.email) {
+            setResolvedEmail(String(match.email).trim());
+          }
+        })
+        .catch(() => {});
+    } else {
+      fetch('/api/me')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((me) => {
+          if (!active) return;
+          if (me?.profile?.email) {
+            setResolvedEmail(String(me.profile.email).trim());
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [isOpen, estimatorName, estimatorEmail]);
 
   if (!isOpen) return null;
 
@@ -130,7 +172,7 @@ export default function QuotePrintModal({
             <div className="text-sm text-slate-800">Fallston, MD. 21047</div>
             <div className="text-sm text-slate-800">Phone: 410-879-6200</div>
             <div className="text-sm text-slate-800">
-              E-Mail: <span className="underline">harrison@partitionplus.com</span>
+              E-Mail: <span className="underline">{resolvedEmail}</span>
             </div>
           </div>
 
