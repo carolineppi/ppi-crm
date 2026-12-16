@@ -177,12 +177,18 @@ export default function EstimatorWorkspacePage() {
         const contractorBidsByGroup: Record<string, any[]> = {};
 
         const getGroupKey = (r: any) => {
+          const rawContractNum = (r.contract?.contract_number || '').trim();
+          const rawBidNum = (r.bid_number || '').trim();
+          const strippedBidNum =
+            rawBidNum && rawBidNum.split('-').length >= 3
+              ? rawBidNum.replace(/-\d+$/, '').trim()
+              : rawBidNum;
+          const baseBid = rawContractNum || strippedBidNum;
+          if (baseBid) return `bid:${baseBid.toUpperCase()}`;
+
           if (r.contract_id) return `contract:${r.contract_id}`;
           if (r.duplicate_group_id) return `group:${r.duplicate_group_id}`;
-          const baseBid =
-            r.contract?.contract_number ||
-            (r.bid_number ? String(r.bid_number).replace(/-\d+$/, '').trim() : '');
-          if (baseBid) return `bid:${baseBid.toUpperCase()}`;
+
           const rawProj = (
             r.contract?.project_name ||
             r.project_name ||
