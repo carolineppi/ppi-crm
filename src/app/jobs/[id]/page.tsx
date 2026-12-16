@@ -183,6 +183,7 @@ export default function JobViewerPage() {
   const router = useRouter();
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [deleteBidsAndContracts, setDeleteBidsAndContracts] = useState(false);
   const [isDeletingJob, setIsDeletingJob] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -191,7 +192,8 @@ export default function JobViewerPage() {
     setIsDeletingJob(true);
     setDeleteError(null);
     try {
-      const res = await fetch(`/api/jobs/${jobId}`, { method: 'DELETE' });
+      const qs = deleteBidsAndContracts ? '?deleteBidsAndContracts=1' : '';
+      const res = await fetch(`/api/jobs/${jobId}${qs}`, { method: 'DELETE' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setDeleteError(data?.error || `Failed to delete job (HTTP ${res.status})`);
@@ -1377,6 +1379,7 @@ export default function JobViewerPage() {
             type="button"
             onClick={() => {
               setDeleteConfirmInput('');
+              setDeleteBidsAndContracts(false);
               setDeleteError(null);
               setShowDeleteModal(true);
             }}
@@ -2394,6 +2397,22 @@ export default function JobViewerPage() {
                   </p>
                 </div>
               </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deleteBidsAndContracts}
+                  onChange={(e) => setDeleteBidsAndContracts(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                />
+                <span className="text-xs text-slate-700 leading-relaxed">
+                  <strong className="block text-slate-900">
+                    Also delete all associated bids &amp; contracts
+                  </strong>
+                  By default, deleting this job deletes its POs, Change Orders, and Install Tickets.
+                  Check this box to also permanently delete the linked bid(s) and contract.
+                </span>
+              </label>
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-700">

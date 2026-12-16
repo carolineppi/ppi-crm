@@ -223,21 +223,24 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { ctx, errorResponse } = await requireApiAuth(['admin', 'pm']);
   if (errorResponse || !ctx) return errorResponse!;
   try {
     const { id } = await params;
+    const deleteBidsAndContracts =
+      request.nextUrl.searchParams.get('deleteBidsAndContracts') === '1';
     const supabase = createServerSupabaseClient();
 
+    const { data: jobRow } = await supabase
+      .from('jobs')
+      .select('project_manager, bid_request_id, contract_id')
+      .eq('id', id)
+      .maybeSingle();
+
     if (!ctx.profile.roles.includes('admin')) {
-      const { data: jobRow } = await supabase
-        .from('jobs')
-        .select('project_manager')
-        .eq('id', id)
-        .maybeSingle();
       const userName = (ctx.profile.full_name || '').trim().toLowerCase();
       const pmName = (jobRow?.project_manager || '').trim().toLowerCase();
       if (!jobRow || !userName || pmName !== userName) {
@@ -248,10 +251,61 @@ export async function DELETE(
       }
     }
 
+    if (!jobRow) {
+      return NextResponse.json({ error: 'Job not found' }, { status: 404 });
+    }
+
+    let resolvedContractId: string | null = jobRow.contract_id || null;
+    if (!resolvedContractId && jobRow.bid_request_id) {
+      const { data: bidRow } = await supabase
+        .from('bid_requests')
+        .select('contract_id')
+        .eq('id', jobRow.bid_request_id)
+        .maybeSingle();
+      resolvedContractId = bidRow?.contract_id || null;
+    }
+
+    // By default, delete all job-level operational items (POs, COs, Install Tickets, Pay Apps)
+    await Promise.all([
+      supabase.from('job_purchase_orders').delete().eq('job_id', id),
+      supabase.from('job_change_orders').delete().eq('job_id', id),
+      supabase.from('install_tickets').delete().eq('job_id', id),
+      supabase.from('job_pay_applications').delete().eq('job_id', id),
+    ]);
+
     const { error } = await supabase.from('jobs').delete().eq('id', id);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    // Optionally delete associated quote carts, bids, and contract
+    if (deleteBidsAndContracts) {
+      if (resolvedContractId && jobRow.bid_request_id) {
+        await supabase
+          .from('job_quote_carts')
+          .delete()
+          .or(`contract_id.eq.${resolvedContractId},bid_request_id.eq.${jobRow.bid_request_id}`);
+      } else if (resolvedContractId) {
+        await supabase.from('job_quote_carts').delete().eq('contract_id', resolvedContractId);
+      } else if (jobRow.bid_request_id) {
+        await supabase.from('job_quote_carts').delete().eq('bid_request_id', jobRow.bid_request_id);
+      }
+
+      if (resolvedContractId && jobRow.bid_request_id) {
+        await supabase
+          .from('bid_requests')
+          .delete()
+          .or(`contract_id.eq.${resolvedContractId},id.eq.${jobRow.bid_request_id}`);
+      } else if (resolvedContractId) {
+        await supabase.from('bid_requests').delete().eq('contract_id', resolvedContractId);
+      } else if (jobRow.bid_request_id) {
+        await supabase.from('bid_requests').delete().eq('id', jobRow.bid_request_id);
+      }
+
+      if (resolvedContractId) {
+        await supabase.from('contracts').delete().eq('id', resolvedContractId);
+      }
     }
 
     return NextResponse.json({ success: true });
