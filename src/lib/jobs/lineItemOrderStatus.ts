@@ -15,6 +15,14 @@ function norm(val: unknown): string {
 function poItemMatchesLineItem(poItem: any, li: any): boolean {
   if (!poItem || !li) return false;
 
+  if (
+    poItem.sourceChangeOrderId &&
+    li.sourceChangeOrderId &&
+    String(poItem.sourceChangeOrderId) === String(li.sourceChangeOrderId)
+  ) {
+    return true;
+  }
+
   if (poItem.sourceLineItemId && li.id && String(poItem.sourceLineItemId) === String(li.id)) {
     return true;
   }

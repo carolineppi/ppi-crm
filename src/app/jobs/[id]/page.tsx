@@ -1353,10 +1353,50 @@ export default function JobViewerPage() {
         {/* Right 2 Columns: Scope Line Items + Optional Add-Ons + PO & CO Snapshots */}
         <div className="lg:col-span-2 space-y-6">
           {(() => {
-            const lineOrderSummary = getJobLineItemsOrderStatus(lineItems, purchaseOrders);
             const indexedItems = lineItems.map((li: any, origIdx: number) => ({ li, origIdx }));
             const baseItems = indexedItems.filter(({ li }: any) => !li?.isAddon);
             const addonItems = indexedItems.filter(({ li }: any) => Boolean(li?.isAddon));
+            const activeAddonRows = addonItems
+              .filter(({ li }: any) => li?.addonStatus !== 'declined')
+              .map(({ li, origIdx }: any) => ({
+                li,
+                key: li.id || `addon-${origIdx}`,
+                badge: li.addonStatus === 'approved' ? 'ADD-ON (APPROVED)' : 'ADD-ON',
+                badgeClass:
+                  li.addonStatus === 'approved'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200',
+              }));
+            const positiveCoRows = changeOrders
+              .filter((co: any) => co?.type === 'addition' && co?.status !== 'rejected')
+              .map((co: any) => ({
+                li: {
+                  id: `co-${co.id}`,
+                  sourceChangeOrderId: co.id,
+                  manufacturer: 'Change Order',
+                  sku: co.co_number || 'CO',
+                  description: co.title || 'Change Order Addition',
+                  quantity: 1,
+                  unitPrice: Number(co.amount) || 0,
+                },
+                key: `co-${co.id}`,
+                badge: co.status === 'approved' ? 'CO (APPROVED)' : `CO (${String(co.status || 'pending').toUpperCase()})`,
+                badgeClass: 'bg-purple-50 text-purple-800 border-purple-200',
+              }));
+            const combinedScopeRows = [
+              ...baseItems.map(({ li, origIdx }: any) => ({
+                li,
+                key: li.id || `base-${origIdx}`,
+                badge: null as string | null,
+                badgeClass: '',
+              })),
+              ...activeAddonRows,
+              ...positiveCoRows,
+            ];
+            const lineOrderSummary = getJobLineItemsOrderStatus(
+              combinedScopeRows.map((r) => r.li),
+              purchaseOrders
+            );
             return (
           <>
           {/* Job Profitability & Cost-to-Complete Summary */}
@@ -1964,7 +2004,7 @@ export default function JobViewerPage() {
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="text-sm font-black text-slate-900">
-                    Job Scope Line Items ({baseItems.length})
+                    Job Scope Line Items ({combinedScopeRows.length})
                   </h2>
                   {lineOrderSummary.totalItems > 0 && (
                     <span
@@ -1981,7 +2021,7 @@ export default function JobViewerPage() {
                   )}
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Selected scope items transferred from the won bid. Items ordered on a PO are checked off below.
+                  Selected scope items, add-ons, and positive change orders. Items ordered on a PO are checked off below.
                 </p>
               </div>
               <Link
@@ -1992,7 +2032,7 @@ export default function JobViewerPage() {
               </Link>
             </div>
 
-            {baseItems.length === 0 ? (
+            {combinedScopeRows.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">
                 No line items recorded on this job yet.
               </div>
@@ -2010,12 +2050,12 @@ export default function JobViewerPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {baseItems.map(({ li, origIdx }: { li: any; origIdx: number }, displayIdx: number) => {
-                      const st = lineOrderSummary.byIndex[origIdx];
+                    {combinedScopeRows.map(({ li, key, badge, badgeClass }, displayIdx: number) => {
+                      const st = lineOrderSummary.byIndex[displayIdx];
                       const isOrdered = st?.status === 'ordered';
                       const isPartial = st?.status === 'partial';
                       return (
-                      <tr key={li.id || origIdx} className={isOrdered ? 'bg-emerald-50/40' : ''}>
+                      <tr key={key} className={isOrdered ? 'bg-emerald-50/40' : ''}>
                         <td className="py-2.5 px-4 whitespace-nowrap">
                           {isOrdered ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
@@ -2037,7 +2077,16 @@ export default function JobViewerPage() {
                         <td className={`py-2.5 px-4 font-mono text-[11px] ${isOrdered ? 'line-through text-slate-400' : ''}`}>
                           {[li.manufacturer, li.sku].filter(Boolean).join(' • ') || '—'}
                         </td>
-                        <td className={`py-2.5 px-4 ${isOrdered ? 'line-through text-slate-400' : 'text-slate-800'}`}>{li.description}</td>
+                        <td className={`py-2.5 px-4 ${isOrdered ? 'line-through text-slate-400' : 'text-slate-800'}`}>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span>{li.description}</span>
+                            {badge && (
+                              <span className={`px-1.5 py-0.5 rounded border text-[9px] font-extrabold uppercase ${badgeClass}`}>
+                                {badge}
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td className={`py-2.5 px-4 text-right font-semibold ${isOrdered ? 'text-slate-400' : ''}`}>
                           {li.unitPrice !== undefined && li.unitPrice !== null
                             ? `$${Number(li.unitPrice).toLocaleString('en-US', {

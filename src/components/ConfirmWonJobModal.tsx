@@ -336,7 +336,7 @@ export default function ConfirmWonJobModal({
   useEffect(() => {
     if (!isOpen || !bid) return;
     setErrorMsg(null);
-    setJobNumber(bid.bidNumber || `JOB-${bid.id.slice(0, 6).toUpperCase()}`);
+    setJobNumber('');
     setProjectName(bid.projectName || '');
     setClientCompany(bid.clientCompany || '');
 
@@ -731,12 +731,13 @@ export default function ConfirmWonJobModal({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                Job Number
+                Job Number (Auto-generated YY-####AA if blank)
               </label>
               <input
                 type="text"
                 value={jobNumber}
                 onChange={(e) => setJobNumber(e.target.value)}
+                placeholder="Auto-generated (e.g. 26-7178DG)"
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono font-bold"
               />
             </div>

@@ -34,6 +34,53 @@ export interface JobOverrides {
   lineItems?: any[];
 }
 
+export function getPmInitials(pmName?: string | null): string {
+  const cleaned = String(pmName || '').trim();
+  if (!cleaned) return 'XX';
+  const words = cleaned
+    .split(/\s+/)
+    .map((w) => w.replace(/[^a-zA-Z]/g, ''))
+    .filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase();
+  }
+  if (words.length === 1 && words[0].length >= 2) {
+    return words[0].slice(0, 2).toUpperCase();
+  }
+  if (words.length === 1) {
+    return `${words[0][0]}X`.toUpperCase();
+  }
+  return 'XX';
+}
+
+export async function allocateNextJobNumber(
+  supabase: SupabaseClient,
+  pmName?: string | null
+): Promise<string> {
+  const yy = String(new Date().getFullYear()).slice(-2);
+  const initials = getPmInitials(pmName);
+  const { data } = await supabase
+    .from('jobs')
+    .select('job_number')
+    .ilike('job_number', `${yy}-%`)
+    .limit(5000);
+
+  let maxSeq = 0;
+  for (const row of data || []) {
+    const num = String((row as any)?.job_number || '').trim();
+    const match = num.match(/^\d{2}-(\d{4})[A-Z]{2}$/i);
+    if (match && match[1]) {
+      const parsed = parseInt(match[1], 10);
+      if (Number.isFinite(parsed) && parsed > maxSeq) {
+        maxSeq = parsed;
+      }
+    }
+  }
+
+  const nextSeq = String(maxSeq + 1).padStart(4, '0');
+  return `${yy}-${nextSeq}${initials}`;
+}
+
 export async function createOrSyncJobFromBid(
   supabase: SupabaseClient,
   bid: any,
@@ -110,16 +157,29 @@ export async function createOrSyncJobFromBid(
     }
   }
 
+  const requestedJobNum = String(overrides.jobNumber || '').trim();
+  const isLegacyBidPrefix = /^(BID|CON|JOB)-/i.test(requestedJobNum);
+  const effectiveOverrideJobNum =
+    requestedJobNum && !isLegacyBidPrefix ? requestedJobNum : null;
+
+  let resolvedJobNumber =
+    effectiveOverrideJobNum ??
+    existingJob?.job_number ??
+    null;
+
+  if (!resolvedJobNumber) {
+    const targetPm =
+      overrides.projectManager !== undefined
+        ? overrides.projectManager
+        : existingJob?.project_manager ?? null;
+    resolvedJobNumber = await allocateNextJobNumber(supabase, targetPm);
+  }
+
   const payload = {
     bid_request_id: bid.id,
     contract_id: existingJob?.contract_id ?? bid.contract_id ?? null,
     customer_id: resolvedCustomerId,
-    job_number:
-      overrides.jobNumber ??
-      existingJob?.job_number ??
-      bid.job_code ??
-      bid.bid_number ??
-      `JOB-${String(bid.id).slice(0, 6).toUpperCase()}`,
+    job_number: resolvedJobNumber,
     project_name:
       overrides.projectName ??
       existingJob?.project_name ??
