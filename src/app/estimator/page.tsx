@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Clock,
   AlertCircle,
+  AlertTriangle,
   FileText,
   Paperclip,
   Building,
@@ -108,19 +109,33 @@ export default function EstimatorWorkspacePage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [estimatorsList, setEstimatorsList] = useState<string[]>(ESTIMATORS);
   const [canSwitchEstimator, setCanSwitchEstimator] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Determine user role/scope from /api/me; only real Admins (not viewing-as) can switch estimators
   useEffect(() => {
     let active = true;
     fetch('/api/me')
-      .then((r) => (r.ok ? r.json() : null))
+      .then(async (r) => {
+        if (!r.ok) {
+          throw new Error(`Unable to verify user session (HTTP ${r.status})`);
+        }
+        return r.json();
+      })
       .then((me) => {
-        if (!active || !me?.profile) return;
+        if (!active) return;
+        if (!me?.profile) {
+          setLoadError('Unable to load user profile. Please refresh or sign in again.');
+          setIsLoading(false);
+          return;
+        }
         const canSwitch = Boolean(me.isRealAdmin && !me.isViewingAs);
         setCanSwitchEstimator(canSwitch);
+        const resolvedEstimator = canSwitch
+          ? localStorage.getItem('ppi_current_estimator') || 'ALL'
+          : me.profile.full_name || '__UNMATCHED__';
+        setSelectedEstimator(resolvedEstimator);
+        fetchBids(resolvedEstimator);
         if (canSwitch) {
-          const saved = localStorage.getItem('ppi_current_estimator');
-          setSelectedEstimator(saved || 'ALL');
           fetch('/api/employees')
             .then((r) => r.json())
             .then((d) => {
@@ -129,35 +144,47 @@ export default function EstimatorWorkspacePage() {
               }
             })
             .catch(() => {});
-        } else {
-          setSelectedEstimator(me.profile.full_name || '__UNMATCHED__');
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!active) return;
+        setLoadError(err instanceof Error ? err.message : 'Failed to load user session.');
+        setIsLoading(false);
+      });
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleSelectEstimator = (name: string) => {
     setSelectedEstimator(name);
     localStorage.setItem('ppi_current_estimator', name);
+    fetchBids(name);
   };
 
   const fetchBids = async (
-    _estimatorOverride?: string | unknown,
+    estimatorOverride?: string | unknown,
     opts?: { q?: string; offset?: number; append?: boolean }
   ) => {
     const append = Boolean(opts?.append);
     if (append) setIsLoadingMore(true);
-    else setIsLoading(true);
+    else {
+      setIsLoading(true);
+      setLoadError(null);
+    }
     try {
+      const targetEstimator =
+        typeof estimatorOverride === 'string' ? estimatorOverride : selectedEstimator;
       const params = new URLSearchParams({
         summary: '1',
         scope: 'estimator',
-        limit: '1000',
+        limit: '250',
         offset: String(opts?.offset ?? 0),
       });
+      if (targetEstimator && targetEstimator !== 'ALL' && targetEstimator !== '__UNMATCHED__') {
+        params.set('estimator', targetEstimator);
+      }
       const qVal = (opts?.q ?? searchQuery).trim();
       if (qVal) {
         params.set('q', qVal);
@@ -166,7 +193,13 @@ export default function EstimatorWorkspacePage() {
         fetch(`/api/bid-requests?${params.toString()}`),
         fetch('/api/pricing/cart'),
       ]);
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.error || !Array.isArray(data.bidRequests)) {
+        const msg =
+          data?.error || `Failed to load bids (HTTP ${res.status}). Please click Retry.`;
+        setLoadError(msg);
+        return;
+      }
       const cartsData = await cartsRes.json().catch(() => ({ carts: [] }));
       const cartsByBidId: Record<string, any[]> = {};
       const cartsByContractId: Record<string, any[]> = {};
@@ -486,19 +519,16 @@ export default function EstimatorWorkspacePage() {
       }
     } catch (err) {
       console.error('Failed to load bids for estimator:', err);
+      setLoadError(
+        err instanceof Error ? err.message : 'Failed to load bids due to a network or server error.'
+      );
     } finally {
       setIsLoading(false);
       setIsLoadingMore(false);
     }
   };
 
-  useEffect(() => {
-    const saved = localStorage.getItem('ppi_current_estimator');
-    const initialEst = saved || 'ALL';
-    fetchBids(initialEst);
-  }, []);
-
-  // Debounced server-side search across all 3,000+ assigned bids
+  // Debounced server-side search across all assigned bids
   useEffect(() => {
     if (!hasLoadedOnce) return;
     const timer = setTimeout(() => {
@@ -847,12 +877,47 @@ export default function EstimatorWorkspacePage() {
         </div>
       </div>
 
+      {/* Error Banner */}
+      {loadError && !isLoading && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-300 text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-bold text-rose-900">Failed to load assigned bids</p>
+              <p className="text-xs text-rose-700 mt-0.5">{loadError}</p>
+            </div>
+          </div>
+          <button
+            onClick={() => fetchBids(selectedEstimator)}
+            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors shrink-0 self-start sm:self-center"
+          >
+            Retry Loading
+          </button>
+        </div>
+      )}
+
       {/* Main Jobs Feed */}
       {filteredBids.length === 0 ? (
         isLoading ? (
           <div className="p-16 flex flex-col items-center justify-center gap-3 bg-white rounded-2xl border border-slate-200 shadow-sm text-slate-500 text-sm">
             <div className="w-8 h-8 border-4 border-slate-200 border-t-blue-600 rounded-full animate-spin" />
             <span className="font-semibold">Loading...</span>
+          </div>
+        ) : loadError ? (
+          <div className="p-12 text-center bg-white rounded-2xl border border-rose-200 shadow-sm space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Loading failed</h3>
+              <p className="text-xs text-rose-700 max-w-md mx-auto mt-1">{loadError}</p>
+            </div>
+            <button
+              onClick={() => fetchBids(selectedEstimator)}
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors"
+            >
+              Retry
+            </button>
           </div>
         ) : (
           <div className="p-16 text-center bg-white rounded-2xl border border-slate-200 shadow-sm space-y-4">

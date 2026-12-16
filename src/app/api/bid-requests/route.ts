@@ -26,8 +26,8 @@ export async function GET(request: NextRequest) {
     const limit = Math.min(maxLimit, Math.max(20, Number(sp.get('limit')) || 50));
     const offset = Math.max(0, Number(sp.get('offset')) || 0);
 
-    // Use user-scoped SSR client so Postgres RLS automatically scopes estimators to their assigned bids
-    const supabase = ctx.ssr;
+    // Enforce auth via requireApiAuth above, then use service client to avoid per-row RLS overhead
+    const supabase = createServerSupabaseClient();
 
     const useLightReviewSelect = scope === 'review_queue' && isSummary;
 
@@ -156,7 +156,9 @@ export async function GET(request: NextRequest) {
 
     let query = supabase
       .from('bid_requests')
-      .select(selectQuery as any, { count: scope === 'review_queue' ? 'estimated' : 'exact' });
+      .select(selectQuery as any, {
+        count: scope === 'review_queue' || scope === 'estimator' ? 'estimated' : 'exact',
+      });
 
     // Enforce per-estimator scope for anyone who is not an Admin or Calendar Manager
     const canSeeAllBids =
@@ -207,34 +209,14 @@ export async function GET(request: NextRequest) {
       cutoffDate.setDate(cutoffDate.getDate() - 7);
       const cutoffIso = cutoffDate.toISOString();
 
-      // Automatically assign No-Bid to active jobs overdue by more than 1 week so they drop off the queue
-      if (offset === 0 && !q) {
-        await Promise.all([
-          supabase
-            .from('bid_requests')
-            .update({
-              estimator_status: 'no_bid',
-              triage_status: 'archived',
-            })
-            .lt('bid_due_date', cutoffIso)
-            .in('estimator_status', ['unassigned', 'assigned', 'in_progress', 'quoted']),
-          supabase
-            .from('contracts')
-            .update({
-              status: 'no_bid',
-              updated_at: new Date().toISOString(),
-            })
-            .lt('bid_due_date', cutoffIso)
-            .in('status', ['active', 'in_progress', 'quoted']),
-        ]);
-      }
-
-      if (estimatorFilter && estimatorFilter !== 'ALL') {
-        query = query.eq('raw_payload->>assigned_estimator_name', estimatorFilter);
-      } else {
-        query = query.or(
-          'estimator_status.in.(in_progress,quoted,bid_submitted,won,lost),raw_payload->>assigned_estimator_name.not.is.null'
-        );
+      if (canSeeAllBids) {
+        if (estimatorFilter && estimatorFilter !== 'ALL') {
+          query = query.eq('raw_payload->>assigned_estimator_name', estimatorFilter);
+        } else {
+          query = query.or(
+            'estimator_status.in.(in_progress,quoted,bid_submitted,won,lost),raw_payload->>assigned_estimator_name.not.is.null'
+          );
+        }
       }
 
       // Only show future jobs or jobs overdue within 1 week; exclude no-bid / declined & discarded duplicates
@@ -255,7 +237,7 @@ export async function GET(request: NextRequest) {
       scope === 'estimator'
         ? 'bid_due_date'
         : 'created_at';
-    const fetchSpan = scope === 'review_queue' ? limit + 1 : limit;
+    const fetchSpan = scope === 'review_queue' || scope === 'estimator' ? limit + 1 : limit;
     const { data, count, error } = await query
       .order(orderColumn, { ascending: scope === 'estimator', nullsFirst: false })
       .range(offset, offset + fetchSpan - 1);
@@ -266,8 +248,10 @@ export async function GET(request: NextRequest) {
     }
 
     const rawData = data || [];
-    const hasMoreRows = scope === 'review_queue' ? rawData.length > limit : false;
-    const slicedData = scope === 'review_queue' ? rawData.slice(0, limit) : rawData;
+    const hasMoreRows =
+      scope === 'review_queue' || scope === 'estimator' ? rawData.length > limit : false;
+    const slicedData =
+      scope === 'review_queue' || scope === 'estimator' ? rawData.slice(0, limit) : rawData;
 
     const rows = slicedData.map((r: any) => {
       if (!Array.isArray(r.attachments)) return r;
@@ -336,7 +320,10 @@ export async function GET(request: NextRequest) {
       totalCount,
       queueCount,
       approvedCount,
-      hasMore: scope === 'review_queue' ? hasMoreRows : offset + rows.length < totalCount,
+      hasMore:
+        scope === 'review_queue' || scope === 'estimator'
+          ? hasMoreRows
+          : offset + rows.length < totalCount,
       limit,
       offset,
     });
