@@ -150,13 +150,24 @@ export default function BidCalendarContractsPage() {
   const [showManualBidModal, setShowManualBidModal] = useState(false);
   const [modalContract, setModalContract] = useState<ContractRecord | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastUndo, setToastUndo] = useState<{ label: string; onUndo: () => void } | null>(null);
+  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3500);
-  }, []);
+  const showToast = useCallback(
+    (msg: string, undoAction?: { label: string; onUndo: () => void }) => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToastMessage(msg);
+      setToastUndo(undoAction || null);
+      toastTimerRef.current = setTimeout(
+        () => {
+          setToastMessage(null);
+          setToastUndo(null);
+        },
+        undoAction ? 6000 : 3500
+      );
+    },
+    []
+  );
 
   const todayYmd = useMemo(() => {
     const t = new Date();
@@ -220,8 +231,11 @@ export default function BidCalendarContractsPage() {
   const handleAssignContract = async (
     contractId: string,
     estimator: string,
-    dueDateOverride?: string | null
+    dueDateOverride?: string | null,
+    skipUndo?: boolean
   ) => {
+    const prevContract = contracts.find((c) => c.id === contractId);
+    const prevEstimator = prevContract?.assigned_estimator_name || '';
     const cleanEstimator = estimator.trim();
     const isNoBid = cleanEstimator === 'Not Bidding' || cleanEstimator === 'No Bid';
     const nextStatus = isNoBid ? 'no_bid' : cleanEstimator ? 'assigned' : 'open';
@@ -275,9 +289,25 @@ export default function BidCalendarContractsPage() {
       }
 
       if (isNoBid) {
-        showToast('Marked contract as No Bid');
+        showToast(
+          'Marked contract as No Bid',
+          !skipUndo
+            ? {
+                label: 'Undo',
+                onUndo: () => handleAssignContract(contractId, prevEstimator, undefined, true),
+              }
+            : undefined
+        );
       } else if (cleanEstimator) {
-        showToast(`✔ Assigned to ${cleanEstimator}`);
+        showToast(
+          `✔ Assigned to ${cleanEstimator}`,
+          !skipUndo
+            ? {
+                label: 'Undo',
+                onUndo: () => handleAssignContract(contractId, prevEstimator, undefined, true),
+              }
+            : undefined
+        );
       } else {
         showToast('✔ Estimator cleared');
       }
@@ -667,9 +697,26 @@ export default function BidCalendarContractsPage() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-lg text-xs font-bold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          <span>{toastMessage}</span>
+        <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-lg text-xs font-bold flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+          {toastUndo && (
+            <button
+              type="button"
+              onClick={() => {
+                const action = toastUndo.onUndo;
+                if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+                setToastMessage(null);
+                setToastUndo(null);
+                action();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold transition-colors"
+            >
+              {toastUndo.label}
+            </button>
+          )}
         </div>
       )}
 

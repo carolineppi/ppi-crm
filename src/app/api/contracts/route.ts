@@ -88,35 +88,61 @@ export async function GET(request: NextRequest) {
 
     const contractIds = rows.map((c: any) => c.id);
 
-    // Fetch all linked bid_requests & quote carts in chunks so PostgREST's 1000-row cap never drops later contracts
-    const CHUNK_SIZE = 40;
+    // Fetch all linked bid_requests & quote carts in parallel chunks (without heavy raw_payload/attachments blobs)
+    const CHUNK_SIZE = 150;
+    const chunks: string[][] = [];
+    for (let i = 0; i < contractIds.length; i += CHUNK_SIZE) {
+      chunks.push(contractIds.slice(i, i + CHUNK_SIZE));
+    }
+
+    const chunkResults = await Promise.all(
+      chunks.map((chunk) =>
+        Promise.all([
+          supabase
+            .from('bid_requests')
+            .select(
+              'id, contract_id, bid_number, matched_bid_id, matched_bid_number, client_company, client_name, client_phone, sender_name, sender_email, original_sender_name, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, created_at, bid_due_date, revised_due_date, is_due_date_revised, estimator_status, triage_status, is_flagged_duplicate, google_drive_folder_url, scope_summary, intent_explanation, calendar_confirmed_at:raw_payload->>calendar_confirmed_at, source:raw_payload->>source, bid_due_time:raw_payload->>bid_due_time, platform:raw_payload->>platform, portal_url:raw_payload->>portal_url, download_url:raw_payload->>download_url, access_key:raw_payload->>access_key, estimator_notes:raw_payload->>estimator_notes, is_labeled:raw_payload->>is_labeled, human_verified:raw_payload->>human_verified, rp_human_label:raw_payload->>human_label, custom_category:raw_payload->>custom_category'
+            )
+            .in('contract_id', chunk)
+            .order('bid_number', { ascending: true, nullsFirst: false })
+            .order('email_received_at', { ascending: true })
+            .limit(1000),
+          supabase
+            .from('job_quote_carts')
+            .select('id, contract_id, bid_request_id, title, status, items, updated_at')
+            .in('contract_id', chunk)
+            .order('updated_at', { ascending: false })
+            .limit(500),
+        ])
+      )
+    );
+
     const childBids: any[] = [];
     const carts: any[] = [];
-
-    for (let i = 0; i < contractIds.length; i += CHUNK_SIZE) {
-      const chunk = contractIds.slice(i, i + CHUNK_SIZE);
-      const [{ data: chunkBids, error: chunkBidsErr }, { data: chunkCarts }] = await Promise.all([
-        supabase
-          .from('bid_requests')
-          .select(
-            'id, contract_id, bid_number, matched_bid_id, matched_bid_number, client_company, client_name, client_phone, sender_name, sender_email, original_sender_name, email_subject, email_intent, intent_confidence, is_human_labeled, human_label, email_received_at, created_at, bid_due_date, revised_due_date, is_due_date_revised, estimator_status, triage_status, is_flagged_duplicate, attachments, google_drive_folder_url, scope_summary, intent_explanation, raw_payload'
-          )
-          .in('contract_id', chunk)
-          .order('bid_number', { ascending: true, nullsFirst: false })
-          .order('email_received_at', { ascending: true })
-          .limit(1000),
-        supabase
-          .from('job_quote_carts')
-          .select('id, contract_id, bid_request_id, title, status, markup_percent, items, sections, updated_at')
-          .in('contract_id', chunk)
-          .order('updated_at', { ascending: false })
-          .limit(500),
-      ]);
+    for (const [{ data: chunkBids, error: chunkBidsErr }, { data: chunkCarts }] of chunkResults) {
       if (chunkBidsErr) {
         console.error('Error loading contract child bids:', chunkBidsErr);
         return NextResponse.json({ error: chunkBidsErr.message }, { status: 500 });
       }
-      if (chunkBids) childBids.push(...chunkBids);
+      if (chunkBids) {
+        for (const b of chunkBids as any[]) {
+          b.raw_payload = {
+            calendar_confirmed_at: b.calendar_confirmed_at || null,
+            source: b.source || null,
+            bid_due_time: b.bid_due_time || null,
+            platform: b.platform || null,
+            portal_url: b.portal_url || null,
+            download_url: b.download_url || null,
+            access_key: b.access_key || null,
+            estimator_notes: b.estimator_notes || null,
+            is_labeled: b.is_labeled === 'true',
+            human_verified: b.human_verified === 'true',
+            human_label: b.rp_human_label || null,
+            custom_category: b.custom_category || null,
+          };
+          childBids.push(b);
+        }
+      }
       if (chunkCarts) carts.push(...chunkCarts);
     }
 
