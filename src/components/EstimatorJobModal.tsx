@@ -33,6 +33,7 @@ import EmailDocumentViewer from './EmailDocumentViewer';
 import BidDocumentManager from './BidDocumentManager';
 import ConfirmWonJobModal from './ConfirmWonJobModal';
 import QuotePrintModal from './QuotePrintModal';
+import { groupItemsBySection } from '@/lib/pricing/quote-sections';
 import {
   formatFriendlyDate,
   getDueDateStatus,
@@ -923,12 +924,26 @@ export default function EstimatorJobModal({
                   ) : (
                     quoteCarts.map((qc) => {
                       const itemsArr = Array.isArray(qc.items) ? qc.items : [];
-                      const mult = 1 + (Number(qc.markup_percent ?? 0) || 0) / 100;
-                      const costSum = itemsArr.reduce(
-                        (s: number, it: any) => s + (Number(it.unitCost) || 0) * (Number(it.quantity) || 0),
+                      const sectionsArr = Array.isArray(qc.sections) ? qc.sections : [];
+                      const fallbackMarkup = Number(qc.markup_percent ?? 0) || 0;
+                      const grouped = groupItemsBySection(itemsArr, sectionsArr, fallbackMarkup);
+                      const totalMatCost = grouped.reduce((s, g) => s + g.totals.materialCost, 0);
+                      const totalMatSell = grouped.reduce(
+                        (s, g) => s + g.totals.calculatedMaterialSell,
                         0
                       );
-                      const sellSum = costSum * mult;
+                      const grandTotal = grouped.reduce((s, g) => s + g.totals.sectionTotal, 0);
+                      const effectiveMarkupPct =
+                        totalMatCost > 0
+                          ? Math.round(((totalMatSell - totalMatCost) / totalMatCost) * 1000) / 10
+                          : fallbackMarkup;
+                      const sectionMarkupMap = new Map<string, number>();
+                      for (const g of grouped) {
+                        sectionMarkupMap.set(
+                          g.sectionName.trim().toLowerCase(),
+                          Number(g.config.markupPercent ?? fallbackMarkup) || 0
+                        );
+                      }
                       return (
                         <div
                           key={qc.id}
@@ -949,9 +964,9 @@ export default function EstimatorJobModal({
                                 </span>
                               </div>
                               <div className="text-[11px] text-slate-500 mt-0.5">
-                                {itemsArr.length} line item(s) • Markup: {qc.markup_percent ?? 0}% • Quote Total:{' '}
+                                {itemsArr.length} line item(s) • Markup: {effectiveMarkupPct}% • Quote Total:{' '}
                                 <strong className="text-slate-900">
-                                  ${sellSum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  ${grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </strong>
                                 {qc.quoted_at ? ` • Printed ${new Date(qc.quoted_at).toLocaleString()}` : ''}
                               </div>
@@ -981,7 +996,10 @@ export default function EstimatorJobModal({
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">
                                   {itemsArr.map((it: any, idx: number) => {
-                                    const unitSell = (Number(it.unitCost) || 0) * mult;
+                                    const secKey = String(it.section || '').trim().toLowerCase();
+                                    const itemMarkup = sectionMarkupMap.get(secKey) ?? fallbackMarkup;
+                                    const itemMult = 1 + itemMarkup / 100;
+                                    const unitSell = (Number(it.unitCost) || 0) * itemMult;
                                     const extSell = unitSell * (Number(it.quantity) || 0);
                                     return (
                                       <tr key={it.priceItemId || idx}>
@@ -1456,9 +1474,11 @@ export default function EstimatorJobModal({
         projectName={job?.projectName}
         contractorName={job?.clientCompany}
         bidNumber={job?.bidNumber}
+        estimatorName={job?.assignedEstimator}
         markupPercent={Number(activePrintCart?.markup_percent ?? 0)}
         notes={activePrintCart?.notes}
         items={Array.isArray(activePrintCart?.items) ? activePrintCart.items : []}
+        sections={Array.isArray(activePrintCart?.sections) ? activePrintCart.sections : []}
       />
     </div>
   );
