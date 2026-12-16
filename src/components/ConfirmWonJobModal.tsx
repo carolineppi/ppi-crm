@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -38,6 +38,99 @@ const CONTRACT_STATUS_OPTIONS = [
   'Paid in Full',
   'Deposit Received',
 ] as const;
+
+const US_STATE_ABBR_SET = new Set([
+  'AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME',
+  'MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI',
+  'SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY',
+]);
+
+function parseAddressFields(
+  rawStreet?: string | null,
+  rawCity?: string | null,
+  rawState?: string | null,
+  rawZip?: string | null
+): { street: string; city: string; state: string; zip: string } {
+  let street = (rawStreet || '').trim();
+  let city = (rawCity || '').trim();
+  let state = (rawState || '').trim();
+  let zip = (rawZip || '').trim();
+
+  if (!street || (city && state && zip)) {
+    return { street, city, state, zip };
+  }
+
+  // 1. Comma-separated format: "123 Main St, [Suite 200,] Baltimore, MD 21201"
+  const parts = street.split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 2) {
+    let tail = parts[parts.length - 1];
+    // Strip trailing country if present
+    if (/^(usa|us|united states)$/i.test(tail) && parts.length >= 3) {
+      parts.pop();
+      tail = parts[parts.length - 1];
+    }
+
+    const stateZipMatch = tail.match(/^([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/);
+    const stateOnlyMatch = tail.match(/^([A-Za-z]{2})$/);
+    const zipOnlyMatch = tail.match(/^(\d{5}(?:-\d{4})?)$/);
+
+    if (stateZipMatch && US_STATE_ABBR_SET.has(stateZipMatch[1].toUpperCase())) {
+      if (!state) state = stateZipMatch[1].toUpperCase();
+      if (!zip) zip = stateZipMatch[2];
+      parts.pop();
+      if (parts.length >= 2) {
+        if (!city) city = parts.pop()!;
+      }
+      street = parts.join(', ');
+      return { street, city, state, zip };
+    }
+
+    if (zipOnlyMatch && parts.length >= 3) {
+      if (!zip) zip = zipOnlyMatch[1];
+      parts.pop();
+      const maybeState = parts[parts.length - 1];
+      if (/^[A-Za-z]{2}$/.test(maybeState) && US_STATE_ABBR_SET.has(maybeState.toUpperCase())) {
+        if (!state) state = maybeState.toUpperCase();
+        parts.pop();
+      }
+      if (parts.length >= 2 && !city) {
+        city = parts.pop()!;
+      }
+      street = parts.join(', ');
+      return { street, city, state, zip };
+    }
+
+    if (stateOnlyMatch && US_STATE_ABBR_SET.has(stateOnlyMatch[1].toUpperCase()) && parts.length >= 3) {
+      if (!state) state = stateOnlyMatch[1].toUpperCase();
+      parts.pop();
+      if (!city) city = parts.pop()!;
+      street = parts.join(', ');
+      return { street, city, state, zip };
+    }
+  }
+
+  // 2. Single-line without commas: "123 Main St Baltimore MD 21201"
+  const noCommaMatch = street.match(
+    /^(.*?\b(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|pkwy|parkway|hwy|highway|pike|cir|circle|sq|square|ter|terrace|trl|trail|loop)\.?)\s+([A-Za-z][A-Za-z\s.'-]{1,35}?)\s+([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/i
+  );
+  if (noCommaMatch && US_STATE_ABBR_SET.has(noCommaMatch[3].toUpperCase())) {
+    street = noCommaMatch[1].trim();
+    if (!city) city = noCommaMatch[2].trim();
+    if (!state) state = noCommaMatch[3].toUpperCase();
+    if (!zip) zip = noCommaMatch[4];
+    return { street, city, state, zip };
+  }
+
+  // Fallback: extract trailing "ST 12345" if present even without clear street suffix
+  const trailingStateZip = street.match(/^(.+?)\s+([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/);
+  if (trailingStateZip && US_STATE_ABBR_SET.has(trailingStateZip[2].toUpperCase())) {
+    street = trailingStateZip[1].trim().replace(/,\s*$/, '');
+    if (!state) state = trailingStateZip[2].toUpperCase();
+    if (!zip) zip = trailingStateZip[3];
+  }
+
+  return { street, city, state, zip };
+}
 
 export interface WonBidSeed {
   id: string;
@@ -116,6 +209,15 @@ export default function ConfirmWonJobModal({
   >([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Refs for auto-scrolling to missing required fields
+  const errorBannerRef = useRef<HTMLDivElement>(null);
+  const confirmedByRef = useRef<HTMLDivElement>(null);
+  const projectNameRef = useRef<HTMLDivElement>(null);
+  const clientCompanyRef = useRef<HTMLDivElement>(null);
+  const pocSectionRef = useRef<HTMLDivElement>(null);
+  const contractSectionRef = useRef<HTMLDivElement>(null);
+  const addressSectionRef = useRef<HTMLDivElement>(null);
 
   // Customer Master Matching & Multi-POC
   const [matchedCustomerId, setMatchedCustomerId] = useState<string | null>(null);
@@ -214,18 +316,15 @@ export default function ConfirmWonJobModal({
     try {
       const doc = await uploadBidDocument(bid.id, file, 'contracts');
       if (doc) {
-        setContractDocs((prev) => {
-          const next = [
-            ...prev,
-            {
-              filename: doc.filename,
-              url: doc.storageUrl,
-              uploadedAt: doc.uploadedAt,
-            },
-          ];
-          setSelectedContractIdx(next.length - 1);
-          return next;
-        });
+        // Replace any existing contract document so there is only one active contract
+        setContractDocs([
+          {
+            filename: doc.filename,
+            url: doc.storageUrl,
+            uploadedAt: doc.uploadedAt,
+          },
+        ]);
+        setSelectedContractIdx(0);
       }
     } catch (err: any) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to upload contract.');
@@ -256,10 +355,16 @@ export default function ConfirmWonJobModal({
     setContractStatus('');
     setContractDocs([]);
     setSelectedContractIdx(-1);
-    setAddressStreet(bid.addressStreet || '');
-    setAddressCity(bid.addressCity || '');
-    setAddressState(bid.addressState || '');
-    setAddressZip(bid.addressZip || '');
+    const parsedAddr = parseAddressFields(
+      bid.addressStreet,
+      bid.addressCity,
+      bid.addressState,
+      bid.addressZip
+    );
+    setAddressStreet(parsedAddr.street);
+    setAddressCity(parsedAddr.city);
+    setAddressState(parsedAddr.state);
+    setAddressZip(parsedAddr.zip);
     setScopeOfWork(bid.scopeOfWork || '');
     setMatchedCustomerId(null);
     setMatchedCustomer(null);
@@ -337,7 +442,8 @@ export default function ConfirmWonJobModal({
             filename: a.filename,
             url: a.storageUrl || a.previewUrl,
           }));
-        setContractDocs(existingContracts);
+        // Keep only the latest contract document (single contract per job)
+        setContractDocs(existingContracts.length > 0 ? [existingContracts[0]] : []);
         setSelectedContractIdx(existingContracts.length > 0 ? 0 : -1);
 
         // Load linked quote carts (each printed PDF quote has its exact cart line items attached)
@@ -417,38 +523,59 @@ export default function ConfirmWonJobModal({
       ? contractDocs[selectedContractIdx]
       : null;
 
+  const failValidation = (
+    message: string,
+    targetRef?: React.RefObject<HTMLElement | null>
+  ) => {
+    setErrorMsg(message);
+    requestAnimationFrame(() => {
+      const el = targetRef?.current || errorBannerRef.current;
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const focusable = el?.querySelector?.(
+        'input:not([type="hidden"]), select, textarea, button'
+      ) as HTMLElement | null;
+      focusable?.focus?.();
+    });
+  };
+
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!confirmedBy.trim()) {
-      setErrorMsg('Please select or enter the estimator confirming this win.');
+      failValidation('Please select or enter the estimator confirming this win.', confirmedByRef);
       return;
     }
     if (!projectName.trim()) {
-      setErrorMsg('Job Name is required.');
+      failValidation('Job Name is required.', projectNameRef);
       return;
     }
     if (!clientCompany.trim()) {
-      setErrorMsg('Customer / GC is required.');
-      return;
-    }
-    if (!selectedContract) {
-      setErrorMsg('A Contract document is required. Please upload or select a contract.');
-      return;
-    }
-    if (!contractStatus) {
-      setErrorMsg('Contract Status is required.');
-      return;
-    }
-    if (!addressStreet.trim() && !(addressCity.trim() && addressState.trim())) {
-      setErrorMsg('Please verify the Job Location (street address or city & state).');
+      failValidation('Customer / GC is required.', clientCompanyRef);
       return;
     }
     if (!pocFirstName.trim() || !pocLastName.trim()) {
-      setErrorMsg('Point of Contact First and Last Name are required.');
+      failValidation('Point of Contact First and Last Name are required.', pocSectionRef);
       return;
     }
     if (!clientEmail.trim() || !clientPhone.trim()) {
-      setErrorMsg('Point of Contact Email and Phone are required.');
+      failValidation('Point of Contact Email and Phone are required.', pocSectionRef);
+      return;
+    }
+    if (!selectedContract) {
+      failValidation(
+        'A Contract document is required. Please upload a contract.',
+        contractSectionRef
+      );
+      return;
+    }
+    if (!contractStatus) {
+      failValidation('Contract Status is required.', contractSectionRef);
+      return;
+    }
+    if (!addressStreet.trim() && !(addressCity.trim() && addressState.trim())) {
+      failValidation(
+        'Please verify the Job Location (street address or city & state).',
+        addressSectionRef
+      );
       return;
     }
 
@@ -549,16 +676,16 @@ export default function ConfirmWonJobModal({
           </button>
         </div>
 
-        <form onSubmit={handleConfirm} className="p-6 space-y-4 text-xs max-h-[78vh] overflow-y-auto">
+        <form onSubmit={handleConfirm} noValidate className="p-6 space-y-4 text-xs max-h-[78vh] overflow-y-auto">
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+            <div ref={errorBannerRef} className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
               {errorMsg}
             </div>
           )}
 
           {/* Estimator Confirmation & PM Assignment */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col gap-1.5">
+            <div ref={confirmedByRef} className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col gap-1.5">
               <div className="flex items-center gap-1.5 text-emerald-900 font-bold text-[11px]">
                 <UserCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" />
                 <span>Confirmed Won By (Estimator):</span>
@@ -613,7 +740,7 @@ export default function ConfirmWonJobModal({
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono font-bold"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div ref={projectNameRef} className="sm:col-span-2">
               <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
                 Job Name * (Typed by Estimator)
               </label>
@@ -635,7 +762,7 @@ export default function ConfirmWonJobModal({
               <span>Customer &amp; Job Point of Contact *</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="sm:col-span-2 space-y-1.5">
+              <div ref={clientCompanyRef} className="sm:col-span-2 space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="block text-[10px] font-bold uppercase text-slate-500">
                     Customer / GC * (Matched to Customer Master)
@@ -787,7 +914,7 @@ export default function ConfirmWonJobModal({
                   </div>
                 )}
               </div>
-              <div>
+              <div ref={pocSectionRef}>
                 <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
                   POC First Name *
                 </label>
@@ -843,7 +970,7 @@ export default function ConfirmWonJobModal({
           </div>
 
           {/* Contract & Contract Status */}
-          <div className="space-y-2.5 pt-2 border-t border-slate-100">
+          <div ref={contractSectionRef} className="space-y-2.5 pt-2 border-t border-slate-100">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
                 <FileText className="w-3.5 h-3.5 text-emerald-600" />
@@ -851,7 +978,13 @@ export default function ConfirmWonJobModal({
               </div>
               <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-dashed border-emerald-400 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-bold text-emerald-800 cursor-pointer">
                 <Upload className="w-3 h-3" />
-                <span>{isUploadingContract ? 'Uploading...' : 'Upload Contract'}</span>
+                <span>
+                  {isUploadingContract
+                    ? 'Uploading...'
+                    : contractDocs.length > 0
+                      ? 'Replace Contract'
+                      : 'Upload Contract'}
+                </span>
                 <input
                   type="file"
                   accept=".pdf,.doc,.docx,application/pdf"
@@ -930,7 +1063,7 @@ export default function ConfirmWonJobModal({
           </div>
 
           {/* Address Details */}
-          <div className="space-y-2 pt-1 border-t border-slate-100">
+          <div ref={addressSectionRef} className="space-y-2 pt-1 border-t border-slate-100">
             <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
               <MapPin className="w-3.5 h-3.5 text-slate-400" />
               <span>Job Location * (Auto-pulled — verify)</span>
@@ -939,9 +1072,28 @@ export default function ConfirmWonJobModal({
               <div className="sm:col-span-6">
                 <input
                   type="text"
-                  placeholder="Street Address"
+                  placeholder="Street Address (or paste full address to auto-split)"
                   value={addressStreet}
                   onChange={(e) => setAddressStreet(e.target.value)}
+                  onBlur={() => {
+                    const parsed = parseAddressFields(
+                      addressStreet,
+                      addressCity,
+                      addressState,
+                      addressZip
+                    );
+                    if (
+                      parsed.street !== addressStreet ||
+                      parsed.city !== addressCity ||
+                      parsed.state !== addressState ||
+                      parsed.zip !== addressZip
+                    ) {
+                      setAddressStreet(parsed.street);
+                      setAddressCity(parsed.city);
+                      setAddressState(parsed.state);
+                      setAddressZip(parsed.zip);
+                    }
+                  }}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300"
                 />
               </div>

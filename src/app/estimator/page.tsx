@@ -930,15 +930,31 @@ export default function EstimatorWorkspacePage() {
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                      {job.bidDueTime && (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
-                          {job.bidDueTime}
+                      {job.estimatorStatus === 'won' ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold border bg-emerald-100 text-emerald-800 border-emerald-300">
+                          Won
                         </span>
-                      )}
-                      {due && (
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${due.badgeClass}`}>
-                          {due.label}
+                      ) : job.estimatorStatus === 'lost' ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold border bg-rose-100 text-rose-700 border-rose-300">
+                          Lost
                         </span>
+                      ) : job.estimatorStatus === 'bid_submitted' || job.estimatorStatus === 'quoted' ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold border bg-purple-100 text-purple-800 border-purple-300">
+                          Submitted
+                        </span>
+                      ) : (
+                        <>
+                          {job.bidDueTime && (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                              {job.bidDueTime}
+                            </span>
+                          )}
+                          {due && (
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${due.badgeClass}`}>
+                              {due.label}
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
