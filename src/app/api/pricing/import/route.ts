@@ -17,6 +17,7 @@ export async function POST(request: NextRequest) {
     const effectiveDateOverride = (formData.get('effectiveDate') as string | null)?.trim() || undefined;
     const multiplierRaw = formData.get('defaultMultiplier') as string | null;
     const defaultMultiplier = multiplierRaw ? Number(multiplierRaw) : 1.0;
+    const replaceBookId = (formData.get('replaceBookId') as string | null)?.trim() || null;
 
     if (!file) {
       return NextResponse.json({ error: 'Price sheet file is required' }, { status: 400 });
@@ -95,12 +96,19 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // 3. If replacing an older version, remove the old items & book only after the new import succeeds
+    if (replaceBookId && replaceBookId !== book.id) {
+      await supabase.from('manufacturer_price_items').delete().eq('price_book_id', replaceBookId);
+      await supabase.from('manufacturer_price_books').delete().eq('id', replaceBookId);
+    }
+
     return NextResponse.json(
       {
         book,
         importedCount: rows.length,
         manufacturer,
         effectiveDate,
+        replacedBookId: replaceBookId,
       },
       { status: 201 }
     );

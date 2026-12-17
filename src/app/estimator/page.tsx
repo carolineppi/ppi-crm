@@ -336,16 +336,18 @@ export default function EstimatorWorkspacePage() {
     setIsModalOpen(true);
   };
 
-  // Counts per estimator
+  // Counts per estimator (active bids only)
+  const INACTIVE_STATUSES = new Set(['won', 'lost', 'declined', 'no_bid']);
   const estimatorCounts = useMemo(() => {
     const counts: Record<string, number> = {};
+    const activeBids = bids.filter((b) => !INACTIVE_STATUSES.has(b.estimatorStatus));
     estimatorsList.forEach((est) => {
       const estLower = est.trim().toLowerCase();
-      counts[est] = bids.filter(
+      counts[est] = activeBids.filter(
         (b) => (b.assignedEstimator || '').trim().toLowerCase() === estLower
       ).length;
     });
-    counts['ALL'] = bids.filter((b) => Boolean(b.assignedEstimator)).length;
+    counts['ALL'] = activeBids.filter((b) => Boolean(b.assignedEstimator)).length;
     return counts;
   }, [bids, estimatorsList]);
 
@@ -359,11 +361,12 @@ export default function EstimatorWorkspacePage() {
   });
 
   // Calculate metrics
-  const totalAssigned = estimatorBids.length;
+  const activeEstimatorBids = estimatorBids.filter((b) => !INACTIVE_STATUSES.has(b.estimatorStatus));
+  const totalAssigned = activeEstimatorBids.length;
   const inProgressCount = estimatorBids.filter((b) => b.estimatorStatus === 'in_progress').length;
   const submittedCount = estimatorBids.filter((b) => b.estimatorStatus === 'bid_submitted' || b.estimatorStatus === 'quoted').length;
   const wonCount = estimatorBids.filter((b) => b.estimatorStatus === 'won').length;
-  const dueSoonCount = estimatorBids.filter((b) => {
+  const dueSoonCount = activeEstimatorBids.filter((b) => {
     if (!b.bidDueDate) return false;
     const ymd = normalizeDateToYyyyMmDd(b.bidDueDate);
     if (!ymd) return false;
@@ -375,10 +378,12 @@ export default function EstimatorWorkspacePage() {
 
   // Filter by status & search
   const filteredBids = estimatorBids.filter((b) => {
+    if (statusFilter === 'ALL' && INACTIVE_STATUSES.has(b.estimatorStatus)) return false;
     if (statusFilter === 'in_progress' && b.estimatorStatus !== 'in_progress') return false;
     if (statusFilter === 'bid_submitted' && b.estimatorStatus !== 'bid_submitted' && b.estimatorStatus !== 'quoted') return false;
     if (statusFilter === 'won' && b.estimatorStatus !== 'won') return false;
     if (statusFilter === 'due_soon') {
+      if (INACTIVE_STATUSES.has(b.estimatorStatus)) return false;
       if (!b.bidDueDate) return false;
       const ymd = normalizeDateToYyyyMmDd(b.bidDueDate);
       if (!ymd) return false;
