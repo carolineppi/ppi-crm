@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   BookOpen,
   CheckCircle2,
+  Download,
   FileSpreadsheet,
   Loader2,
   RefreshCw,
@@ -392,6 +393,13 @@ export default function PriceBooksManagePage() {
                           {book.manufacturer}
                         </span>
                         <div className="flex items-center gap-1">
+                          <a
+                            href={`/api/pricing/books/${encodeURIComponent(book.id)}/download`}
+                            className="p-1 text-slate-400 hover:text-blue-600 rounded"
+                            title="Download original price book"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </a>
                           <button
                             type="button"
                             onClick={() => startReplace(book)}

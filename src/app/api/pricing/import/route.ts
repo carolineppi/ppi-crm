@@ -63,6 +63,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: bookErr?.message || 'Failed to create price book' }, { status: 500 });
     }
 
+    // Store original uploaded file in Supabase Storage so it can be downloaded later
+    try {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const storagePath = `price-books/${book.id}/${safeName}`;
+      await supabase.storage.from('bid-documents').upload(storagePath, buffer, {
+        contentType: file.type || 'application/octet-stream',
+        upsert: true,
+      });
+    } catch (storageErr) {
+      console.warn('Non-fatal: failed to archive original price book file:', storageErr);
+    }
+
     // 2. Batch insert items in chunks of 500
     const rows = parsed.items.map((item) => ({
       price_book_id: book.id,
