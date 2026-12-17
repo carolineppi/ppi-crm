@@ -27,6 +27,7 @@ import {
   getParentCategoryId,
   getSubCategoryShortLabel,
 } from '@/lib/pricing/category-hierarchy';
+import { STORE_CATEGORIES } from '@/lib/pricing/product-attributes';
 import QuotePrintModal, { QuoteCartItem, QuoteSectionConfig } from '@/components/QuotePrintModal';
 import {
   DEFAULT_SCOPE_PRESETS,
@@ -110,6 +111,11 @@ export default function PricingPage() {
   const [untaggedCount, setUntaggedCount] = useState<number>(0);
   const [isAutoTagging, setIsAutoTagging] = useState(false);
   const [selectedParentCat, setSelectedParentCat] = useState<string>('ALL');
+  const [selectedStoreCat, setSelectedStoreCat] = useState<string>('ALL');
+  const [selectedAttributes, setSelectedAttributes] = useState<Record<string, string>>({});
+  const [attributeFacets, setAttributeFacets] = useState<
+    Array<{ field: string; options: Array<{ value: string; count: number }> }>
+  >([]);
 
   // Quote Cart & Job Linking
   const [showCartDrawer, setShowCartDrawer] = useState(false);
@@ -185,33 +191,53 @@ export default function PricingPage() {
     if (typeof data.untaggedCount === 'number') setUntaggedCount(data.untaggedCount);
   }, []);
 
-  const fetchItems = useCallback(async (q: string, mfg: string, equiv: string, parentCatId: string) => {
-    setIsSearching(true);
-    try {
-      const params = new URLSearchParams();
-      if (q.trim()) params.set('q', q.trim());
-      if (mfg && mfg !== 'ALL') params.set('manufacturer', mfg);
-      if (equiv) {
-        params.set('equivalentGroup', equiv);
-      } else if (parentCatId === 'untagged') {
-        params.set('equivalentGroup', '__UNTAGGED__');
-      } else if (parentCatId !== 'ALL') {
-        const matchingGroups = equivGroups
-          .filter((g) => getParentCategoryId(g.group) === parentCatId)
-          .map((g) => g.group);
-        if (matchingGroups.length > 0) {
-          params.set('equivalentGroups', matchingGroups.join('||'));
+  const fetchItems = useCallback(
+    async (
+      q: string,
+      mfg: string,
+      equiv: string,
+      parentCatId: string,
+      storeCatId = 'ALL',
+      attrs: Record<string, string> = {}
+    ) => {
+      setIsSearching(true);
+      try {
+        const params = new URLSearchParams();
+        if (q.trim()) params.set('q', q.trim());
+        if (mfg && mfg !== 'ALL') params.set('manufacturer', mfg);
+        if (storeCatId && storeCatId !== 'ALL') {
+          params.set('storeCategory', storeCatId);
         }
-      }
-      params.set('limit', '120');
+        const activeAttrs = Object.fromEntries(
+          Object.entries(attrs).filter(([, v]) => Boolean(v))
+        );
+        if (Object.keys(activeAttrs).length > 0) {
+          params.set('attributes', JSON.stringify(activeAttrs));
+        }
+        if (equiv) {
+          params.set('equivalentGroup', equiv);
+        } else if (parentCatId === 'untagged') {
+          params.set('equivalentGroup', '__UNTAGGED__');
+        } else if (parentCatId !== 'ALL') {
+          const matchingGroups = equivGroups
+            .filter((g) => getParentCategoryId(g.group) === parentCatId)
+            .map((g) => g.group);
+          if (matchingGroups.length > 0) {
+            params.set('equivalentGroups', matchingGroups.join('||'));
+          }
+        }
+        params.set('limit', '120');
 
-      const res = await fetch(`/api/pricing/search?${params.toString()}`);
-      const data = await res.json();
-      if (data.items) setItems(data.items);
-    } finally {
-      setIsSearching(false);
-    }
-  }, [equivGroups]);
+        const res = await fetch(`/api/pricing/search?${params.toString()}`);
+        const data = await res.json();
+        if (data.items) setItems(data.items);
+        setAttributeFacets(Array.isArray(data.attributeFacets) ? data.attributeFacets : []);
+      } finally {
+        setIsSearching(false);
+      }
+    },
+    [equivGroups]
+  );
 
   const fetchBidsAndCarts = useCallback(async () => {
     try {
@@ -419,10 +445,25 @@ export default function PricingPage() {
 
   useEffect(() => {
     const t = setTimeout(() => {
-      fetchItems(searchQuery, selectedMfg, selectedEquivGroup, selectedParentCat);
+      fetchItems(
+        searchQuery,
+        selectedMfg,
+        selectedEquivGroup,
+        selectedParentCat,
+        selectedStoreCat,
+        selectedAttributes
+      );
     }, 200);
     return () => clearTimeout(t);
-  }, [searchQuery, selectedMfg, selectedEquivGroup, selectedParentCat, fetchItems]);
+  }, [
+    searchQuery,
+    selectedMfg,
+    selectedEquivGroup,
+    selectedParentCat,
+    selectedStoreCat,
+    selectedAttributes,
+    fetchItems,
+  ]);
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1002,28 +1043,30 @@ export default function PricingPage() {
             <button
               type="button"
               onClick={() => {
+                setSelectedStoreCat('ALL');
                 setSelectedParentCat('ALL');
                 setSelectedEquivGroup('');
+                setSelectedAttributes({});
               }}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-                selectedParentCat === 'ALL' && !selectedEquivGroup
+                selectedStoreCat === 'ALL' && selectedParentCat === 'ALL' && !selectedEquivGroup
                   ? 'bg-slate-900 text-white border-slate-900'
                   : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
               }`}
             >
               All Categories
             </button>
-            {PARENT_CATEGORIES.map((cat) => {
-              const cnt = parentCategoryCounts[cat.id] || 0;
-              if (cnt === 0) return null;
-              const isSelected = selectedParentCat === cat.id;
+            {STORE_CATEGORIES.map((cat) => {
+              const isSelected = selectedStoreCat === cat.id;
               return (
                 <button
                   key={cat.id}
                   type="button"
                   onClick={() => {
-                    setSelectedParentCat(isSelected ? 'ALL' : cat.id);
+                    setSelectedStoreCat(isSelected ? 'ALL' : cat.id);
+                    setSelectedParentCat('ALL');
                     setSelectedEquivGroup('');
+                    setSelectedAttributes({});
                   }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
                     isSelected
@@ -1031,26 +1074,10 @@ export default function PricingPage() {
                       : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  {cat.label} ({cnt})
+                  {cat.label}
                 </button>
               );
             })}
-            {untaggedCount > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedParentCat(selectedParentCat === 'untagged' ? 'ALL' : 'untagged');
-                  setSelectedEquivGroup('');
-                }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-                  selectedParentCat === 'untagged'
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                }`}
-              >
-                Untagged ({untaggedCount})
-              </button>
-            )}
           </div>
         </section>
 
@@ -1062,13 +1089,20 @@ export default function PricingPage() {
               <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
                 Filter By
               </h2>
-              {(selectedMfg !== 'ALL' || selectedParentCat !== 'ALL' || selectedEquivGroup || searchQuery) && (
+              {(selectedMfg !== 'ALL' ||
+                selectedStoreCat !== 'ALL' ||
+                selectedParentCat !== 'ALL' ||
+                selectedEquivGroup ||
+                Object.values(selectedAttributes).some(Boolean) ||
+                searchQuery) && (
                 <button
                   type="button"
                   onClick={() => {
                     setSelectedMfg('ALL');
+                    setSelectedStoreCat('ALL');
                     setSelectedParentCat('ALL');
                     setSelectedEquivGroup('');
+                    setSelectedAttributes({});
                     setSearchQuery('');
                   }}
                   className="text-[11px] font-bold text-blue-600 hover:underline"
@@ -1078,7 +1112,52 @@ export default function PricingPage() {
               )}
             </div>
 
-            {/* Category-Specific Labels (shown when a category is selected) */}
+            {/* Category-Specific Attribute Filters (from filter-design-lab) */}
+            {selectedStoreCat !== 'ALL' && attributeFacets.length > 0 && (
+              <div className="space-y-4 pb-4 border-b border-slate-100">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-blue-800">
+                  {STORE_CATEGORIES.find((c) => c.id === selectedStoreCat)?.label} Filters
+                </div>
+                {attributeFacets.map((facet) => (
+                  <div key={facet.field} className="space-y-1">
+                    <div className="text-[11px] font-bold text-slate-700">{facet.field}</div>
+                    <div className="space-y-0.5 max-h-40 overflow-y-auto pr-1">
+                      {facet.options.map((opt) => {
+                        const isActive = selectedAttributes[facet.field] === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() =>
+                              setSelectedAttributes((prev) => ({
+                                ...prev,
+                                [facet.field]: isActive ? '' : opt.value,
+                              }))
+                            }
+                            className={`w-full text-left px-2.5 py-1 rounded-lg text-xs flex items-center justify-between transition-colors ${
+                              isActive
+                                ? 'bg-indigo-600 text-white font-bold'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span className="truncate">{opt.value}</span>
+                            <span
+                              className={`text-[10px] font-bold ml-2 ${
+                                isActive ? 'text-indigo-100' : 'text-slate-400'
+                              }`}
+                            >
+                              {opt.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Category-Specific Labels (legacy equivalent groups fallback) */}
             {activeSubGroups.length > 0 && (
               <div className="space-y-2 pb-4 border-b border-slate-100">
                 <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-blue-800">
@@ -1166,28 +1245,30 @@ export default function PricingPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    setSelectedStoreCat('ALL');
                     setSelectedParentCat('ALL');
                     setSelectedEquivGroup('');
+                    setSelectedAttributes({});
                   }}
                   className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
-                    selectedParentCat === 'ALL'
+                    selectedStoreCat === 'ALL' && selectedParentCat === 'ALL'
                       ? 'bg-slate-900 text-white font-bold'
                       : 'text-slate-700 hover:bg-slate-50 font-medium'
                   }`}
                 >
                   <span>All Categories</span>
                 </button>
-                {PARENT_CATEGORIES.map((cat) => {
-                  const cnt = parentCategoryCounts[cat.id] || 0;
-                  if (cnt === 0) return null;
-                  const active = selectedParentCat === cat.id;
+                {STORE_CATEGORIES.map((cat) => {
+                  const active = selectedStoreCat === cat.id;
                   return (
                     <button
                       key={cat.id}
                       type="button"
                       onClick={() => {
-                        setSelectedParentCat(active ? 'ALL' : cat.id);
+                        setSelectedStoreCat(active ? 'ALL' : cat.id);
+                        setSelectedParentCat('ALL');
                         setSelectedEquivGroup('');
+                        setSelectedAttributes({});
                       }}
                       className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
                         active
@@ -1196,33 +1277,9 @@ export default function PricingPage() {
                       }`}
                     >
                       <span className="truncate">{cat.label}</span>
-                      <span
-                        className={`text-[10px] font-bold ml-2 ${
-                          active ? 'text-blue-100' : 'text-slate-400'
-                        }`}
-                      >
-                        {cnt}
-                      </span>
                     </button>
                   );
                 })}
-                {untaggedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedParentCat(selectedParentCat === 'untagged' ? 'ALL' : 'untagged');
-                      setSelectedEquivGroup('');
-                    }}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
-                      selectedParentCat === 'untagged'
-                        ? 'bg-amber-600 text-white font-bold'
-                        : 'text-amber-800 hover:bg-amber-50 font-medium'
-                    }`}
-                  >
-                    <span>Untagged</span>
-                    <span className="text-[10px] font-bold ml-2">{untaggedCount}</span>
-                  </button>
-                )}
               </div>
             </div>
 
@@ -1331,10 +1388,26 @@ export default function PricingPage() {
                         </td>
                         <td className="py-2.5 px-3 max-w-md">
                           <div className="font-medium text-slate-900">{item.description}</div>
-                          <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5">
-                            {item.category && <span>{item.category}</span>}
+                          <div className="text-[10px] text-slate-500 flex items-center gap-1.5 flex-wrap mt-1">
+                            {(item as any).store_category_label && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                                {(item as any).store_category_label}
+                              </span>
+                            )}
+                            {Object.entries(((item as any).attributes || {}) as Record<string, string[]>)
+                              .flatMap(([k, vals]) => vals.map((v) => ({ k, v })))
+                              .slice(0, 6)
+                              .map(({ k, v }) => (
+                                <span
+                                  key={`${k}:${v}`}
+                                  className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200"
+                                  title={k}
+                                >
+                                  {v}
+                                </span>
+                              ))}
                             {item.availability && (
-                              <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
                                 {item.availability}
                               </span>
                             )}

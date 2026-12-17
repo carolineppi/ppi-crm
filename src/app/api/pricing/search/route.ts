@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import {
+  extractProductAttributes,
+  STORE_CATEGORY_MAP,
+} from '@/lib/pricing/product-attributes';
 
 export async function GET(request: NextRequest) {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
@@ -10,14 +14,29 @@ export async function GET(request: NextRequest) {
     const manufacturer = (request.nextUrl.searchParams.get('manufacturer') || '').trim();
     const equivalentGroup = (request.nextUrl.searchParams.get('equivalentGroup') || '').trim();
     const equivalentGroupsParam = (request.nextUrl.searchParams.get('equivalentGroups') || '').trim();
+    const storeCategory = (request.nextUrl.searchParams.get('storeCategory') || '').trim();
+    const attributesParam = (request.nextUrl.searchParams.get('attributes') || '').trim();
+    let selectedAttributes: Record<string, string> = {};
+    if (attributesParam) {
+      try {
+        const parsed = JSON.parse(attributesParam);
+        if (parsed && typeof parsed === 'object') {
+          selectedAttributes = parsed;
+        }
+      } catch {
+        // ignore invalid JSON
+      }
+    }
+    const hasAttrFiltering = Boolean(storeCategory && storeCategory !== 'ALL') || Object.keys(selectedAttributes).length > 0;
     const limit = Math.min(200, Math.max(10, Number(request.nextUrl.searchParams.get('limit') || '100')));
+    const fetchLimit = hasAttrFiltering ? 1000 : limit;
 
     const supabase = createServerSupabaseClient();
     let query = supabase
       .from('manufacturer_price_items')
       .select('*')
       .order('effective_net_price', { ascending: true, nullsFirst: false })
-      .limit(limit);
+      .limit(fetchLimit);
 
     if (manufacturer && manufacturer !== 'ALL') {
       query = query.eq('manufacturer', manufacturer);
@@ -50,7 +69,62 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ items: data || [] });
+    const enriched = (data || []).map((row: any) => {
+      const extracted = extractProductAttributes(row);
+      return {
+        ...row,
+        store_category: extracted.categoryId,
+        store_category_label: extracted.categoryLabel,
+        attributes: extracted.attributes,
+      };
+    });
+
+    const catFiltered =
+      storeCategory && storeCategory !== 'ALL'
+        ? enriched.filter((it: any) => it.store_category === storeCategory)
+        : enriched;
+
+    // Build available facets for the active category (ordered by filter-design-lab field order)
+    const facetCounts = new Map<string, Map<string, number>>();
+    for (const it of catFiltered) {
+      for (const [k, vals] of Object.entries(it.attributes || {})) {
+        if (!Array.isArray(vals)) continue;
+        if (!facetCounts.has(k)) facetCounts.set(k, new Map());
+        const m = facetCounts.get(k)!;
+        for (const v of vals) {
+          m.set(v, (m.get(v) || 0) + 1);
+        }
+      }
+    }
+
+    const catDef = storeCategory ? STORE_CATEGORY_MAP.get(storeCategory) : null;
+    const orderedKeys = catDef
+      ? catDef.filterFields.filter((f) => facetCounts.has(f))
+      : Array.from(facetCounts.keys());
+
+    const attributeFacets = orderedKeys.map((field) => ({
+      field,
+      options: Array.from(facetCounts.get(field)!.entries())
+        .map(([value, count]) => ({ value, count }))
+        .sort((a, b) => b.count - a.count),
+    }));
+
+    const activeAttrEntries = Object.entries(selectedAttributes).filter(([, v]) => Boolean(v));
+    const finalItems =
+      activeAttrEntries.length > 0
+        ? catFiltered.filter((it: any) =>
+            activeAttrEntries.every(([k, v]) => {
+              const vals = it.attributes?.[k];
+              return Array.isArray(vals) && vals.includes(v);
+            })
+          )
+        : catFiltered;
+
+    return NextResponse.json({
+      items: finalItems.slice(0, limit),
+      totalMatched: finalItems.length,
+      attributeFacets,
+    });
   } catch (err: any) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to search pricing' },
