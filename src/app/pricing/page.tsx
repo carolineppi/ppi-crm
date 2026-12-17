@@ -970,158 +970,286 @@ export default function PricingPage() {
           </div>
         )}
 
-        {/* Search & Filter Bar */}
-        <section className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search SKU, old SKU, or product (e.g. 'grab bar 36', 'baby changing', 'soap dispenser', '265')..."
-                className="w-full pl-9 pr-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {manufacturers.map((mfg) => (
-                <button
-                  key={mfg}
-                  type="button"
-                  onClick={() => setSelectedMfg(mfg)}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
-                    selectedMfg === mfg
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  {mfg === 'ALL' ? 'All Manufacturers' : mfg}
-                </button>
-              ))}
-              {selectedEquivGroup && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedEquivGroup('')}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-100 text-indigo-800 border border-indigo-300"
-                >
-                  Group: {selectedEquivGroup === '__UNTAGGED__' ? 'Untagged' : selectedEquivGroup} ✕
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Staggered 2-Level Store Category Filter */}
-          <div className="space-y-2 pt-2 border-t border-slate-100">
-            {/* Level 1: Broad Category Pills */}
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-1">
-                Category:
-              </span>
+        {/* Top Search Bar + Category Strip */}
+        <section className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3.5">
+          <div className="relative">
+            <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search SKU, old SKU, or product (e.g. 'grab bar 36', 'baby changing', 'soap dispenser', '265')..."
+              className="w-full pl-11 pr-10 py-3 text-sm bg-slate-50 border border-slate-300 rounded-2xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white shadow-2xs"
+            />
+            {searchQuery && (
               <button
                 type="button"
-                onClick={() => {
-                  setSelectedParentCat('ALL');
-                  setSelectedEquivGroup('');
-                }}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors ${
-                  selectedParentCat === 'ALL' && !selectedEquivGroup
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                }`}
+                onClick={() => setSearchQuery('')}
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
+                title="Clear search"
               >
-                All Categories
+                <X className="w-4 h-4" />
               </button>
-              {PARENT_CATEGORIES.map((cat) => {
-                const cnt = parentCategoryCounts[cat.id] || 0;
-                if (cnt === 0) return null;
-                const isSelected = selectedParentCat === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedParentCat(isSelected ? 'ALL' : cat.id);
-                      setSelectedEquivGroup('');
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors ${
-                      isSelected
-                        ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    {cat.label} ({cnt})
-                  </button>
-                );
-              })}
-              {untaggedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedParentCat(selectedParentCat === 'untagged' ? 'ALL' : 'untagged');
-                    setSelectedEquivGroup('');
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors ${
-                    selectedParentCat === 'untagged'
-                      ? 'bg-amber-600 text-white border-amber-600'
-                      : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                  }`}
-                >
-                  Untagged ({untaggedCount})
-                </button>
-              )}
-            </div>
-
-            {/* Level 2: Staggered Sub-Category Facets */}
-            {activeSubGroups.length > 0 && (
-              <div className="flex items-center gap-1.5 flex-wrap pl-3 border-l-2 border-blue-300 bg-blue-50/40 p-2 rounded-r-xl">
-                <span className="text-[10px] font-bold text-blue-800 uppercase tracking-wider mr-1">
-                  Narrow Down:
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedEquivGroup('')}
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition-colors ${
-                    !selectedEquivGroup
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-white text-blue-800 border-blue-200 hover:bg-blue-100'
-                  }`}
-                >
-                  All in Category
-                </button>
-                {activeSubGroups.map((g) => (
-                  <button
-                    key={g.group}
-                    type="button"
-                    onClick={() =>
-                      setSelectedEquivGroup(selectedEquivGroup === g.group ? '' : g.group)
-                    }
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition-colors ${
-                      selectedEquivGroup === g.group
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'bg-white text-indigo-800 border-indigo-200 hover:bg-indigo-100'
-                    }`}
-                  >
-                    {getSubCategoryShortLabel(g.group)} ({g.count})
-                  </button>
-                ))}
-              </div>
             )}
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-slate-500">
-            <span className="flex items-center gap-1 font-medium">
-              <TrendingDown className="w-3.5 h-3.5 text-emerald-600" />
-              Sorted by <strong>cheapest effective net cost</strong> first
+          {/* All Categories listed below search */}
+          <div className="flex items-center gap-1.5 flex-wrap pt-1">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-1">
+              Categories:
             </span>
-            <span>
-              {isSearching ? 'Searching...' : `Showing ${items.length} matching items`}
-            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedParentCat('ALL');
+                setSelectedEquivGroup('');
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                selectedParentCat === 'ALL' && !selectedEquivGroup
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              All Categories
+            </button>
+            {PARENT_CATEGORIES.map((cat) => {
+              const cnt = parentCategoryCounts[cat.id] || 0;
+              if (cnt === 0) return null;
+              const isSelected = selectedParentCat === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedParentCat(isSelected ? 'ALL' : cat.id);
+                    setSelectedEquivGroup('');
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                    isSelected
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {cat.label} ({cnt})
+                </button>
+              );
+            })}
+            {untaggedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedParentCat(selectedParentCat === 'untagged' ? 'ALL' : 'untagged');
+                  setSelectedEquivGroup('');
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                  selectedParentCat === 'untagged'
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                Untagged ({untaggedCount})
+              </button>
+            )}
           </div>
         </section>
 
-        {/* Results Table */}
-        <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        {/* Main 2-Column Storefront: Left Filter Sidebar + Right Results */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Left Column: Filter By */}
+          <aside className="lg:col-span-3 bg-white rounded-2xl border border-slate-200 shadow-xs p-4 space-y-5 lg:sticky lg:top-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                Filter By
+              </h2>
+              {(selectedMfg !== 'ALL' || selectedParentCat !== 'ALL' || selectedEquivGroup || searchQuery) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMfg('ALL');
+                    setSelectedParentCat('ALL');
+                    setSelectedEquivGroup('');
+                    setSearchQuery('');
+                  }}
+                  className="text-[11px] font-bold text-blue-600 hover:underline"
+                >
+                  Clear All
+                </button>
+              )}
+            </div>
+
+            {/* Category-Specific Labels (shown when a category is selected) */}
+            {activeSubGroups.length > 0 && (
+              <div className="space-y-2 pb-4 border-b border-slate-100">
+                <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-blue-800">
+                  {PARENT_CATEGORIES.find((c) => c.id === selectedParentCat)?.label || 'Category'} Labels
+                </h3>
+                <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEquivGroup('')}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-between transition-colors ${
+                      !selectedEquivGroup
+                        ? 'bg-blue-50 text-blue-700 font-bold border border-blue-200'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>All in Category</span>
+                  </button>
+                  {activeSubGroups.map((g) => {
+                    const active = selectedEquivGroup === g.group;
+                    return (
+                      <button
+                        key={g.group}
+                        type="button"
+                        onClick={() => setSelectedEquivGroup(active ? '' : g.group)}
+                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
+                          active
+                            ? 'bg-indigo-600 text-white font-bold'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="truncate">{getSubCategoryShortLabel(g.group)}</span>
+                        <span
+                          className={`text-[10px] font-bold ml-2 ${
+                            active ? 'text-indigo-100' : 'text-slate-400'
+                          }`}
+                        >
+                          {g.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Brands Filter */}
+            <div className="space-y-2 pb-4 border-b border-slate-100">
+              <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                Brands
+              </h3>
+              <div className="space-y-1 max-h-56 overflow-y-auto pr-1">
+                {manufacturers.map((mfg) => {
+                  const active = selectedMfg === mfg;
+                  return (
+                    <button
+                      key={mfg}
+                      type="button"
+                      onClick={() => setSelectedMfg(mfg)}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 transition-colors ${
+                        active
+                          ? 'bg-slate-900 text-white font-bold'
+                          : 'text-slate-700 hover:bg-slate-50 font-medium'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          active ? 'bg-emerald-400' : 'bg-slate-300'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {mfg === 'ALL' ? 'All Brands' : mfg}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Categories Filter (repeated in sidebar) */}
+            <div className="space-y-2">
+              <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                Categories
+              </h3>
+              <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedParentCat('ALL');
+                    setSelectedEquivGroup('');
+                  }}
+                  className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
+                    selectedParentCat === 'ALL'
+                      ? 'bg-slate-900 text-white font-bold'
+                      : 'text-slate-700 hover:bg-slate-50 font-medium'
+                  }`}
+                >
+                  <span>All Categories</span>
+                </button>
+                {PARENT_CATEGORIES.map((cat) => {
+                  const cnt = parentCategoryCounts[cat.id] || 0;
+                  if (cnt === 0) return null;
+                  const active = selectedParentCat === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedParentCat(active ? 'ALL' : cat.id);
+                        setSelectedEquivGroup('');
+                      }}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
+                        active
+                          ? 'bg-blue-600 text-white font-bold'
+                          : 'text-slate-700 hover:bg-slate-50 font-medium'
+                      }`}
+                    >
+                      <span className="truncate">{cat.label}</span>
+                      <span
+                        className={`text-[10px] font-bold ml-2 ${
+                          active ? 'text-blue-100' : 'text-slate-400'
+                        }`}
+                      >
+                        {cnt}
+                      </span>
+                    </button>
+                  );
+                })}
+                {untaggedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedParentCat(selectedParentCat === 'untagged' ? 'ALL' : 'untagged');
+                      setSelectedEquivGroup('');
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
+                      selectedParentCat === 'untagged'
+                        ? 'bg-amber-600 text-white font-bold'
+                        : 'text-amber-800 hover:bg-amber-50 font-medium'
+                    }`}
+                  >
+                    <span>Untagged</span>
+                    <span className="text-[10px] font-bold ml-2">{untaggedCount}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </aside>
+
+          {/* Right Column: Results Table */}
+          <div className="lg:col-span-9 space-y-3">
+            <div className="bg-white px-4 py-2.5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="flex items-center gap-1 font-medium">
+                  <TrendingDown className="w-3.5 h-3.5 text-emerald-600" />
+                  Sorted by <strong>cheapest effective net cost</strong> first
+                </span>
+                {selectedEquivGroup && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEquivGroup('')}
+                    className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200"
+                  >
+                    {getSubCategoryShortLabel(selectedEquivGroup)} ✕
+                  </button>
+                )}
+              </div>
+              <span className="font-semibold text-slate-700">
+                {isSearching ? 'Searching...' : `Showing ${items.length} matching items`}
+              </span>
+            </div>
+
+            <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
@@ -1290,6 +1418,8 @@ export default function PricingPage() {
             </table>
           </div>
         </section>
+          </div>
+        </div>
       </main>
 
       {/* Slide-Over Job Quote Cart Drawer */}
