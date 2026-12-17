@@ -260,6 +260,27 @@ export const STORE_CATEGORIES: StoreCategoryDef[] = [
       'Features',
     ],
   },
+  {
+    id: 'spare_parts',
+    label: 'Spare Parts',
+    filterFields: [
+      'Product Type',
+      'Material',
+      'Finish / Color',
+      'Features',
+    ],
+  },
+  {
+    id: 'uncategorized',
+    label: 'Uncategorized',
+    filterFields: [
+      'Product Type',
+      'Mounting',
+      'Material',
+      'Finish / Color',
+      'Features',
+    ],
+  },
 ];
 
 export const STORE_CATEGORY_MAP = new Map<string, StoreCategoryDef>(
@@ -342,7 +363,14 @@ export function classifyStoreCategory(text: string): string | null {
   if (/hook|shelf|mop.*holder|broom.*holder|utility\s*shelf|towel\s*pin|towel\s*bar|toilet\s*brush|mobile\s*device\s*holder/.test(t)) {
     return 'coat_hooks';
   }
-  return null;
+  if (
+    /spare\s*part|replacement|repair\s*kit|service\s*kit|anchor|flange|mounting\s*kit|mounting\s*bracket|clamp|screw|hinge|latch|spindle|roller|key\b|pump\b|valve|gasket|motor\b|sensor\b|transformer|power\s*supply|liner\b|receptacle\s*insert|bottle\b|reservoir/.test(
+      t
+    )
+  ) {
+    return 'spare_parts';
+  }
+  return 'uncategorized';
 }
 
 export function extractProductAttributes(item: {

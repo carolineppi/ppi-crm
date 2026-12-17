@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
-  Download,
   Upload,
   Search,
   DollarSign,
@@ -1282,35 +1281,6 @@ export default function PricingPage() {
                 })}
               </div>
             </div>
-
-            {/* Download Original Price Books */}
-            {books.length > 0 && (
-              <div className="space-y-2 pt-4 border-t border-slate-100">
-                <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                  Download Price Books
-                </h3>
-                <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
-                  {books
-                    .filter((b) => selectedMfg === 'ALL' || b.manufacturer === selectedMfg)
-                    .map((b) => (
-                      <a
-                        key={b.id}
-                        href={`/api/pricing/books/${encodeURIComponent(b.id)}/download`}
-                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-xs transition-colors group"
-                        title={`Download ${b.book_name}`}
-                      >
-                        <div className="min-w-0">
-                          <div className="font-bold text-slate-800 group-hover:text-blue-800 truncate">
-                            {b.manufacturer}
-                          </div>
-                          <div className="text-[10px] text-slate-500 truncate">{b.book_name}</div>
-                        </div>
-                        <Download className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 shrink-0" />
-                      </a>
-                    ))}
-                </div>
-              </div>
-            )}
           </aside>
 
           {/* Right Column: Results Table */}
