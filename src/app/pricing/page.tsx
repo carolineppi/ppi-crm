@@ -1324,10 +1324,9 @@ export default function PricingPage() {
                         isCheapest ? 'bg-emerald-50/50' : ''
                       }`}
                     >
-                      {/* Left: SKU + Mfg stacked above Equivalent Group */}
-                      <div className="lg:w-52 shrink-0 space-y-1.5">
+                      {/* Left: Brand + SKU */}
+                      <div className="lg:w-44 shrink-0 space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono font-bold text-slate-900">{item.sku}</span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                               MFG_BADGES[item.manufacturer] ||
@@ -1336,59 +1335,11 @@ export default function PricingPage() {
                           >
                             {item.manufacturer}
                           </span>
+                          <span className="font-mono font-bold text-slate-900">{item.sku}</span>
                         </div>
                         {item.alt_sku && (
                           <div className="text-[10px] text-slate-500">Old: {item.alt_sku}</div>
                         )}
-                        <div>
-                          {editingEquivItemId === item.id ? (
-                            <div className="flex items-center gap-1">
-                              <input
-                                type="text"
-                                value={equivInput}
-                                onChange={(e) => setEquivInput(e.target.value)}
-                                placeholder="e.g. 36in Grab Bar"
-                                className="w-32 px-1.5 py-0.5 text-[11px] border border-blue-300 rounded"
-                                autoFocus
-                              />
-                              <button
-                                onClick={() => handleSaveEquivGroup(item.id)}
-                                className="p-1 bg-blue-600 text-white rounded"
-                              >
-                                <Check className="w-3 h-3" />
-                              </button>
-                            </div>
-                          ) : item.equivalent_group ? (
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <button
-                                onClick={() => setSelectedEquivGroup(item.equivalent_group || '')}
-                                className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold hover:bg-indigo-100"
-                              >
-                                {item.equivalent_group}
-                              </button>
-                              <button
-                                onClick={() => {
-                                  setEditingEquivItemId(item.id);
-                                  setEquivInput(item.equivalent_group || '');
-                                }}
-                                className="text-[10px] text-slate-400 hover:text-slate-700"
-                              >
-                                Edit
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => {
-                                setEditingEquivItemId(item.id);
-                                setEquivInput('');
-                              }}
-                              className="text-[11px] text-slate-400 hover:text-blue-600 flex items-center gap-1"
-                            >
-                              <Tag className="w-3 h-3" />
-                              <span>Tag Group</span>
-                            </button>
-                          )}
-                        </div>
                       </div>
 
                       {/* Middle: Wide Wrapping Description + Wrapping Category & Attribute Pills */}
