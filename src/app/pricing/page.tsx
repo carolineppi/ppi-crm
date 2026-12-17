@@ -1306,116 +1306,41 @@ export default function PricingPage() {
               </span>
             </div>
 
-            <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-100 text-slate-600 uppercase text-[10px] font-bold tracking-wider border-b border-slate-200">
-                  <th className="py-2.5 px-3">Mfg</th>
-                  <th className="py-2.5 px-3">SKU</th>
-                  <th className="py-2.5 px-3">Description &amp; Category</th>
-                  <th className="py-2.5 px-3 text-right">List Price</th>
-                  <th className="py-2.5 px-3 text-right">Mult / Source</th>
-                  <th className="py-2.5 px-3 text-right">Net Cost</th>
-                  <th className="py-2.5 px-3 text-right">MAP / Ship</th>
-                  <th className="py-2.5 px-3">Equivalent Group</th>
-                  <th className="py-2.5 px-3 text-right">Quote Cart</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {items.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="py-10 text-center text-slate-400">
-                      {books.length === 0
-                        ? 'Upload a price sheet to start comparing prices.'
-                        : 'No matching items found. Try another SKU or keyword.'}
-                    </td>
-                  </tr>
-                ) : (
-                  items.map((item, idx) => {
-                    const isCheapest = idx === 0 && item.effective_net_price !== null;
-                    return (
-                      <tr
-                        key={item.id}
-                        className={`hover:bg-slate-50/80 ${isCheapest ? 'bg-emerald-50/50' : ''}`}
-                      >
-                        <td className="py-2.5 px-3 whitespace-nowrap">
+            <section className="bg-white rounded-2xl border border-slate-200 shadow-xs divide-y divide-slate-100 overflow-hidden">
+              {items.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  {books.length === 0
+                    ? 'Upload a price sheet to start comparing prices.'
+                    : 'No matching items found. Try another SKU or keyword.'}
+                </div>
+              ) : (
+                items.map((item, idx) => {
+                  const isCheapest = idx === 0 && item.effective_net_price !== null;
+                  const inCart = cartItems.find((c) => c.priceItemId === item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-3.5 sm:px-4 hover:bg-slate-50/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs ${
+                        isCheapest ? 'bg-emerald-50/50' : ''
+                      }`}
+                    >
+                      {/* Left: SKU + Mfg stacked above Equivalent Group */}
+                      <div className="lg:w-52 shrink-0 space-y-1.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono font-bold text-slate-900">{item.sku}</span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                              MFG_BADGES[item.manufacturer] || 'bg-slate-100 text-slate-800 border-slate-200'
+                              MFG_BADGES[item.manufacturer] ||
+                              'bg-slate-100 text-slate-800 border-slate-200'
                             }`}
                           >
                             {item.manufacturer}
                           </span>
-                        </td>
-                        <td className="py-2.5 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
-                          <div>{item.sku}</div>
-                          {item.alt_sku && (
-                            <div className="text-[10px] text-slate-500 font-normal">
-                              Old: {item.alt_sku}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 max-w-md">
-                          <div className="font-medium text-slate-900">{item.description}</div>
-                          <div className="text-[10px] text-slate-500 flex items-center gap-1.5 flex-wrap mt-1">
-                            {(item as any).store_category_label && (
-                              <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
-                                {(item as any).store_category_label}
-                              </span>
-                            )}
-                            {Object.entries(((item as any).attributes || {}) as Record<string, string[]>)
-                              .flatMap(([k, vals]) => vals.map((v) => ({ k, v })))
-                              .slice(0, 6)
-                              .map(({ k, v }) => (
-                                <span
-                                  key={`${k}:${v}`}
-                                  className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200"
-                                  title={k}
-                                >
-                                  {v}
-                                </span>
-                              ))}
-                            {item.availability && (
-                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
-                                {item.availability}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono text-slate-600 whitespace-nowrap">
-                          {formatCurrency(item.list_price)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                          {item.distributor_net_price !== null ? (
-                            <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold">
-                              Direct Net
-                            </span>
-                          ) : (
-                            <span className="font-mono text-slate-600">×{item.multiplier}</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                          <span
-                            className={`font-mono font-black text-sm ${
-                              isCheapest ? 'text-emerald-700' : 'text-slate-900'
-                            }`}
-                          >
-                            {formatCurrency(item.effective_net_price)}
-                          </span>
-                          {isCheapest && (
-                            <div className="text-[9px] font-bold text-emerald-700 uppercase">
-                              Cheapest
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-[11px] text-slate-500 whitespace-nowrap">
-                          <div>MAP: {formatCurrency(item.map_price)}</div>
-                          {item.shipping_flat_rate !== null && (
-                            <div>Ship: {formatCurrency(item.shipping_flat_rate)}</div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
+                        </div>
+                        {item.alt_sku && (
+                          <div className="text-[10px] text-slate-500">Old: {item.alt_sku}</div>
+                        )}
+                        <div>
                           {editingEquivItemId === item.id ? (
                             <div className="flex items-center gap-1">
                               <input
@@ -1423,7 +1348,7 @@ export default function PricingPage() {
                                 value={equivInput}
                                 onChange={(e) => setEquivInput(e.target.value)}
                                 placeholder="e.g. 36in Grab Bar"
-                                className="w-28 px-1.5 py-0.5 text-[11px] border border-blue-300 rounded"
+                                className="w-32 px-1.5 py-0.5 text-[11px] border border-blue-300 rounded"
                                 autoFocus
                               />
                               <button
@@ -1434,7 +1359,7 @@ export default function PricingPage() {
                               </button>
                             </div>
                           ) : item.equivalent_group ? (
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <button
                                 onClick={() => setSelectedEquivGroup(item.equivalent_group || '')}
                                 className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold hover:bg-indigo-100"
@@ -1463,34 +1388,95 @@ export default function PricingPage() {
                               <span>Tag Group</span>
                             </button>
                           )}
-                        </td>
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                          {(() => {
-                            const inCart = cartItems.find((c) => c.priceItemId === item.id);
-                            return (
-                              <button
-                                type="button"
-                                onClick={() => addToCart(item)}
-                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors inline-flex items-center gap-1 ${
-                                  inCart
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                                    : 'bg-blue-600 text-white border-blue-600 hover:bg-blue-500'
-                                }`}
+                        </div>
+                      </div>
+
+                      {/* Middle: Wide Wrapping Description + Wrapping Category & Attribute Pills */}
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="font-semibold text-slate-900 leading-snug">
+                          {item.description}
+                        </div>
+                        <div className="text-[10px] text-slate-500 flex items-center gap-1.5 flex-wrap">
+                          {(item as any).store_category_label && (
+                            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                              {(item as any).store_category_label}
+                            </span>
+                          )}
+                          {Object.entries(((item as any).attributes || {}) as Record<string, string[]>)
+                            .flatMap(([k, vals]) => vals.map((v) => ({ k, v })))
+                            .map(({ k, v }) => (
+                              <span
+                                key={`${k}:${v}`}
+                                className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200"
+                                title={k}
                               >
-                                <Plus className="w-3 h-3" />
-                                <span>{inCart ? `In Cart (${inCart.quantity})` : 'Add'}</span>
-                              </button>
-                            );
-                          })()}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                                {v}
+                              </span>
+                            ))}
+                          {item.availability && (
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                              {item.availability}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Right: List Price, Mult/Direct Net, Net Cost, MAP/Ship, + Add */}
+                      <div className="flex items-center justify-between lg:justify-end gap-4 shrink-0 flex-wrap sm:flex-nowrap pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
+                        <span className="font-mono text-slate-600 whitespace-nowrap">
+                          {formatCurrency(item.list_price)}
+                        </span>
+
+                        <div className="whitespace-nowrap">
+                          {item.distributor_net_price !== null ? (
+                            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold">
+                              Direct Net
+                            </span>
+                          ) : (
+                            <span className="font-mono text-slate-600">×{item.multiplier}</span>
+                          )}
+                        </div>
+
+                        <div className="text-right whitespace-nowrap">
+                          <span
+                            className={`font-mono font-black text-sm ${
+                              isCheapest ? 'text-emerald-700' : 'text-slate-900'
+                            }`}
+                          >
+                            {formatCurrency(item.effective_net_price)}
+                          </span>
+                          {isCheapest && (
+                            <div className="text-[9px] font-bold text-emerald-700 uppercase">
+                              Cheapest
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="text-right text-[11px] text-slate-500 whitespace-nowrap">
+                          <div>MAP: {formatCurrency(item.map_price)}</div>
+                          {item.shipping_flat_rate !== null && (
+                            <div>Ship: {formatCurrency(item.shipping_flat_rate)}</div>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => addToCart(item)}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-colors inline-flex items-center gap-1 whitespace-nowrap ${
+                            inCart
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                              : 'bg-blue-600 text-white border-blue-600 hover:bg-blue-500'
+                          }`}
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>{inCart ? `In Cart (${inCart.quantity})` : 'Add'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </section>
           </div>
         </div>
       </main>
