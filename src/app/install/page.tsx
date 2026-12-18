@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   ExternalLink,
   CalendarDays,
+  Trash2,
   X,
 } from 'lucide-react';
 import InstallCalendarMicroView, {
@@ -247,6 +248,25 @@ export default function InstallDepartmentDashboardPage() {
         );
         setTimeout(() => setFeedbackMsg(null), 3000);
         await loadData();
+      }
+    } finally {
+      setSavingTicketId(null);
+    }
+  };
+
+  const handleDeleteTicket = async (ticket: InstallTicketRow) => {
+    const label = ticket.job?.project_name || 'this ticket';
+    if (!confirm(`Delete ticket for "${label}" (${ticket.requested_install_date})?`)) return;
+    setSavingTicketId(ticket.id);
+    try {
+      const res = await fetch(`/api/install-tickets/${ticket.id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setFeedbackMsg(`Ticket for "${label}" deleted.`);
+        setTimeout(() => setFeedbackMsg(null), 3000);
+        await loadData();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || 'Failed to delete ticket.');
       }
     } finally {
       setSavingTicketId(null);
@@ -786,17 +806,29 @@ export default function InstallDepartmentDashboardPage() {
                         )}
                       </div>
 
-                      <div className="text-right text-xs shrink-0 space-y-0.5">
-                        <div className="text-[10px] uppercase font-bold text-slate-400">
-                          Requested Date
+                      <div className="flex items-start gap-2.5 shrink-0">
+                        <div className="text-right text-xs space-y-0.5">
+                          <div className="text-[10px] uppercase font-bold text-slate-400">
+                            Requested Date
+                          </div>
+                          <div className="text-sm font-black text-slate-900">
+                            {ticket.requested_install_date}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Est. {ticket.estimated_duration_days} day(s)
+                            {ticket.crew_size_needed ? ` • ${ticket.crew_size_needed} crew` : ''}
+                          </div>
                         </div>
-                        <div className="text-sm font-black text-slate-900">
-                          {ticket.requested_install_date}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          Est. {ticket.estimated_duration_days} day(s)
-                          {ticket.crew_size_needed ? ` • ${ticket.crew_size_needed} crew` : ''}
-                        </div>
+                        <button
+                          type="button"
+                          disabled={savingTicketId === ticket.id}
+                          onClick={() => handleDeleteTicket(ticket)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition disabled:opacity-40"
+                          title="Delete ticket"
+                          aria-label="Delete ticket"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
 

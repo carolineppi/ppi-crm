@@ -781,6 +781,19 @@ export default function JobViewerPage() {
     }
   };
 
+  const handleDeleteInstallTicket = async (ticketId: string) => {
+    if (!confirm('Delete this ticket? This cannot be undone.')) return;
+    setScheduleErrorMsg(null);
+    const res = await fetch(`/api/install-tickets/${ticketId}`, { method: 'DELETE' });
+    if (res.ok) {
+      setScheduleSavedMsg('Ticket deleted.');
+      await Promise.all([loadJob(), loadInstallCalendar()]);
+    } else {
+      const data = await res.json().catch(() => ({}));
+      setScheduleErrorMsg(data.error || 'Failed to delete ticket.');
+    }
+  };
+
   if (isLoading) {
     return <div className="p-12 text-center text-slate-500 text-sm">Loading job viewer...</div>;
   }
@@ -1235,15 +1248,26 @@ export default function JobViewerPage() {
                         : 'bg-amber-50 border-amber-200 text-amber-900'
                     }`}
                   >
-                    <div className="flex items-center justify-between font-bold">
+                    <div className="flex items-center justify-between gap-2 font-bold">
                       <span>
                         {t.status === 'confirmed'
                           ? `Confirmed: ${t.confirmed_install_date || t.requested_install_date}`
                           : `Requested: ${t.requested_install_date}`}
                       </span>
-                      <span className="uppercase text-[10px]">
-                        {t.work_shift} • {t.status}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="uppercase text-[10px]">
+                          {t.work_shift} • {t.status}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteInstallTicket(t.id)}
+                          className="p-0.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                          title="Delete ticket"
+                          aria-label="Delete ticket"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                     {t.assigned_crew && (
                       <div>

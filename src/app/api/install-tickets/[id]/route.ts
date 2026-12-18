@@ -122,7 +122,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
-  const { errorResponse } = await requireApiAuth(['admin', 'install_coordinator']);
+  const { errorResponse } = await requireApiAuth(['admin', 'install_coordinator', 'pm']);
   if (errorResponse) return errorResponse;
   try {
     const { id } = await params;
