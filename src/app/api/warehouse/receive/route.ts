@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { deriveJobWarehouseStatus } from '@/lib/warehouse/helpers';
+import { encodeWarehouseMeta, parseWarehouseMeta } from '@/lib/warehouse/poLifecycle';
 import { requireApiAuth } from '@/lib/auth/rbac';
 
 export async function POST(request: NextRequest) {
@@ -21,11 +22,22 @@ export async function POST(request: NextRequest) {
       ? String(body.stagingLocation).trim()
       : null;
     const notes = body.notes ? String(body.notes).trim() : null;
+    const dateReceived = body.dateReceived
+      ? String(body.dateReceived).trim()
+      : new Date().toISOString().slice(0, 10);
+    const piecesReceived =
+      body.piecesReceived !== undefined && body.piecesReceived !== null && body.piecesReceived !== ''
+        ? Number(body.piecesReceived)
+        : null;
+    const hasProblems = Boolean(body.hasProblems);
+    const problemDetails = body.problemDetails ? String(body.problemDetails).trim() : null;
+    const receivedPhotos = Array.isArray(body.receivedPhotos) ? body.receivedPhotos : [];
     const itemsReceived = Array.isArray(body.itemsReceived) ? body.itemsReceived : [];
     const markFullReceived = Boolean(body.markFullReceived);
 
     const hasDiscrepancy =
       Boolean(body.hasDiscrepancy) ||
+      hasProblems ||
       itemsReceived.some(
         (it: any) =>
           (Number(it.qtyDamaged) || 0) > 0 ||
@@ -82,15 +94,34 @@ export async function POST(request: NextRequest) {
           ? 'received'
           : 'partial';
 
+      const { meta: prevWhMeta } = parseWarehouseMeta(po.notes);
+      const nextWhMeta = {
+        ...prevWhMeta,
+        stage: prevWhMeta.stage === 'dispatched' || prevWhMeta.stage === 'returned'
+          ? prevWhMeta.stage
+          : ('received' as const),
+        dateReceived,
+        piecesReceived,
+        hasProblems,
+        problemDetails,
+        receivedPhotos: [
+          ...(Array.isArray(prevWhMeta.receivedPhotos) ? prevWhMeta.receivedPhotos : []),
+          ...receivedPhotos,
+        ],
+        receivingNotes: notes || prevWhMeta.receivingNotes || null,
+      };
+      const updatedNotes = encodeWarehouseMeta(nextWhMeta, po.notes);
+
       const { data: savedPo, error: updatePoErr } = await supabase
         .from('job_purchase_orders')
         .update({
           status: newPoStatus,
-          actual_delivery_date: new Date().toISOString().slice(0, 10),
+          actual_delivery_date: dateReceived,
           warehouse_location: stagingLocation || po.warehouse_location || null,
           packing_slip_number: packingSlipNumber || po.packing_slip_number || null,
           received_by: receivedBy || po.received_by || null,
           has_damage_or_shortage: hasDiscrepancy,
+          notes: updatedNotes,
           items: updatedItems,
           updated_at: new Date().toISOString(),
         })

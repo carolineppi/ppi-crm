@@ -17,6 +17,9 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   ClipboardCheck,
+  Camera,
+  RotateCcw,
+  Send,
   X,
 } from 'lucide-react';
 import {
@@ -24,6 +27,7 @@ import {
   INVENTORY_CATEGORIES,
   getWarehouseStatusMeta,
 } from '@/lib/warehouse/helpers';
+import { parseWarehouseMeta, WarehousePhoto } from '@/lib/warehouse/poLifecycle';
 
 type TabKey = 'receiving' | 'staging' | 'loadout' | 'inventory';
 
@@ -45,11 +49,21 @@ export default function WarehousePage() {
   const [lowStockOnly, setLowStockOnly] = useState(false);
 
   // Filters
-  const [poFilter, setPoFilter] = useState<'pending' | 'partial' | 'discrepancy' | 'received' | 'all'>('pending');
+  const [poFilter, setPoFilter] = useState<
+    'pending' | 'partial' | 'discrepancy' | 'received' | 'dispatched' | 'returned' | 'all'
+  >('pending');
   const [stagingFilter, setStagingFilter] = useState<string>('all');
 
   // Receive PO Modal
   const [receivingPo, setReceivingPo] = useState<any | null>(null);
+  const [rcvDateReceived, setRcvDateReceived] = useState(
+    () => new Date().toISOString().slice(0, 10)
+  );
+  const [rcvPiecesReceived, setRcvPiecesReceived] = useState('');
+  const [rcvHasProblems, setRcvHasProblems] = useState(false);
+  const [rcvProblemDetails, setRcvProblemDetails] = useState('');
+  const [rcvPhotos, setRcvPhotos] = useState<WarehousePhoto[]>([]);
+  const [isUploadingRcvPhoto, setIsUploadingRcvPhoto] = useState(false);
   const [rcvPackingSlip, setRcvPackingSlip] = useState('');
   const [rcvCarrier, setRcvCarrier] = useState('');
   const [rcvBayPreset, setRcvBayPreset] = useState('Bay A');
@@ -57,6 +71,20 @@ export default function WarehousePage() {
   const [rcvNotes, setRcvNotes] = useState('');
   const [rcvLines, setRcvLines] = useState<any[]>([]);
   const [isSavingReceipt, setIsSavingReceipt] = useState(false);
+
+  // Dispatch PO Modal
+  const [dispatchingPo, setDispatchingPo] = useState<any | null>(null);
+  const [dispatchDate, setDispatchDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dispatchNotes, setDispatchNotes] = useState('');
+  const [isSavingDispatch, setIsSavingDispatch] = useState(false);
+
+  // Return PO Modal
+  const [returningPo, setReturningPo] = useState<any | null>(null);
+  const [returnDate, setReturnDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [returnReason, setReturnReason] = useState('');
+  const [returnPhotos, setReturnPhotos] = useState<WarehousePhoto[]>([]);
+  const [isUploadingReturnPhoto, setIsUploadingReturnPhoto] = useState(false);
+  const [isSavingReturn, setIsSavingReturn] = useState(false);
 
   // Add Stock SKU Modal
   const [showNewSkuModal, setShowNewSkuModal] = useState(false);
@@ -121,7 +149,17 @@ export default function WarehousePage() {
   };
 
   const openReceiveModal = (po: any) => {
+    const { meta } = parseWarehouseMeta(po.notes);
     setReceivingPo(po);
+    setRcvDateReceived(meta.dateReceived || po.actual_delivery_date || new Date().toISOString().slice(0, 10));
+    setRcvPiecesReceived(
+      meta.piecesReceived !== undefined && meta.piecesReceived !== null
+        ? String(meta.piecesReceived)
+        : ''
+    );
+    setRcvHasProblems(Boolean(meta.hasProblems || po.has_damage_or_shortage));
+    setRcvProblemDetails(meta.problemDetails || '');
+    setRcvPhotos([]);
     setRcvPackingSlip(po.packing_slip_number || '');
     setRcvCarrier('');
     const existingLoc = po.warehouse_location || po.job?.warehouse_location || 'Bay A';
@@ -132,7 +170,7 @@ export default function WarehousePage() {
       setRcvBayPreset('CUSTOM');
       setRcvBayCustom(existingLoc);
     }
-    setRcvNotes('');
+    setRcvNotes(meta.receivingNotes || '');
     const poItems = Array.isArray(po.items) ? po.items : [];
     setRcvLines(
       poItems.map((it: any, index: number) => {
@@ -154,6 +192,33 @@ export default function WarehousePage() {
     );
   };
 
+  const uploadWarehousePhoto = async (
+    poId: string,
+    files: FileList | null,
+    kind: 'received' | 'returned'
+  ) => {
+    if (!files || files.length === 0) return;
+    if (kind === 'received') setIsUploadingRcvPhoto(true);
+    else setIsUploadingReturnPhoto(true);
+    try {
+      for (const file of Array.from(files)) {
+        const fd = new FormData();
+        fd.append('poId', poId);
+        fd.append('kind', kind);
+        fd.append('file', file);
+        const res = await fetch('/api/warehouse/upload', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (res.ok && data.photo) {
+          if (kind === 'received') setRcvPhotos((prev) => [...prev, data.photo]);
+          else setReturnPhotos((prev) => [...prev, data.photo]);
+        }
+      }
+    } finally {
+      if (kind === 'received') setIsUploadingRcvPhoto(false);
+      else setIsUploadingReturnPhoto(false);
+    }
+  };
+
   const handleSubmitReceipt = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!receivingPo) return;
@@ -168,6 +233,11 @@ export default function WarehousePage() {
           poId: receivingPo.id,
           jobId: receivingPo.job_id,
           receivedBy: staffName || 'Warehouse',
+          dateReceived: rcvDateReceived,
+          piecesReceived: rcvPiecesReceived !== '' ? Number(rcvPiecesReceived) : null,
+          hasProblems: rcvHasProblems,
+          problemDetails: rcvProblemDetails,
+          receivedPhotos: rcvPhotos,
           packingSlipNumber: rcvPackingSlip,
           carrier: rcvCarrier,
           stagingLocation,
@@ -181,6 +251,58 @@ export default function WarehousePage() {
       }
     } finally {
       setIsSavingReceipt(false);
+    }
+  };
+
+  const handleSubmitDispatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dispatchingPo || !dispatchDate) return;
+    setIsSavingDispatch(true);
+    try {
+      const res = await fetch('/api/warehouse/lifecycle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          poId: dispatchingPo.id,
+          action: 'dispatch',
+          dispatchDate,
+          dispatchNotes,
+        }),
+      });
+      if (res.ok) {
+        setDispatchingPo(null);
+        setDispatchNotes('');
+        await loadAll();
+      }
+    } finally {
+      setIsSavingDispatch(false);
+    }
+  };
+
+  const handleSubmitReturn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!returningPo || !returnDate || !returnReason.trim()) return;
+    setIsSavingReturn(true);
+    try {
+      const res = await fetch('/api/warehouse/lifecycle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          poId: returningPo.id,
+          action: 'return',
+          returnDate,
+          returnReason,
+          returnPhotos,
+        }),
+      });
+      if (res.ok) {
+        setReturningPo(null);
+        setReturnReason('');
+        setReturnPhotos([]);
+        await loadAll();
+      }
+    } finally {
+      setIsSavingReturn(false);
     }
   };
 
@@ -263,12 +385,16 @@ export default function WarehousePage() {
   const filteredPOs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return incomingPOs.filter((po) => {
-      if (poFilter === 'pending' && !['ordered', 'shipped', 'partial', 'draft'].includes(po.status)) {
+      const { meta } = parseWarehouseMeta(po.notes);
+      const stage = meta.stage || (po.status === 'received' ? 'received' : null);
+      if (poFilter === 'pending' && (!['ordered', 'shipped', 'partial', 'draft'].includes(po.status) || stage === 'dispatched' || stage === 'returned')) {
         return false;
       }
       if (poFilter === 'partial' && po.status !== 'partial') return false;
-      if (poFilter === 'discrepancy' && !po.has_damage_or_shortage) return false;
-      if (poFilter === 'received' && po.status !== 'received') return false;
+      if (poFilter === 'discrepancy' && !po.has_damage_or_shortage && !meta.hasProblems) return false;
+      if (poFilter === 'received' && !(stage === 'received' || (po.status === 'received' && !stage))) return false;
+      if (poFilter === 'dispatched' && stage !== 'dispatched') return false;
+      if (poFilter === 'returned' && stage !== 'returned') return false;
       if (!q) return true;
       return `${po.po_number || ''} ${po.vendor || ''} ${po.tracking_number || ''} ${
         po.job?.job_number || ''
@@ -481,6 +607,8 @@ export default function WarehousePage() {
                   ['partial', 'Partial'],
                   ['discrepancy', 'Damaged / Short'],
                   ['received', 'Received'],
+                  ['dispatched', 'Dispatched'],
+                  ['returned', 'Returned'],
                   ['all', 'All POs'],
                 ] as const
               ).map(([key, label]) => (
@@ -518,7 +646,21 @@ export default function WarehousePage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {filteredPOs.map((po) => (
+                      {filteredPOs.map((po) => {
+                        const { meta: whMeta } = parseWarehouseMeta(po.notes);
+                        const stage =
+                          whMeta.stage ||
+                          (po.status === 'received'
+                            ? 'received'
+                            : po.status === 'partial'
+                              ? 'partial'
+                              : po.status);
+                        const canDispatch =
+                          (po.status === 'received' || po.status === 'partial') &&
+                          whMeta.stage !== 'dispatched' &&
+                          whMeta.stage !== 'returned';
+                        const canReturn = whMeta.stage === 'dispatched';
+                        return (
                         <tr key={po.id} className="hover:bg-slate-50">
                           <td className="px-4 py-3 font-mono font-bold text-slate-900">
                             {po.po_number}
@@ -549,48 +691,139 @@ export default function WarehousePage() {
                               </div>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-slate-700">
-                            {po.expected_delivery_date || 'TBD'}
-                            {po.actual_delivery_date && (
+                          <td className="px-4 py-3 text-slate-700 space-y-0.5">
+                            <div>ETA: {po.expected_delivery_date || 'TBD'}</div>
+                            {(whMeta.dateReceived || po.actual_delivery_date) && (
                               <div className="text-[11px] text-emerald-700 font-semibold">
-                                Rcvd: {po.actual_delivery_date}
+                                Rcvd: {whMeta.dateReceived || po.actual_delivery_date}
+                                {whMeta.piecesReceived != null ? ` (${whMeta.piecesReceived} pcs)` : ''}
+                              </div>
+                            )}
+                            {whMeta.dispatchDate && (
+                              <div className="text-[11px] text-blue-700 font-semibold">
+                                Dispatched: {whMeta.dispatchDate}
+                              </div>
+                            )}
+                            {whMeta.returnDate && (
+                              <div className="text-[11px] text-rose-700 font-semibold">
+                                Returned: {whMeta.returnDate}
                               </div>
                             )}
                           </td>
                           <td className="px-4 py-3 space-y-1">
                             <span
                               className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                                po.status === 'received'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : po.status === 'partial'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-blue-100 text-blue-800'
+                                stage === 'returned'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : stage === 'dispatched'
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : stage === 'received'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : stage === 'partial'
+                                        ? 'bg-amber-100 text-amber-800'
+                                        : 'bg-slate-100 text-slate-700'
                               }`}
                             >
-                              {po.status}
+                              {stage}
                             </span>
                             {po.warehouse_location && (
                               <div className="text-[11px] font-semibold text-slate-600">
                                 Bay: {po.warehouse_location}
                               </div>
                             )}
-                            {po.has_damage_or_shortage && (
+                            {(po.has_damage_or_shortage || whMeta.hasProblems) && (
                               <div className="text-[10px] font-bold text-rose-700 flex items-center gap-1">
-                                <AlertTriangle className="w-3 h-3" /> Damage / Shortage
+                                <AlertTriangle className="w-3 h-3" />
+                                <span>{whMeta.problemDetails || 'Problem / Damage'}</span>
+                              </div>
+                            )}
+                            {whMeta.receivingNotes && (
+                              <div className="text-[10px] text-slate-600 max-w-xs truncate" title={whMeta.receivingNotes}>
+                                Note: {whMeta.receivingNotes}
+                              </div>
+                            )}
+                            {whMeta.dispatchNotes && (
+                              <div className="text-[10px] text-blue-700 max-w-xs truncate" title={whMeta.dispatchNotes}>
+                                Dispatch: {whMeta.dispatchNotes}
+                              </div>
+                            )}
+                            {whMeta.returnReason && (
+                              <div className="text-[10px] text-rose-700 max-w-xs truncate" title={whMeta.returnReason}>
+                                Return: {whMeta.returnReason}
+                              </div>
+                            )}
+                            {((whMeta.receivedPhotos?.length || 0) > 0 || (whMeta.returnPhotos?.length || 0) > 0) && (
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {(whMeta.receivedPhotos || []).map((ph, i) => (
+                                  <a
+                                    key={`r-${i}`}
+                                    href={ph.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-semibold hover:underline"
+                                  >
+                                    Rcvd Photo {i + 1}
+                                  </a>
+                                ))}
+                                {(whMeta.returnPhotos || []).map((ph, i) => (
+                                  <a
+                                    key={`ret-${i}`}
+                                    href={ph.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-800 text-[10px] font-semibold hover:underline"
+                                  >
+                                    Return Photo {i + 1}
+                                  </a>
+                                ))}
                               </div>
                             )}
                           </td>
                           <td className="px-4 py-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => openReceiveModal(po)}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer"
-                            >
-                              Receive Delivery
-                            </button>
+                            <div className="flex flex-col sm:flex-row items-end sm:items-center justify-end gap-1.5">
+                              {whMeta.stage !== 'returned' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openReceiveModal(po)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                                >
+                                  {po.status === 'received' ? 'Update Receipt' : 'Receive'}
+                                </button>
+                              )}
+                              {canDispatch && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDispatchingPo(po);
+                                    setDispatchDate(new Date().toISOString().slice(0, 10));
+                                    setDispatchNotes('');
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                >
+                                  <Send className="w-3 h-3" />
+                                  <span>Dispatch</span>
+                                </button>
+                              )}
+                              {canReturn && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setReturningPo(po);
+                                    setReturnDate(new Date().toISOString().slice(0, 10));
+                                    setReturnReason('');
+                                    setReturnPhotos([]);
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>Return</span>
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1019,6 +1252,50 @@ export default function WarehousePage() {
               </button>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 p-3 rounded-xl border border-slate-200">
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">Date Received *</label>
+                <input
+                  type="date"
+                  required
+                  value={rcvDateReceived}
+                  onChange={(e) => setRcvDateReceived(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">Pieces Received</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={rcvPiecesReceived}
+                  onChange={(e) => setRcvPiecesReceived(e.target.value)}
+                  placeholder="Total cartons / pallets / pieces"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+              <div className="sm:col-span-2 space-y-2">
+                <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={rcvHasProblems}
+                    onChange={(e) => setRcvHasProblems(e.target.checked)}
+                    className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                  />
+                  <span>Any problems with the material? (damage, shortage, wrong item, etc.)</span>
+                </label>
+                {rcvHasProblems && (
+                  <input
+                    type="text"
+                    value={rcvProblemDetails}
+                    onChange={(e) => setRcvProblemDetails(e.target.value)}
+                    placeholder="Describe the problem with the material..."
+                    className="w-full px-3 py-1.5 border border-rose-300 rounded-lg bg-white"
+                  />
+                )}
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
                 <label className="font-bold text-slate-600 block mb-1">Packing Slip #</label>
@@ -1128,9 +1405,58 @@ export default function WarehousePage() {
               </table>
             </div>
 
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-600 block">
+                Photos of Received Material
+              </label>
+              <label className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-slate-400 bg-slate-50 hover:bg-slate-100 cursor-pointer text-xs font-bold text-slate-700">
+                <Camera className="w-4 h-4 text-emerald-600" />
+                <span>
+                  {isUploadingRcvPhoto ? 'Uploading photo(s)...' : 'Upload Received Material Photos'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  disabled={isUploadingRcvPhoto}
+                  onChange={(e) => {
+                    uploadWarehousePhoto(receivingPo.id, e.target.files, 'received');
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+              {rcvPhotos.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {rcvPhotos.map((ph, idx) => (
+                    <div
+                      key={`${ph.url}-${idx}`}
+                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px]"
+                    >
+                      <a
+                        href={ph.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-semibold text-emerald-800 hover:underline max-w-[160px] truncate"
+                      >
+                        {ph.filename}
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setRcvPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-emerald-700 hover:text-rose-600 font-bold"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div>
               <label className="text-xs font-bold text-slate-600 block mb-1">
-                Receiving / Damage Notes
+                Receiving Notes
               </label>
               <textarea
                 rows={2}
@@ -1151,11 +1477,197 @@ export default function WarehousePage() {
               </button>
               <button
                 type="submit"
-                disabled={isSavingReceipt}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                disabled={isSavingReceipt || isUploadingRcvPhoto}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <ClipboardCheck className="w-4 h-4" />
                 <span>{isSavingReceipt ? 'Saving...' : 'Confirm Receipt & Stage'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* DISPATCH MATERIAL MODAL */}
+      {dispatchingPo && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 print:hidden">
+          <form
+            onSubmit={handleSubmitDispatch}
+            className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900">
+                  Dispatch PO {dispatchingPo.po_number}
+                </h2>
+                <p className="text-slate-500">
+                  Send received material to job site: {dispatchingPo.job?.job_number}{' '}
+                  {dispatchingPo.job?.project_name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDispatchingPo(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="font-bold text-slate-600 block mb-1">Dispatch Date *</label>
+              <input
+                type="date"
+                required
+                value={dispatchDate}
+                onChange={(e) => setDispatchDate(e.target.value)}
+                className="w-full px-3 py-1.5 border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label className="font-bold text-slate-600 block mb-1">Dispatch Notes</label>
+              <textarea
+                rows={3}
+                value={dispatchNotes}
+                onChange={(e) => setDispatchNotes(e.target.value)}
+                placeholder="Driver, truck #, delivery instructions, site contact..."
+                className="w-full px-3 py-1.5 border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDispatchingPo(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingDispatch}
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{isSavingDispatch ? 'Saving...' : 'Confirm Dispatch'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* RETURN MATERIAL MODAL */}
+      {returningPo && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 print:hidden">
+          <form
+            onSubmit={handleSubmitReturn}
+            className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900">
+                  Return Material — PO {returningPo.po_number}
+                </h2>
+                <p className="text-slate-500">
+                  {returningPo.vendor} • {returningPo.job?.job_number}{' '}
+                  {returningPo.job?.project_name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReturningPo(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="font-bold text-slate-600 block mb-1">Date Returned *</label>
+              <input
+                type="date"
+                required
+                value={returnDate}
+                onChange={(e) => setReturnDate(e.target.value)}
+                className="w-full px-3 py-1.5 border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label className="font-bold text-slate-600 block mb-1">Reason Returned *</label>
+              <textarea
+                rows={3}
+                required
+                value={returnReason}
+                onChange={(e) => setReturnReason(e.target.value)}
+                placeholder="Excess material, wrong item, damaged on site, scope change..."
+                className="w-full px-3 py-1.5 border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="font-bold text-slate-600 block">Returned Photo</label>
+              <label className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-slate-400 bg-slate-50 hover:bg-slate-100 cursor-pointer font-bold text-slate-700">
+                <Camera className="w-4 h-4 text-rose-600" />
+                <span>
+                  {isUploadingReturnPhoto ? 'Uploading photo...' : 'Upload Returned Material Photo'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  disabled={isUploadingReturnPhoto}
+                  onChange={(e) => {
+                    uploadWarehousePhoto(returningPo.id, e.target.files, 'returned');
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+              {returnPhotos.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {returnPhotos.map((ph, idx) => (
+                    <div
+                      key={`${ph.url}-${idx}`}
+                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-[11px]"
+                    >
+                      <a
+                        href={ph.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-semibold text-rose-800 hover:underline max-w-[160px] truncate"
+                      >
+                        {ph.filename}
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setReturnPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-rose-700 hover:text-slate-900 font-bold"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setReturningPo(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingReturn || isUploadingReturnPhoto}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{isSavingReturn ? 'Saving...' : 'Confirm Return'}</span>
               </button>
             </div>
           </form>
