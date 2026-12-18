@@ -4,6 +4,11 @@ import {
   findBestCustomerMatches,
   upsertCustomerContact,
 } from '@/lib/customers/matchCustomer';
+import {
+  ensureJobDriveFolder,
+  isGoogleDriveConfigured,
+  syncUrlFileToJobDriveFolder,
+} from '@/lib/google/drive';
 
 export interface JobOverrides {
   jobNumber?: string | null;
@@ -300,6 +305,49 @@ export async function createOrSyncJobFromBid(
     is_historical_import: false,
     updated_at: now,
   };
+
+  // Ensure Google Drive folder (using bid's folder if present, or creating under <JobsRoot>/<PM Name> if PM assigned)
+  // and upload any non-Drive contract/scope files into the job's Drive subfolders
+  const effectivePm =
+    overrides.projectManager !== undefined
+      ? overrides.projectManager
+      : existingJob?.project_manager ?? null;
+
+  if (isGoogleDriveConfigured()) {
+    try {
+      const driveInfo = await ensureJobDriveFolder({
+        jobNumber: resolvedJobNumber,
+        projectName: payload.project_name,
+        existingFolderUrl: payload.google_drive_folder_url,
+        projectManager: effectivePm,
+      });
+      payload.google_drive_folder_url = driveInfo.folderUrl;
+
+      if (payload.contract_url) {
+        const driveContractUrl = await syncUrlFileToJobDriveFolder({
+          folderId: driveInfo.folderId,
+          subfolders: driveInfo.subfolders,
+          category: 'contracts',
+          filename: payload.contract_filename,
+          sourceUrl: payload.contract_url,
+        }).catch(() => null);
+        if (driveContractUrl) payload.contract_url = driveContractUrl;
+      }
+
+      if (payload.scope_pdf_url) {
+        const driveScopeUrl = await syncUrlFileToJobDriveFolder({
+          folderId: driveInfo.folderId,
+          subfolders: driveInfo.subfolders,
+          category: 'scope',
+          filename: payload.scope_pdf_filename,
+          sourceUrl: payload.scope_pdf_url,
+        }).catch(() => null);
+        if (driveScopeUrl) payload.scope_pdf_url = driveScopeUrl;
+      }
+    } catch (driveErr) {
+      console.warn('Non-fatal: failed to provision/sync job Google Drive folder:', driveErr);
+    }
+  }
 
   if (existingJob?.id) {
     const { data, error } = await supabase

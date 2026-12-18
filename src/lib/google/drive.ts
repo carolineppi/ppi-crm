@@ -23,13 +23,16 @@ export const CATEGORY_TO_SUBFOLDER: Record<JobDriveCategory, string> = {
   install_photos: '04 Install Photos & Closeout',
 };
 
+export const JOBS_DRIVE_ROOT_FOLDER_ID =
+  process.env.GOOGLE_DRIVE_JOBS_ROOT_FOLDER_ID || '15-KxZ89Ptv3shgAz16u5KX-VqA1nol2K';
+
 let cachedToken: { token: string; expiresAt: number } | null = null;
 
 export function isGoogleDriveConfigured(): boolean {
   return Boolean(
     process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL &&
       process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY &&
-      process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID
+      (process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID || JOBS_DRIVE_ROOT_FOLDER_ID)
   );
 }
 
@@ -175,12 +178,16 @@ export async function ensureJobDriveStructure(params: {
   jobNumber?: string | null;
   projectName: string;
   existingFolderUrl?: string | null;
+  projectManager?: string | null;
 }): Promise<{
   folderId: string;
   folderUrl: string;
   subfolders: Record<string, string>;
 }> {
-  const rootId = process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID;
+  const rootId =
+    process.env.GOOGLE_DRIVE_JOBS_ROOT_FOLDER_ID ||
+    JOBS_DRIVE_ROOT_FOLDER_ID ||
+    process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID;
   if (!rootId) {
     throw new Error('GOOGLE_DRIVE_ROOT_FOLDER_ID is not configured');
   }
@@ -189,6 +196,10 @@ export async function ensureJobDriveStructure(params: {
   let folderUrl = params.existingFolderUrl?.trim() || '';
 
   if (!folderId) {
+    const parentSubfolderName = (params.projectManager || '').trim() || 'Unassigned';
+    const parentFolder = await findOrCreateFolder(parentSubfolderName, rootId);
+    const parentId = parentFolder.id;
+
     const folderName = [
       params.jobNumber ? `[${params.jobNumber}]` : '',
       params.projectName || 'Job Folder',
@@ -196,7 +207,7 @@ export async function ensureJobDriveStructure(params: {
       .filter(Boolean)
       .join(' ')
       .slice(0, 120);
-    const created = await findOrCreateFolder(folderName, rootId);
+    const created = await findOrCreateFolder(folderName, parentId);
     folderId = created.id;
     folderUrl = created.webViewLink;
   } else if (!folderUrl) {
@@ -210,6 +221,118 @@ export async function ensureJobDriveStructure(params: {
   }
 
   return { folderId, folderUrl, subfolders };
+}
+
+export const ensureJobDriveFolder = ensureJobDriveStructure;
+
+export async function moveAndRenameJobDriveFolder(params: {
+  folderId: string;
+  newParentName: string;
+  jobNumber?: string | null;
+  projectName?: string | null;
+}): Promise<void> {
+  const rootId =
+    process.env.GOOGLE_DRIVE_JOBS_ROOT_FOLDER_ID ||
+    JOBS_DRIVE_ROOT_FOLDER_ID ||
+    process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID;
+  if (!rootId) return;
+
+  const token = await getGoogleDriveAccessToken();
+  const metaRes = await fetch(
+    `${DRIVE_API_BASE}/files/${encodeURIComponent(params.folderId)}?fields=id,name,parents&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const meta = await metaRes.json();
+  if (!metaRes.ok || !meta?.id) return;
+
+  const currentParents: string[] = Array.isArray(meta.parents) ? meta.parents : [];
+  if (currentParents.length === 0) return;
+
+  // Verify the folder lives under the Jobs root (either directly or inside a subfolder like Unassigned / another PM)
+  const parentMetaRes = await fetch(
+    `${DRIVE_API_BASE}/files/${encodeURIComponent(currentParents[0])}?fields=id,parents&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const parentMeta = await parentMetaRes.json().catch(() => null);
+  const grandParents: string[] = Array.isArray(parentMeta?.parents) ? parentMeta.parents : [];
+  const isInsideJobsRoot =
+    currentParents.includes(rootId) || grandParents.includes(rootId);
+  if (!isInsideJobsRoot) {
+    // Do not relocate external folders that were linked manually outside the Jobs root
+    return;
+  }
+
+  const targetParent = await findOrCreateFolder(
+    (params.newParentName || '').trim() || 'Unassigned',
+    rootId
+  );
+
+  const nextName = params.projectName
+    ? [params.jobNumber ? `[${params.jobNumber}]` : '', params.projectName]
+        .filter(Boolean)
+        .join(' ')
+        .slice(0, 120)
+    : meta.name;
+
+  const needsMove = !currentParents.includes(targetParent.id);
+  const needsRename = Boolean(nextName && nextName !== meta.name);
+  if (!needsMove && !needsRename) return;
+
+  const queryParams = new URLSearchParams({ supportsAllDrives: 'true' });
+  if (needsMove) {
+    queryParams.set('addParents', targetParent.id);
+    if (currentParents.length > 0) {
+      queryParams.set('removeParents', currentParents.join(','));
+    }
+  }
+
+  await fetch(
+    `${DRIVE_API_BASE}/files/${encodeURIComponent(params.folderId)}?${queryParams.toString()}`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(needsRename ? { name: nextName } : {}),
+    }
+  );
+}
+
+export async function syncUrlFileToJobDriveFolder(params: {
+  folderId: string;
+  subfolders: Record<string, string>;
+  category: JobDriveCategory;
+  filename?: string | null;
+  sourceUrl?: string | null;
+}): Promise<string | null> {
+  const url = (params.sourceUrl || '').trim();
+  if (!url) return null;
+  if (/^https?:\/\/drive\.google\.com\//i.test(url)) {
+    return url;
+  }
+
+  const targetSubfolderName = CATEGORY_TO_SUBFOLDER[params.category];
+  const targetFolderId = params.subfolders[targetSubfolderName] || params.folderId;
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch source file (${res.status})`);
+  }
+  const arrayBuf = await res.arrayBuffer();
+  const buffer = Buffer.from(arrayBuf);
+  const mimeType = res.headers.get('content-type') || 'application/pdf';
+  const cleanName =
+    (params.filename || '').trim() ||
+    `${params.category}_${Date.now()}.pdf`;
+
+  const uploaded = await uploadFileToDrive({
+    folderId: targetFolderId,
+    filename: cleanName,
+    mimeType,
+    buffer,
+  });
+  return uploaded.webViewLink;
 }
 
 export interface DriveFileItem {

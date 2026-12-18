@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getPmInitials } from '@/lib/jobs/createJobFromBid';
+import {
+  ensureJobDriveFolder,
+  extractDriveFolderId,
+  isGoogleDriveConfigured,
+  moveAndRenameJobDriveFolder,
+  syncUrlFileToJobDriveFolder,
+} from '@/lib/google/drive';
 import { getCurrentUserContext, requireApiAuth } from '@/lib/auth/rbac';
 
 export async function GET(
@@ -152,16 +159,65 @@ export async function PATCH(
 
     if (body.projectManager !== undefined) {
       updates.pm_assigned_at = body.projectManager ? new Date().toISOString() : null;
+      const { data: currentJob } = await supabase
+        .from('jobs')
+        .select(
+          'job_number, project_name, google_drive_folder_url, contract_url, contract_filename, scope_pdf_url, scope_pdf_filename'
+        )
+        .eq('id', id)
+        .maybeSingle();
+
+      const curNum = String(currentJob?.job_number || '').trim();
       if (body.jobNumber === undefined) {
-        const { data: currentJob } = await supabase
-          .from('jobs')
-          .select('job_number')
-          .eq('id', id)
-          .maybeSingle();
-        const curNum = String(currentJob?.job_number || '').trim();
         const m = curNum.match(/^(\d{2}-\d{4})[A-Z]{2}$/i);
         if (m && m[1]) {
           updates.job_number = `${m[1]}${getPmInitials(body.projectManager)}`;
+        }
+      }
+
+      const pmName = String(body.projectManager || '').trim();
+      if (currentJob && isGoogleDriveConfigured()) {
+        try {
+          const existingFolderId = extractDriveFolderId(
+            updates.google_drive_folder_url ?? currentJob.google_drive_folder_url
+          );
+          if (existingFolderId) {
+            await moveAndRenameJobDriveFolder({
+              folderId: existingFolderId,
+              newParentName: pmName || 'Unassigned',
+              jobNumber: updates.job_number || currentJob.job_number,
+              projectName: updates.project_name || currentJob.project_name || 'Job Folder',
+            });
+          } else if (pmName) {
+            const driveInfo = await ensureJobDriveFolder({
+              jobNumber: updates.job_number || currentJob.job_number,
+              projectName: updates.project_name || currentJob.project_name || 'Job Folder',
+              projectManager: pmName,
+            });
+            updates.google_drive_folder_url = driveInfo.folderUrl;
+            if (currentJob.contract_url) {
+              const driveContractUrl = await syncUrlFileToJobDriveFolder({
+                folderId: driveInfo.folderId,
+                subfolders: driveInfo.subfolders,
+                category: 'contracts',
+                filename: currentJob.contract_filename,
+                sourceUrl: currentJob.contract_url,
+              }).catch(() => null);
+              if (driveContractUrl) updates.contract_url = driveContractUrl;
+            }
+            if (currentJob.scope_pdf_url) {
+              const driveScopeUrl = await syncUrlFileToJobDriveFolder({
+                folderId: driveInfo.folderId,
+                subfolders: driveInfo.subfolders,
+                category: 'scope',
+                filename: currentJob.scope_pdf_filename,
+                sourceUrl: currentJob.scope_pdf_url,
+              }).catch(() => null);
+              if (driveScopeUrl) updates.scope_pdf_url = driveScopeUrl;
+            }
+          }
+        } catch (driveErr) {
+          console.warn('Non-fatal: failed to provision/move job Drive folder on PM assign:', driveErr);
         }
       }
     }
