@@ -23,6 +23,7 @@ import {
   CalendarCheck2,
   Trash2,
   Edit3,
+  Upload,
 } from 'lucide-react';
 import {
   DAY_KEYS,
@@ -89,6 +90,42 @@ export default function InstallersCalendarPage() {
   const [isSavingOverride, setIsSavingOverride] = useState(false);
 
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importTypeMode, setImportTypeMode] = useState<'auto' | 'employee' | 'subcontractor'>('auto');
+  const [isImportingCsv, setIsImportingCsv] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const handleImportCsv = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!importFile) return;
+    setIsImportingCsv(true);
+    setImportError(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', importFile);
+      fd.append('typeMode', importTypeMode);
+      const res = await fetch('/api/installers/import', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setImportError(data.error || 'Failed to import CSV');
+        return;
+      }
+      setFeedbackMsg(
+        `Imported CSV: ${data.insertedCount} added, ${data.updatedCount} updated, ${data.skippedCount} skipped.`
+      );
+      setShowImportModal(false);
+      setImportFile(null);
+      await loadInstallers();
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Failed to import CSV');
+    } finally {
+      setIsImportingCsv(false);
+    }
+  };
 
   const loadInstallers = async () => {
     setIsLoading(true);
@@ -274,6 +311,17 @@ export default function InstallersCalendarPage() {
             <CalendarCheck2 className="w-3.5 h-3.5" />
             <span>Install Dept Board</span>
           </Link>
+          <button
+            type="button"
+            onClick={() => {
+              setImportError(null);
+              setShowImportModal(true);
+            }}
+            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center gap-1.5"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Import CSV</span>
+          </button>
           <button
             type="button"
             onClick={() => setShowAddForm((v) => !v)}
@@ -1009,6 +1057,92 @@ export default function InstallersCalendarPage() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {showImportModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleImportCsv}
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4 text-xs"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900">Import Installers CSV</h3>
+                <p className="text-slate-500 mt-0.5">
+                  Upload a CSV with Name (or First/Last Name), Email, and Phone Number columns.
+                  Existing installers are matched by name or email and updated with any missing
+                  contact info.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  CSV File *
+                </label>
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  required
+                  onChange={(e) => setImportFile(e.target.files?.[0] || null)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Employment Type Assignment
+                </label>
+                <select
+                  value={importTypeMode}
+                  onChange={(e) =>
+                    setImportTypeMode(e.target.value as 'auto' | 'employee' | 'subcontractor')
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                >
+                  <option value="auto">
+                    Auto-detect (@partitionplus.com = Employee, other email = Subcontractor)
+                  </option>
+                  <option value="employee">Import all as Contracted Employees</option>
+                  <option value="subcontractor">Import all as Subcontractors</option>
+                </select>
+              </div>
+            </div>
+
+            {importError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+                {importError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isImportingCsv}
+                onClick={() => setShowImportModal(false)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isImportingCsv || !importFile}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold disabled:opacity-50 flex items-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{isImportingCsv ? 'Importing...' : 'Import Installers'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
