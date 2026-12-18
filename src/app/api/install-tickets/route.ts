@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { encodeTicketMeta, TicketType } from '@/lib/installers/ticketMeta';
 
 export async function GET(request: NextRequest) {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
@@ -211,6 +212,16 @@ export async function POST(request: NextRequest) {
       estimatedDurationDays,
       crewSizeNeeded,
       submittedBy,
+      ticketType,
+      moveEarlierIfPossible,
+      clearanceTestingRequired,
+      phasedJob,
+      depositPaid,
+      schedulingContact,
+      customerEmail,
+      generalInstructions,
+      workOrderDocs,
+      drawingDocs,
     } = body;
 
     if (!jobId) {
@@ -218,9 +229,44 @@ export async function POST(request: NextRequest) {
     }
     if (!requestedInstallDate) {
       return NextResponse.json(
-        { error: 'Requested install date is required' },
+        { error: 'Requested date is required' },
         { status: 400 }
       );
+    }
+
+    const validTypes: TicketType[] = ['Install', 'Delivery', 'Field Measurement'];
+    const resolvedType: TicketType = validTypes.includes(ticketType) ? ticketType : 'Install';
+    const hasStructuredTicket =
+      ticketType !== undefined ||
+      generalInstructions !== undefined ||
+      schedulingContact !== undefined ||
+      customerEmail !== undefined;
+
+    if (hasStructuredTicket) {
+      if (!String(generalInstructions || '').trim()) {
+        return NextResponse.json(
+          { error: 'General Instructions are required.' },
+          { status: 400 }
+        );
+      }
+      if (!String(schedulingContact || '').trim()) {
+        return NextResponse.json(
+          { error: 'Contact Info for Scheduling is required.' },
+          { status: 400 }
+        );
+      }
+      if (!String(customerEmail || '').trim()) {
+        return NextResponse.json(
+          { error: 'Customer Email is required.' },
+          { status: 400 }
+        );
+      }
+      if (!Array.isArray(workOrderDocs) || workOrderDocs.length === 0) {
+        return NextResponse.json(
+          { error: 'Please attach a Work Order or Delivery Ticket.' },
+          { status: 400 }
+        );
+      }
     }
 
     // Check capacity for the requested date
@@ -267,6 +313,26 @@ export async function POST(request: NextRequest) {
         ? siteOpenDays
         : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 
+    const encodedNotes = hasStructuredTicket
+      ? encodeTicketMeta(
+          {
+            ticketType: resolvedType,
+            moveEarlierIfPossible: Boolean(moveEarlierIfPossible),
+            clearanceTestingRequired: Boolean(clearanceTestingRequired),
+            phasedJob: Boolean(phasedJob),
+            depositPaid: Boolean(depositPaid),
+            schedulingContact: schedulingContact ? String(schedulingContact).trim() : null,
+            customerEmail: customerEmail ? String(customerEmail).trim() : null,
+            generalInstructions: generalInstructions ? String(generalInstructions).trim() : null,
+            workOrderDocs: Array.isArray(workOrderDocs) ? workOrderDocs : [],
+            drawingDocs: Array.isArray(drawingDocs) ? drawingDocs : [],
+          },
+          siteAccessNotes ? String(siteAccessNotes).trim() : null
+        )
+      : siteAccessNotes
+        ? String(siteAccessNotes).trim()
+        : null;
+
     const { data: ticket, error: insertError } = await supabase
       .from('install_tickets')
       .insert({
@@ -279,7 +345,7 @@ export async function POST(request: NextRequest) {
         requested_install_date: requestedInstallDate,
         is_priority: Boolean(isPriority || isDayFull),
         priority_reason: priorityReason ? String(priorityReason).trim() : null,
-        site_access_notes: siteAccessNotes ? String(siteAccessNotes).trim() : null,
+        site_access_notes: encodedNotes,
         estimated_duration_days: Number(estimatedDurationDays) || 1,
         crew_size_needed: crewSizeNeeded ? Number(crewSizeNeeded) : null,
         submitted_by: submittedBy || null,

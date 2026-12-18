@@ -43,6 +43,10 @@ import {
   getSubmittalSummary,
 } from '@/lib/jobs/submittals';
 import { computeJobProfitability } from '@/lib/jobs/profitability';
+import {
+  TicketAttachment,
+  TicketType,
+} from '@/lib/installers/ticketMeta';
 
 export default function JobViewerPage() {
   const params = useParams<{ id: string }>();
@@ -70,6 +74,55 @@ export default function JobViewerPage() {
   const [isSavingSchedule, setIsSavingSchedule] = useState(false);
   const [scheduleSavedMsg, setScheduleSavedMsg] = useState<string | null>(null);
   const [scheduleErrorMsg, setScheduleErrorMsg] = useState<string | null>(null);
+  const [ticketType, setTicketType] = useState<TicketType>('Install');
+  const [moveEarlierIfPossible, setMoveEarlierIfPossible] = useState(false);
+  const [clearanceTestingRequired, setClearanceTestingRequired] = useState(false);
+  const [phasedJob, setPhasedJob] = useState(false);
+  const [depositPaid, setDepositPaid] = useState(false);
+  const [schedulingContact, setSchedulingContact] = useState('');
+  const [ticketCustomerEmail, setTicketCustomerEmail] = useState('');
+  const [generalInstructions, setGeneralInstructions] = useState('');
+  const [workOrderDocs, setWorkOrderDocs] = useState<TicketAttachment[]>([]);
+  const [drawingDocs, setDrawingDocs] = useState<TicketAttachment[]>([]);
+  const [isUploadingWorkOrder, setIsUploadingWorkOrder] = useState(false);
+  const [isUploadingDrawings, setIsUploadingDrawings] = useState(false);
+
+  const handleUploadTicketFile = async (
+    files: FileList | null,
+    kind: 'work_order' | 'drawings'
+  ) => {
+    if (!files || files.length === 0 || !jobId) return;
+    if (kind === 'work_order') setIsUploadingWorkOrder(true);
+    else setIsUploadingDrawings(true);
+    setScheduleErrorMsg(null);
+    try {
+      for (const file of Array.from(files)) {
+        const fd = new FormData();
+        fd.append('jobId', String(jobId));
+        fd.append('kind', kind);
+        fd.append('file', file);
+        const res = await fetch('/api/install-tickets/upload', {
+          method: 'POST',
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok || !data.attachment) {
+          setScheduleErrorMsg(data.error || `Failed to upload ${file.name}`);
+          continue;
+        }
+        if (kind === 'work_order') {
+          setWorkOrderDocs((prev) => [...prev, data.attachment]);
+        } else {
+          setDrawingDocs((prev) => [...prev, data.attachment]);
+        }
+      }
+    } catch (err) {
+      setScheduleErrorMsg(err instanceof Error ? err.message : 'Failed to upload file');
+    } finally {
+      if (kind === 'work_order') setIsUploadingWorkOrder(false);
+      else setIsUploadingDrawings(false);
+    }
+  };
 
   // Contacts state
   type JobContact = {
@@ -157,6 +210,18 @@ export default function JobViewerPage() {
         setPmNotesLog(Array.isArray(data.job.pm_notes_log) ? data.job.pm_notes_log : []);
 
         const existingContacts: JobContact[] = Array.isArray(data.job.contacts) ? data.job.contacts : [];
+        const primaryContact =
+          existingContacts.find((c) => c.isPrimary) || existingContacts[0] || null;
+        setSchedulingContact((prev) => {
+          if (prev.trim()) return prev;
+          const nm = primaryContact?.name || data.job.client_name || '';
+          const ph = primaryContact?.phone || data.job.client_phone || '';
+          return [nm, ph].filter(Boolean).join(' • ');
+        });
+        setTicketCustomerEmail((prev) => {
+          if (prev.trim()) return prev;
+          return primaryContact?.email || data.job.client_email || '';
+        });
         if (existingContacts.length > 0) {
           setContacts(existingContacts);
         } else if (data.job.client_name || data.job.client_phone || data.job.client_email) {
@@ -616,7 +681,23 @@ export default function JobViewerPage() {
 
     if (requestInstall) {
       if (!requestedInstallDate) {
-        setScheduleErrorMsg('Please select a Requested Install Date on the calendar.');
+        setScheduleErrorMsg('Please select a Requested Date on the calendar.');
+        return;
+      }
+      if (!generalInstructions.trim()) {
+        setScheduleErrorMsg('Please enter General Instructions for this ticket.');
+        return;
+      }
+      if (!schedulingContact.trim()) {
+        setScheduleErrorMsg('Please enter Contact Info for Scheduling.');
+        return;
+      }
+      if (!ticketCustomerEmail.trim()) {
+        setScheduleErrorMsg('Please enter Customer Email for scheduling notifications.');
+        return;
+      }
+      if (workOrderDocs.length === 0) {
+        setScheduleErrorMsg('Please attach a Work Order or Delivery Ticket.');
         return;
       }
       if ((isPriority || isRequestedDayFull) && !priorityReason.trim()) {
@@ -664,18 +745,35 @@ export default function JobViewerPage() {
             estimatedDurationDays: Number(estimatedDurationDays) || 1,
             crewSizeNeeded: crewSizeNeeded ? Number(crewSizeNeeded) : null,
             submittedBy: job?.project_manager || 'PM',
+            ticketType,
+            moveEarlierIfPossible,
+            clearanceTestingRequired,
+            phasedJob,
+            depositPaid,
+            schedulingContact: schedulingContact.trim(),
+            customerEmail: ticketCustomerEmail.trim(),
+            generalInstructions: generalInstructions.trim(),
+            workOrderDocs,
+            drawingDocs,
           }),
         });
         const data = await res.json();
         if (!res.ok) {
-          setScheduleErrorMsg(data.error || 'Failed to submit install ticket.');
+          setScheduleErrorMsg(data.error || 'Failed to submit ticket.');
           return;
         }
         setScheduleSavedMsg(
-          'Installation ticket sent to the Install Department Dashboard!'
+          `${ticketType} ticket sent to the Install Department Dashboard!`
         );
         setPriorityReason('');
         setIsPriority(false);
+        setMoveEarlierIfPossible(false);
+        setClearanceTestingRequired(false);
+        setPhasedJob(false);
+        setDepositPaid(false);
+        setGeneralInstructions('');
+        setWorkOrderDocs([]);
+        setDrawingDocs([]);
         await Promise.all([loadJob(), loadInstallCalendar()]);
       }
     } finally {
@@ -1179,6 +1277,53 @@ export default function JobViewerPage() {
               </div>
             )}
 
+            {/* Ticket Type + Accounting Hold Notice */}
+            <div className="space-y-2">
+              <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-[10px] text-amber-900 font-medium">
+                Request field measurement, delivery, or install. If your job has an accounting hold,
+                consult with accounting before creating a ticket.
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Ticket Type *
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['Install', 'Delivery', 'Field Measurement'] as TicketType[]).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTicketType(t)}
+                      className={`py-1.5 px-1.5 rounded-lg border text-[10px] font-bold transition text-center ${
+                        ticketType === t
+                          ? t === 'Install'
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : t === 'Delivery'
+                              ? 'bg-amber-600 text-white border-amber-600'
+                              : 'bg-purple-600 text-white border-purple-600'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="flex items-start gap-2 cursor-pointer p-2 rounded-lg bg-slate-50 border border-slate-200">
+                <input
+                  type="checkbox"
+                  checked={moveEarlierIfPossible}
+                  onChange={(e) => setMoveEarlierIfPossible(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span className="text-[11px] text-slate-700 leading-tight">
+                  <strong className="text-slate-900">Move Earlier if Possible?</strong>
+                  <span className="block text-[10px] text-slate-500">
+                    Schedule earlier than selected date if availability permits.
+                  </span>
+                </span>
+              </label>
+            </div>
+
             {/* Micro-View of Install Calendar */}
             <InstallCalendarMicroView
               calendarSummary={calendarSummary}
@@ -1350,6 +1495,192 @@ export default function JobViewerPage() {
               />
             </div>
 
+            {/* Airtable Ticket Fields */}
+            <div className="pt-2 border-t border-slate-200 space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    Clearance / Testing? *
+                  </label>
+                  <select
+                    value={clearanceTestingRequired ? 'Yes' : 'No'}
+                    onChange={(e) => setClearanceTestingRequired(e.target.value === 'Yes')}
+                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
+                  >
+                    <option value="No">No</option>
+                    <option value="Yes">Yes</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    Phased Job? *
+                  </label>
+                  <select
+                    value={phasedJob ? 'Yes' : 'No'}
+                    onChange={(e) => setPhasedJob(e.target.value === 'Yes')}
+                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
+                  >
+                    <option value="No">No</option>
+                    <option value="Yes">Yes</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  General Instructions *
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="What are we trying to accomplish with this visit? Are there any special considerations?"
+                  value={generalInstructions}
+                  onChange={(e) => setGeneralInstructions(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Contact Info for Scheduling *
+                </label>
+                <input
+                  type="text"
+                  placeholder="Name and phone number the Install Dept will contact to confirm"
+                  value={schedulingContact}
+                  onChange={(e) => setSchedulingContact(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Customer Email *
+                </label>
+                <input
+                  type="email"
+                  placeholder="Used to send automatic emails about job scheduling"
+                  value={ticketCustomerEmail}
+                  onChange={(e) => setTicketCustomerEmail(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Attach Work Order or Delivery Ticket *
+                </label>
+                <label className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-slate-400 bg-slate-50 hover:bg-slate-100 cursor-pointer text-[11px] font-bold text-slate-700">
+                  <Upload className="w-3.5 h-3.5 text-blue-600" />
+                  <span>
+                    {isUploadingWorkOrder ? 'Uploading...' : 'Upload Work Order / Delivery Ticket'}
+                  </span>
+                  <input
+                    type="file"
+                    multiple
+                    disabled={isUploadingWorkOrder}
+                    onChange={(e) => {
+                      handleUploadTicketFile(e.target.files, 'work_order');
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                {workOrderDocs.length > 0 && (
+                  <div className="mt-1.5 space-y-1">
+                    {workOrderDocs.map((doc, idx) => (
+                      <div
+                        key={`${doc.url}-${idx}`}
+                        className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-blue-50 border border-blue-200 text-[10px]"
+                      >
+                        <a
+                          href={doc.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-semibold text-blue-800 hover:underline truncate"
+                        >
+                          {doc.filename}
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setWorkOrderDocs((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="text-blue-600 hover:text-rose-600 font-bold"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Attach Drawings and/or Product Data (optional)
+                </label>
+                <label className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-slate-300 bg-white hover:bg-slate-50 cursor-pointer text-[11px] font-semibold text-slate-600">
+                  <Upload className="w-3.5 h-3.5 text-slate-500" />
+                  <span>
+                    {isUploadingDrawings ? 'Uploading...' : 'Upload Drawings / Product Data PDFs'}
+                  </span>
+                  <input
+                    type="file"
+                    multiple
+                    disabled={isUploadingDrawings}
+                    onChange={(e) => {
+                      handleUploadTicketFile(e.target.files, 'drawings');
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                {drawingDocs.length > 0 && (
+                  <div className="mt-1.5 space-y-1">
+                    {drawingDocs.map((doc, idx) => (
+                      <div
+                        key={`${doc.url}-${idx}`}
+                        className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-slate-100 border border-slate-200 text-[10px]"
+                      >
+                        <a
+                          href={doc.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-semibold text-slate-800 hover:underline truncate"
+                        >
+                          {doc.filename}
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDrawingDocs((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="text-slate-500 hover:text-rose-600 font-bold"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <label className="flex items-start gap-2 cursor-pointer p-2 rounded-lg bg-emerald-50/60 border border-emerald-200">
+                <input
+                  type="checkbox"
+                  checked={depositPaid}
+                  onChange={(e) => setDepositPaid(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span className="text-[11px] text-emerald-950 leading-tight">
+                  <strong className="text-emerald-900">Deposit Paid</strong>
+                  <span className="block text-[10px] text-emerald-800">
+                    If your job has a deposit, check below once confirmed paid.
+                  </span>
+                </span>
+              </label>
+            </div>
+
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
@@ -1361,16 +1692,20 @@ export default function JobViewerPage() {
               </button>
               <button
                 type="button"
-                disabled={isSavingSchedule}
+                disabled={isSavingSchedule || isUploadingWorkOrder || isUploadingDrawings}
                 onClick={() => handleSaveSchedule(true)}
                 className={`px-3 py-2 rounded-xl text-white font-bold flex items-center justify-center gap-1 ${
                   isPriority || isRequestedDayFull
                     ? 'bg-rose-600 hover:bg-rose-500'
-                    : 'bg-blue-600 hover:bg-blue-500'
+                    : ticketType === 'Delivery'
+                      ? 'bg-amber-600 hover:bg-amber-500'
+                      : ticketType === 'Field Measurement'
+                        ? 'bg-purple-600 hover:bg-purple-500'
+                        : 'bg-blue-600 hover:bg-blue-500'
                 }`}
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Send Install Ticket</span>
+                <span>Send {ticketType} Ticket</span>
               </button>
             </div>
           </div>

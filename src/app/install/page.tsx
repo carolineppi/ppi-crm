@@ -32,6 +32,7 @@ import {
   shiftMatches,
 } from '@/lib/installers/availability';
 import { getWarehouseStatusMeta } from '@/lib/warehouse/helpers';
+import { parseTicketMeta, TICKET_TYPE_BADGE } from '@/lib/installers/ticketMeta';
 
 interface InstallTicketRow {
   id: string;
@@ -696,6 +697,42 @@ export default function InstallDepartmentDashboardPage() {
                             {ticket.work_shift} Work
                           </span>
                           {(() => {
+                            const { meta: tMeta } = parseTicketMeta(ticket.site_access_notes);
+                            if (!tMeta) return null;
+                            return (
+                              <>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase border ${
+                                    TICKET_TYPE_BADGE[tMeta.ticketType] ||
+                                    'bg-slate-100 text-slate-700 border-slate-300'
+                                  }`}
+                                >
+                                  {tMeta.ticketType}
+                                </span>
+                                {tMeta.moveEarlierIfPossible && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200">
+                                    Move Earlier OK
+                                  </span>
+                                )}
+                                {tMeta.clearanceTestingRequired && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                                    Clearance / Testing Req.
+                                  </span>
+                                )}
+                                {tMeta.phasedJob && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                    Phased Job
+                                  </span>
+                                )}
+                                {tMeta.depositPaid && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                    Deposit Paid
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
+                          {(() => {
                             const whMeta = getWarehouseStatusMeta(ticket.job?.warehouse_status);
                             return (
                               <span
@@ -805,9 +842,71 @@ export default function InstallDepartmentDashboardPage() {
                         <div className="text-[10px] font-bold uppercase text-slate-500 mb-1">
                           Site Access &amp; PM Notes
                         </div>
-                        <div className="text-slate-700 whitespace-pre-wrap">
-                          {ticket.site_access_notes || 'None'}
-                        </div>
+                        {(() => {
+                          const { meta: tMeta, plainNotes } = parseTicketMeta(ticket.site_access_notes);
+                          if (!tMeta) {
+                            return (
+                              <div className="text-slate-700 whitespace-pre-wrap">
+                                {plainNotes || 'None'}
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="space-y-1.5 text-[11px] text-slate-700">
+                              {tMeta.generalInstructions && (
+                                <div>
+                                  <strong>Instructions:</strong> {tMeta.generalInstructions}
+                                </div>
+                              )}
+                              {tMeta.schedulingContact && (
+                                <div>
+                                  <strong>Scheduling Contact:</strong> {tMeta.schedulingContact}
+                                </div>
+                              )}
+                              {tMeta.customerEmail && (
+                                <div>
+                                  <strong>Customer Email:</strong>{' '}
+                                  <a
+                                    href={`mailto:${tMeta.customerEmail}`}
+                                    className="text-blue-700 hover:underline"
+                                  >
+                                    {tMeta.customerEmail}
+                                  </a>
+                                </div>
+                              )}
+                              {(tMeta.workOrderDocs?.length || 0) > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                  {tMeta.workOrderDocs!.map((d, idx) => (
+                                    <a
+                                      key={`wo-${idx}`}
+                                      href={d.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 font-bold text-[10px] hover:underline"
+                                    >
+                                      WO/DT: {d.filename}
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+                              {(tMeta.drawingDocs?.length || 0) > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {tMeta.drawingDocs!.map((d, idx) => (
+                                    <a
+                                      key={`drw-${idx}`}
+                                      href={d.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-800 font-semibold text-[10px] hover:underline"
+                                    >
+                                      Drawing: {d.filename}
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
 
