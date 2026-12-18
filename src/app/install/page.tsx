@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   ExternalLink,
   CalendarDays,
+  X,
 } from 'lucide-react';
 import InstallCalendarMicroView, {
   CalendarDaySummary,
@@ -834,68 +835,87 @@ export default function InstallDepartmentDashboardPage() {
                           </Link>
                           .
                         </div>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                          {installers.map((inst) => {
-                            const isChecked = draft.assignedInstallerIds.includes(inst.id);
-                            const avail = draft.confirmedDate
-                              ? getInstallerAvailabilityForDate(inst, draft.confirmedDate)
-                              : { available: true, shift: 'Both' as const };
-                            const otherBookings = (inst.assignments || []).filter(
-                              (a) =>
-                                a.date === draft.confirmedDate && a.ticketId !== ticket.id
-                            );
-                            const isShiftOk =
-                              avail.available && shiftMatches(avail.shift, ticket.work_shift);
+                      ) : (() => {
+                        const selectedInstallers = draft.assignedInstallerIds
+                          .map((id) => installers.find((i) => i.id === id))
+                          .filter((i): i is InstallerRecord => Boolean(i));
 
-                            let chipClass =
-                              'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200/70';
-                            let statusHint = 'Off / Shift mismatch';
+                        const availableOptions = installers.filter((inst) => {
+                          if (!inst.is_active) return false;
+                          if (draft.assignedInstallerIds.includes(inst.id)) return false;
+                          const avail = draft.confirmedDate
+                            ? getInstallerAvailabilityForDate(inst, draft.confirmedDate)
+                            : { available: true, shift: 'Both' as const };
+                          const otherBookings = (inst.assignments || []).filter(
+                            (a) => a.date === draft.confirmedDate && a.ticketId !== ticket.id
+                          );
+                          return (
+                            avail.available &&
+                            shiftMatches(avail.shift, ticket.work_shift) &&
+                            otherBookings.length === 0
+                          );
+                        });
 
-                            if (isChecked) {
-                              chipClass =
-                                'bg-indigo-600 border-indigo-600 text-white shadow-xs';
-                              statusHint =
-                                otherBookings.length > 0
-                                  ? `Also on ${otherBookings[0].jobNumber || otherBookings[0].projectName}`
-                                  : isShiftOk
-                                  ? `${avail.shift} Avail`
-                                  : 'Manual Override';
-                            } else if (otherBookings.length > 0) {
-                              chipClass =
-                                'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100';
-                              statusHint = `Booked: ${otherBookings[0].jobNumber || otherBookings[0].projectName}`;
-                            } else if (isShiftOk) {
-                              chipClass =
-                                'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100';
-                              statusHint = 'Available';
-                            }
+                        return (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              value=""
+                              onChange={(e) => {
+                                const instId = e.target.value;
+                                if (!instId || draft.assignedInstallerIds.includes(instId)) return;
+                                setDrafts((prev) => ({
+                                  ...prev,
+                                  [ticket.id]: {
+                                    ...draft,
+                                    assignedInstallerIds: [...draft.assignedInstallerIds, instId],
+                                  },
+                                }));
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500 min-w-[210px]"
+                            >
+                              <option value="">
+                                {availableOptions.length > 0
+                                  ? `+ Select available installer (${availableOptions.length})...`
+                                  : 'No other available installers'}
+                              </option>
+                              {availableOptions.map((inst) => (
+                                <option key={inst.id} value={inst.id}>
+                                  {inst.name} ({inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'})
+                                </option>
+                              ))}
+                            </select>
 
-                            return (
-                              <button
+                            {selectedInstallers.map((inst) => (
+                              <span
                                 key={inst.id}
-                                type="button"
-                                onClick={() => {
-                                  const nextIds = isChecked
-                                    ? draft.assignedInstallerIds.filter((id) => id !== inst.id)
-                                    : [...draft.assignedInstallerIds, inst.id];
-                                  setDrafts((prev) => ({
-                                    ...prev,
-                                    [ticket.id]: { ...draft, assignedInstallerIds: nextIds },
-                                  }));
-                                }}
-                                className={`px-2.5 py-1.5 rounded-lg border text-left transition flex items-center gap-1.5 ${chipClass}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 shadow-2xs"
                               >
                                 <span className="font-bold">{inst.name}</span>
-                                <span className="text-[9px] uppercase opacity-80">
+                                <span className="text-[9px] uppercase text-indigo-600 font-semibold">
                                   ({inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'})
                                 </span>
-                                <span className="text-[9px] opacity-80">• {statusHint}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextIds = draft.assignedInstallerIds.filter(
+                                      (id) => id !== inst.id
+                                    );
+                                    setDrafts((prev) => ({
+                                      ...prev,
+                                      [ticket.id]: { ...draft, assignedInstallerIds: nextIds },
+                                    }));
+                                  }}
+                                  className="ml-0.5 p-0.5 rounded hover:bg-indigo-200/70 text-indigo-600 hover:text-indigo-950 transition"
+                                  title={`Remove ${inst.name}`}
+                                  aria-label={`Remove ${inst.name}`}
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Install Dept Confirmation Controls */}
