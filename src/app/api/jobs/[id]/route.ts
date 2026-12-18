@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { getPmInitials } from '@/lib/jobs/createJobFromBid';
 import { getCurrentUserContext, requireApiAuth } from '@/lib/auth/rbac';
 
 export async function GET(
@@ -151,6 +152,18 @@ export async function PATCH(
 
     if (body.projectManager !== undefined) {
       updates.pm_assigned_at = body.projectManager ? new Date().toISOString() : null;
+      if (body.jobNumber === undefined) {
+        const { data: currentJob } = await supabase
+          .from('jobs')
+          .select('job_number')
+          .eq('id', id)
+          .maybeSingle();
+        const curNum = String(currentJob?.job_number || '').trim();
+        const m = curNum.match(/^(\d{2}-\d{4})[A-Z]{2}$/i);
+        if (m && m[1]) {
+          updates.job_number = `${m[1]}${getPmInitials(body.projectManager)}`;
+        }
+      }
     }
 
     // Protect confirmed Estimate prices (quote_amount & existing line_items[].unitPrice) from being altered by PMs

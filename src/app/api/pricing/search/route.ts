@@ -27,49 +27,71 @@ export async function GET(request: NextRequest) {
         // ignore invalid JSON
       }
     }
-    const hasAttrFiltering = Boolean(storeCategory && storeCategory !== 'ALL') || Object.keys(selectedAttributes).length > 0;
+    const hasAttrFiltering =
+      Boolean(storeCategory && storeCategory !== 'ALL') ||
+      Object.keys(selectedAttributes).length > 0;
     const limit = Math.min(200, Math.max(10, Number(request.nextUrl.searchParams.get('limit') || '100')));
-    const fetchLimit = hasAttrFiltering ? 1000 : limit;
 
     const supabase = createServerSupabaseClient();
-    let query = supabase
-      .from('manufacturer_price_items')
-      .select('*')
-      .order('effective_net_price', { ascending: true, nullsFirst: false })
-      .limit(fetchLimit);
 
-    if (manufacturer && manufacturer !== 'ALL') {
-      query = query.eq('manufacturer', manufacturer);
-    }
+    const buildBaseQuery = () => {
+      let query = supabase
+        .from('manufacturer_price_items')
+        .select('*')
+        .order('effective_net_price', { ascending: true, nullsFirst: false });
 
-    if (equivalentGroup === '__UNTAGGED__') {
-      query = query.is('equivalent_group', null);
-    } else if (equivalentGroup) {
-      query = query.eq('equivalent_group', equivalentGroup);
-    } else if (equivalentGroupsParam) {
-      const list = equivalentGroupsParam.split('||').map((s) => s.trim()).filter(Boolean);
-      if (list.length > 0) {
-        query = query.in('equivalent_group', list);
+      if (manufacturer && manufacturer !== 'ALL') {
+        query = query.eq('manufacturer', manufacturer);
       }
-    }
 
-    if (q) {
-      // Support multi-word search by matching each token against sku/alt_sku/description/equivalent_group
-      const tokens = q.split(/\s+/).filter(Boolean).slice(0, 4);
-      for (const token of tokens) {
-        const escaped = token.replace(/[%_]/g, '');
-        query = query.or(
-          `sku.ilike.%${escaped}%,alt_sku.ilike.%${escaped}%,description.ilike.%${escaped}%,equivalent_group.ilike.%${escaped}%,category.ilike.%${escaped}%`
-        );
+      if (equivalentGroup === '__UNTAGGED__') {
+        query = query.is('equivalent_group', null);
+      } else if (equivalentGroup) {
+        query = query.eq('equivalent_group', equivalentGroup);
+      } else if (equivalentGroupsParam) {
+        const list = equivalentGroupsParam.split('||').map((s) => s.trim()).filter(Boolean);
+        if (list.length > 0) {
+          query = query.in('equivalent_group', list);
+        }
       }
+
+      if (q) {
+        // Support multi-word search by matching each token against sku/alt_sku/description/equivalent_group
+        const tokens = q.split(/\s+/).filter(Boolean).slice(0, 4);
+        for (const token of tokens) {
+          const escaped = token.replace(/[%_]/g, '');
+          query = query.or(
+            `sku.ilike.%${escaped}%,alt_sku.ilike.%${escaped}%,description.ilike.%${escaped}%,equivalent_group.ilike.%${escaped}%,category.ilike.%${escaped}%`
+          );
+        }
+      }
+      return query;
+    };
+
+    const allRows: any[] = [];
+    if (hasAttrFiltering) {
+      // Page through all matching items in 1000-row chunks so higher-priced categories (like Mirrors) across all brands are never cut off
+      const pageSize = 1000;
+      let from = 0;
+      while (from < 15000) {
+        const { data: pageRows, error } = await buildBaseQuery().range(from, from + pageSize - 1);
+        if (error) {
+          return NextResponse.json({ error: error.message }, { status: 500 });
+        }
+        if (!pageRows || pageRows.length === 0) break;
+        allRows.push(...pageRows);
+        if (pageRows.length < pageSize) break;
+        from += pageSize;
+      }
+    } else {
+      const { data, error } = await buildBaseQuery().limit(limit);
+      if (error) {
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      if (data) allRows.push(...data);
     }
 
-    const { data, error } = await query;
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    const enriched = (data || []).map((row: any) => {
+    const enriched = allRows.map((row: any) => {
       const extracted = extractProductAttributes(row);
       return {
         ...row,

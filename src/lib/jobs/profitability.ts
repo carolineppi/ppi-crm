@@ -1,3 +1,5 @@
+import { getJobLineItemsOrderStatus } from './lineItemOrderStatus';
+
 export interface JobProfitabilitySummary {
   baseContract: number;
   approvedAdditions: number;
@@ -45,14 +47,23 @@ export function computeJobProfitability(params: {
   const adjustedContract = round2(baseContract + approvedAdditions - approvedDeductions);
 
   const lineItems = Array.isArray(job?.line_items) ? job.line_items : [];
-  const estimatedMaterialTotal = round2(
-    lineItems.reduce((sum: number, li: any) => {
-      if (li?.isAddon && li?.addonStatus !== 'approved') return sum;
-      const qty = Math.max(1, Number(li?.quantity) || 1);
-      const price = Number(li?.unitPrice) || 0;
-      return sum + qty * price;
-    }, 0)
-  );
+  const orderStatus = getJobLineItemsOrderStatus(lineItems, purchaseOrders);
+  let estimatedMaterialTotal = 0;
+  let unorderedMaterialCost = 0;
+
+  lineItems.forEach((li: any, idx: number) => {
+    if (li?.isAddon && li?.addonStatus !== 'approved') return;
+    const qty = Math.max(1, Number(li?.quantity) || 1);
+    const unitCost =
+      Number(li?.unitCost) > 0 ? Number(li.unitCost) : Number(li?.unitPrice) || 0;
+    estimatedMaterialTotal += qty * unitCost;
+
+    const orderedQty = orderStatus.byIndex[idx]?.orderedQty || 0;
+    const remainingQty = Math.max(0, qty - orderedQty);
+    unorderedMaterialCost += remainingQty * unitCost;
+  });
+
+  estimatedMaterialTotal = round2(estimatedMaterialTotal);
 
   let committedPoTotal = 0;
   let poEstimateBaselineTotal = 0;
@@ -80,7 +91,7 @@ export function computeJobProfitability(params: {
   const poVariance = round2(committedPoTotal - poEstimateBaselineTotal);
 
   const costToCompleteEstimate = round2(
-    Math.max(0, estimatedMaterialTotal - poEstimateBaselineTotal)
+    Math.max(0, unorderedMaterialCost - approvedDeductions)
   );
   const projectedTotalCost = round2(committedPoTotal + costToCompleteEstimate);
   const projectedGrossProfit = round2(adjustedContract - projectedTotalCost);
