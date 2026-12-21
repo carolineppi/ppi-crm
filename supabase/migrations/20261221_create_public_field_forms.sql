@@ -6,7 +6,7 @@
 CREATE TABLE IF NOT EXISTS public.field_form_submissions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   form_type text NOT NULL
-    CHECK (form_type IN ('field_report', 'delivery_report', 'field_measurement', 'cc_purchase')),
+    CHECK (form_type IN ('field_report', 'delivery_report', 'field_measurement', 'cc_purchase', 'pm_cc_purchase')),
   job_id uuid REFERENCES public.jobs(id) ON DELETE SET NULL,
   install_ticket_id uuid REFERENCES public.install_tickets(id) ON DELETE SET NULL,
   submitter_name text NOT NULL,

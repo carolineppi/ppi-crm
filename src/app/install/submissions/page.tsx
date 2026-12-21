@@ -41,6 +41,7 @@ const TYPE_BADGE: Record<FieldFormType, string> = {
   delivery_report: 'bg-rose-100 text-rose-900 border-rose-300',
   field_measurement: 'bg-slate-200 text-slate-900 border-slate-300',
   cc_purchase: 'bg-teal-100 text-teal-900 border-teal-300',
+  pm_cc_purchase: 'bg-indigo-100 text-indigo-900 border-indigo-300',
 };
 
 export default function FieldSubmissionsPage() {
@@ -184,7 +185,8 @@ export default function FieldSubmissionsPage() {
               ['field_report', 'Field Reports'],
               ['delivery_report', 'Delivery Reports'],
               ['field_measurement', 'Field Measurements'],
-              ['cc_purchase', 'CC Purchases'],
+              ['cc_purchase', 'Install CC Purchases'],
+              ['pm_cc_purchase', 'PM CC Purchases'],
             ] as const
           ).map(([val, label]) => (
             <button
@@ -361,6 +363,27 @@ export default function FieldSubmissionsPage() {
                     {s.data.remarks && (
                       <div className="sm:col-span-2">
                         <strong>PM Remarks:</strong> {s.data.remarks}
+                      </div>
+                    )}
+                  </>
+                )}
+                {s.form_type === 'pm_cc_purchase' && (
+                  <>
+                    <div>
+                      <strong>Merchant:</strong> {s.data.merchant}
+                    </div>
+                    <div>
+                      <strong>Receipt Total:</strong>{' '}
+                      <span className="font-black text-slate-900">
+                        ${(Number(s.data.receiptTotal) || 0).toFixed(2)}
+                      </span>
+                    </div>
+                    <div>
+                      <strong>Category:</strong> {s.data.category}
+                    </div>
+                    {s.data.jobExpenseSubcategory && (
+                      <div>
+                        <strong>Job Expense Subcategory:</strong> {s.data.jobExpenseSubcategory}
                       </div>
                     )}
                   </>

@@ -33,8 +33,8 @@ const FORMS = [
     color: 'bg-slate-700',
   },
   {
-    href: '/forms/cc-purchase',
-    title: 'Installer CC Purchase',
+    href: '/forms/install-cc-purchases',
+    title: 'Install CC Purchases',
     description: 'Submit company credit card receipts, category, vehicle/odometer info, and optional job link.',
     icon: CreditCard,
     color: 'bg-teal-600',

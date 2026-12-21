@@ -6,6 +6,7 @@ const ALLOWED_FORM_TYPES = new Set([
   'delivery_report',
   'field_measurement',
   'cc_purchase',
+  'pm_cc_purchase',
 ]);
 
 const MAX_BYTES = 12 * 1024 * 1024; // 12 MB

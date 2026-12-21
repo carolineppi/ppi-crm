@@ -88,3 +88,115 @@ export async function PATCH(request: NextRequest) {
     );
   }
 }
+
+export async function POST(request: NextRequest) {
+  const { ctx, errorResponse } = await requireApiAuth([
+    'admin',
+    'pm',
+    'accounting',
+    'install_coordinator',
+    'estimator',
+    'warehouse',
+    'hr',
+  ]);
+  if (errorResponse || !ctx) return errorResponse!;
+
+  try {
+    const body = await request.json();
+    const purchaser = String(body?.purchaser || '').trim();
+    const merchant = String(body?.merchant || '').trim();
+    const purchaseDate = String(body?.date || '').trim();
+    const receiptTotal = Number(body?.receiptTotal);
+    const category = String(body?.category || '').trim();
+    const isJobExpense = category === 'Job Expense';
+    const jobExpenseSubcategory = String(body?.jobExpenseSubcategory || '').trim();
+    const jobId = body?.jobId ? String(body.jobId).trim() : null;
+    const receiptFiles = Array.isArray(body?.receiptFiles)
+      ? body.receiptFiles
+          .filter((a: any) => a && typeof a.url === 'string' && typeof a.filename === 'string')
+          .slice(0, 20)
+      : [];
+
+    if (!purchaser) {
+      return NextResponse.json({ error: 'Purchaser is required.' }, { status: 400 });
+    }
+    if (!merchant) {
+      return NextResponse.json({ error: 'Merchant is required.' }, { status: 400 });
+    }
+    if (!purchaseDate) {
+      return NextResponse.json({ error: 'Date is required.' }, { status: 400 });
+    }
+    if (!Number.isFinite(receiptTotal) || receiptTotal <= 0) {
+      return NextResponse.json(
+        { error: 'Please enter a valid Receipt Total greater than $0.' },
+        { status: 400 }
+      );
+    }
+    if (!category) {
+      return NextResponse.json({ error: 'Category is required.' }, { status: 400 });
+    }
+    if (isJobExpense && !jobExpenseSubcategory) {
+      return NextResponse.json(
+        { error: 'Job Expense Subcategory is required for Job Expense purchases.' },
+        { status: 400 }
+      );
+    }
+    if (isJobExpense && !jobId) {
+      return NextResponse.json(
+        { error: 'Please select a Job for Job Expense purchases.' },
+        { status: 400 }
+      );
+    }
+    if (receiptFiles.length === 0) {
+      return NextResponse.json(
+        { error: 'Please upload a receipt photo or PDF.' },
+        { status: 400 }
+      );
+    }
+
+    const supabase = createServerSupabaseClient();
+    const { data: inserted, error } = await supabase
+      .from('field_form_submissions')
+      .insert({
+        form_type: 'pm_cc_purchase',
+        job_id: isJobExpense ? jobId : jobId || null,
+        install_ticket_id: null,
+        submitter_name: purchaser,
+        submission_date: purchaseDate,
+        pm_action_required: false,
+        receipt_email: ctx.profile.email || null,
+        data: {
+          purchaser,
+          merchant,
+          date: purchaseDate,
+          receiptTotal: Math.round(receiptTotal * 100) / 100,
+          category,
+          jobExpenseSubcategory: isJobExpense ? jobExpenseSubcategory : null,
+          receiptPhotos: receiptFiles,
+          submittedByEmail: ctx.profile.email,
+        },
+        status: 'new',
+      })
+      .select()
+      .single();
+
+    if (error || !inserted) {
+      return NextResponse.json(
+        { error: error?.message || 'Failed to save CC purchase.' },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({
+      submission: {
+        ...inserted,
+        referenceCode: inserted.id.slice(0, 8).toUpperCase(),
+      },
+    });
+  } catch (err: any) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to submit CC purchase.' },
+      { status: 500 }
+    );
+  }
+}
