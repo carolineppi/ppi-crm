@@ -116,10 +116,7 @@ export async function GET(request: NextRequest) {
 
     for (const t of allTickets) {
       if (t.status === 'cancelled') continue;
-      const activeDate =
-        t.status === 'confirmed' || t.status === 'completed'
-          ? t.confirmed_install_date || t.requested_install_date
-          : t.requested_install_date;
+      const activeDate = t.confirmed_install_date || t.requested_install_date;
 
       if (!activeDate) continue;
 

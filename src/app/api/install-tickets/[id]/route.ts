@@ -144,7 +144,7 @@ export async function PATCH(
       jobUpdates.confirmed_install_date = null;
     } else if (ticket.status === 'pending' || ticket.status === 'rescheduled') {
       jobUpdates.install_request_status = 'requested';
-      jobUpdates.requested_install_date = ticket.requested_install_date;
+      jobUpdates.confirmed_install_date = null;
     }
 
     await supabase.from('jobs').update(jobUpdates).eq('id', ticket.job_id);

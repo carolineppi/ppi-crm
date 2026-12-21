@@ -349,6 +349,21 @@ export default function InstallTicketModal({
                 onChange={(e) => setScheduledDate(e.target.value)}
                 className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
               />
+              <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                <span>
+                  Originally Requested:{' '}
+                  <strong className="text-slate-700">{ticket.requested_install_date}</strong>
+                </span>
+                {scheduledDate !== ticket.requested_install_date && (
+                  <button
+                    type="button"
+                    onClick={() => setScheduledDate(ticket.requested_install_date)}
+                    className="text-indigo-700 font-bold hover:underline cursor-pointer"
+                  >
+                    Reset to requested
+                  </button>
+                )}
+              </div>
             </div>
             <div>
               <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">

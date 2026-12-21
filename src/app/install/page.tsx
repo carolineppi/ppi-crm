@@ -283,16 +283,11 @@ export default function InstallDepartmentDashboardPage() {
   const handleMoveTicket = async (ticketId: string, newDate: string) => {
     const target = tickets.find((t) => t.id === ticketId);
     if (!target) return;
-    const isConfirmed = target.status === 'confirmed' || target.status === 'completed';
 
-    // Optimistic update so drag-and-drop feels instant
+    // Optimistic update: keep originally requested_install_date intact and only move confirmed_install_date
     setTickets((prev) =>
       prev.map((t) =>
-        t.id === ticketId
-          ? isConfirmed
-            ? { ...t, confirmed_install_date: newDate }
-            : { ...t, requested_install_date: newDate, confirmed_install_date: null }
-          : t
+        t.id === ticketId ? { ...t, confirmed_install_date: newDate } : t
       )
     );
 
@@ -301,17 +296,16 @@ export default function InstallDepartmentDashboardPage() {
       const res = await fetch(`/api/install-tickets/${ticketId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          isConfirmed
-            ? { status: target.status, confirmedInstallDate: newDate }
-            : { status: target.status, requestedInstallDate: newDate, confirmedInstallDate: null }
-        ),
+        body: JSON.stringify({
+          status: target.status,
+          confirmedInstallDate: newDate,
+        }),
       });
       if (res.ok) {
         setFeedbackMsg(
-          `Moved ${target.job?.job_number || target.job?.project_name || 'job'} to ${newDate}.`
+          `Scheduled ${target.job?.job_number || target.job?.project_name || 'job'} for ${newDate} (requested: ${target.requested_install_date}).`
         );
-        setTimeout(() => setFeedbackMsg(null), 2500);
+        setTimeout(() => setFeedbackMsg(null), 3000);
         await loadData();
       } else {
         await loadData();
@@ -343,8 +337,7 @@ export default function InstallDepartmentDashboardPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status: nextStatus,
-          requestedInstallDate: !payload.publishToCalendar ? payload.scheduledDate : undefined,
-          confirmedInstallDate: payload.publishToCalendar ? payload.scheduledDate : null,
+          confirmedInstallDate: payload.scheduledDate || null,
           assignedCrew: payload.assignedCrew || null,
           assignedInstallerIds: payload.assignedInstallerIds || [],
           installDeptNotes: payload.installDeptNotes || null,
@@ -926,6 +919,12 @@ export default function InstallDepartmentDashboardPage() {
                           <div className="text-sm font-black text-slate-900">
                             {ticket.requested_install_date}
                           </div>
+                          {ticket.confirmed_install_date &&
+                            ticket.confirmed_install_date !== ticket.requested_install_date && (
+                              <div className="text-[11px] font-bold text-indigo-700">
+                                Scheduled: {ticket.confirmed_install_date}
+                              </div>
+                            )}
                           <div className="text-[11px] text-slate-500">
                             Est. {ticket.estimated_duration_days} day(s)
                             {ticket.crew_size_needed ? ` • ${ticket.crew_size_needed} crew` : ''}

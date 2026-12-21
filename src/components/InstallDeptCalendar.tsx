@@ -350,7 +350,12 @@ export default function InstallDeptCalendar({
                       }}
                       title={`${jobNum ? `[${jobNum}] ` : ''}${projName} — ${style.label} (${
                         style.isConfirmed ? 'Published' : 'Pending'
-                      })${t.assigned_crew ? ` • ${t.assigned_crew}` : ''}`}
+                      })${
+                        t.confirmed_install_date &&
+                        t.confirmed_install_date !== t.requested_install_date
+                          ? ` • Req: ${t.requested_install_date}`
+                          : ''
+                      }${t.assigned_crew ? ` • ${t.assigned_crew}` : ''}`}
                       className={`group rounded-md border px-1.5 py-1 text-[10px] leading-tight cursor-grab active:cursor-grabbing select-none transition shadow-2xs ${
                         style.pillClass
                       } ${isDragging ? 'opacity-40 scale-95' : ''}`}
@@ -365,6 +370,12 @@ export default function InstallDeptCalendar({
                           <div className="font-semibold truncate opacity-95">
                             {projName}
                           </div>
+                          {t.confirmed_install_date &&
+                            t.confirmed_install_date !== t.requested_install_date && (
+                              <div className="text-[9px] opacity-80 truncate">
+                                Req: {t.requested_install_date.slice(5)}
+                              </div>
+                            )}
                         </div>
                       </div>
                     </div>
