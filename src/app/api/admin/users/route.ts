@@ -98,6 +98,75 @@ export async function PATCH(request: NextRequest) {
   if (body.installerId !== undefined) updates.installer_id = body.installerId || null;
   if (body.isActive !== undefined) updates.is_active = Boolean(body.isActive);
 
+  if (body.password !== undefined && body.password !== '') {
+    const newPassword = String(body.password);
+    if (newPassword.length < 6) {
+      return NextResponse.json(
+        { error: 'Password must be at least 6 characters.' },
+        { status: 400 }
+      );
+    }
+
+    const service = createServerSupabaseClient();
+    const { data: profile, error: profErr } = await service
+      .from('user_profiles')
+      .select('id, email, full_name, auth_user_id')
+      .eq('id', body.id)
+      .single();
+
+    if (profErr || !profile) {
+      return NextResponse.json({ error: 'User profile not found.' }, { status: 404 });
+    }
+
+    if (profile.auth_user_id) {
+      const { error: updAuthErr } = await service.auth.admin.updateUserById(
+        profile.auth_user_id,
+        { password: newPassword, email_confirm: true }
+      );
+      if (updAuthErr) {
+        return NextResponse.json({ error: updAuthErr.message }, { status: 400 });
+      }
+    } else {
+      const { data: createdAuth, error: createAuthErr } = await service.auth.admin.createUser({
+        email: profile.email,
+        password: newPassword,
+        email_confirm: true,
+        user_metadata: { full_name: profile.full_name },
+      });
+
+      if (createdAuth?.user?.id) {
+        updates.auth_user_id = createdAuth.user.id;
+      } else if (createAuthErr && createAuthErr.message.toLowerCase().includes('already')) {
+        const { data: listRes, error: listErr } = await service.auth.admin.listUsers({
+          page: 1,
+          perPage: 1000,
+        });
+        if (listErr) {
+          return NextResponse.json({ error: listErr.message }, { status: 500 });
+        }
+        const existingAuth = (listRes?.users || []).find(
+          (u) => (u.email || '').toLowerCase() === (profile.email || '').toLowerCase()
+        );
+        if (!existingAuth) {
+          return NextResponse.json(
+            { error: 'Auth account already exists but could not be located.' },
+            { status: 400 }
+          );
+        }
+        const { error: updAuthErr } = await service.auth.admin.updateUserById(
+          existingAuth.id,
+          { password: newPassword, email_confirm: true }
+        );
+        if (updAuthErr) {
+          return NextResponse.json({ error: updAuthErr.message }, { status: 400 });
+        }
+        updates.auth_user_id = existingAuth.id;
+      } else if (createAuthErr) {
+        return NextResponse.json({ error: createAuthErr.message }, { status: 400 });
+      }
+    }
+  }
+
   const { data, error } = await ctx.ssr
     .from('user_profiles')
     .update(updates)
