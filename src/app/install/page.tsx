@@ -436,33 +436,6 @@ export default function InstallDepartmentDashboardPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/"
-            className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-1.5 border border-white/10"
-          >
-            <Inbox className="w-3.5 h-3.5" />
-            <span>Dispatch</span>
-          </Link>
-          <Link
-            href="/estimator"
-            className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-1.5 border border-white/10"
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>Estimator</span>
-          </Link>
-          <Link
-            href="/jobs"
-            className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-1.5 border border-white/10"
-          >
-            <span>All Jobs</span>
-          </Link>
-          <Link
-            href="/pm"
-            className="px-3 py-2 rounded-xl bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 text-xs font-bold transition flex items-center gap-1.5 border border-teal-400/30"
-          >
-            <Briefcase className="w-3.5 h-3.5" />
-            <span>PM Portal</span>
-          </Link>
-          <Link
             href="/installers"
             className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-bold transition flex items-center gap-1.5 border border-emerald-400/30"
           >
@@ -474,12 +447,6 @@ export default function InstallDepartmentDashboardPage() {
             className="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-bold transition flex items-center gap-1.5 border border-amber-400/30"
           >
             <span>📦 Warehouse</span>
-          </Link>
-          <Link
-            href="/hr/installer-approvals"
-            className="px-3 py-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 text-xs font-bold transition flex items-center gap-1.5 border border-indigo-400/30"
-          >
-            <span>Subcontractor Invoice Approvals</span>
           </Link>
           <button
             type="button"
@@ -650,23 +617,37 @@ export default function InstallDepartmentDashboardPage() {
                     <div
                       key={inst.id}
                       className={`p-2 rounded-lg border flex items-center justify-between gap-2 text-[11px] ${
-                        bookedJobs.length > 0
+                        bookedJobs.length > 1
+                          ? 'bg-amber-50 border-amber-300'
+                          : bookedJobs.length > 0
                           ? 'bg-blue-50 border-blue-200'
                           : avail.available
                           ? 'bg-emerald-50/70 border-emerald-200'
                           : 'bg-slate-50 border-slate-200 text-slate-400'
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="font-bold text-slate-900 truncate">
-                          {inst.name}{' '}
-                          <span className="text-[9px] font-semibold uppercase px-1 py-0.2 rounded bg-white/80 border border-slate-200 text-slate-600">
-                            {inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'}
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-slate-900 flex items-center justify-between gap-1">
+                          <span className="truncate">
+                            {inst.name}{' '}
+                            <span className="text-[9px] font-semibold uppercase px-1 py-0.2 rounded bg-white/80 border border-slate-200 text-slate-600">
+                              {inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'}
+                            </span>
                           </span>
+                          {bookedJobs.length > 1 && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-200 text-amber-950 text-[9px] font-black uppercase shrink-0">
+                              {bookedJobs.length} jobs
+                            </span>
+                          )}
                         </div>
                         {bookedJobs.length > 0 ? (
-                          <div className="text-[10px] text-blue-800 truncate">
-                            Assigned: {bookedJobs.map((b) => b.jobNumber || b.projectName).join(', ')}
+                          <div
+                            className={`text-[10px] font-semibold truncate ${
+                              bookedJobs.length > 1 ? 'text-amber-900' : 'text-blue-800'
+                            }`}
+                            title={bookedJobs.map((b) => b.jobNumber || b.projectName).join(', ')}
+                          >
+                            {bookedJobs.map((b) => b.jobNumber || b.projectName).join(', ')}
                           </div>
                         ) : avail.available ? (
                           <div className="text-[10px] text-emerald-800">
@@ -1088,13 +1069,9 @@ export default function InstallDepartmentDashboardPage() {
                           const avail = draft.confirmedDate
                             ? getInstallerAvailabilityForDate(inst, draft.confirmedDate)
                             : { available: true, shift: 'Both' as const };
-                          const otherBookings = (inst.assignments || []).filter(
-                            (a) => a.date === draft.confirmedDate && a.ticketId !== ticket.id
-                          );
                           return (
                             avail.available &&
-                            shiftMatches(avail.shift, ticket.work_shift) &&
-                            otherBookings.length === 0
+                            shiftMatches(avail.shift, ticket.work_shift)
                           );
                         });
 
@@ -1113,48 +1090,74 @@ export default function InstallDepartmentDashboardPage() {
                                   },
                                 }));
                               }}
-                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500 min-w-[210px]"
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500 min-w-[230px]"
                             >
                               <option value="">
                                 {availableOptions.length > 0
                                   ? `+ Select available installer (${availableOptions.length})...`
                                   : 'No other available installers'}
                               </option>
-                              {availableOptions.map((inst) => (
-                                <option key={inst.id} value={inst.id}>
-                                  {inst.name} ({inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'})
-                                </option>
-                              ))}
+                              {availableOptions.map((inst) => {
+                                const otherJobs = (inst.assignments || []).filter(
+                                  (a) => a.date === draft.confirmedDate && a.ticketId !== ticket.id
+                                );
+                                return (
+                                  <option key={inst.id} value={inst.id}>
+                                    {inst.name} ({inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'})
+                                    {otherJobs.length > 0
+                                      ? ` — Also on: ${otherJobs.map((b) => b.jobNumber || b.projectName).join(', ')}`
+                                      : ''}
+                                  </option>
+                                );
+                              })}
                             </select>
 
-                            {selectedInstallers.map((inst) => (
-                              <span
-                                key={inst.id}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 shadow-2xs"
-                              >
-                                <span className="font-bold">{inst.name}</span>
-                                <span className="text-[9px] uppercase text-indigo-600 font-semibold">
-                                  ({inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'})
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const nextIds = draft.assignedInstallerIds.filter(
-                                      (id) => id !== inst.id
-                                    );
-                                    setDrafts((prev) => ({
-                                      ...prev,
-                                      [ticket.id]: { ...draft, assignedInstallerIds: nextIds },
-                                    }));
-                                  }}
-                                  className="ml-0.5 p-0.5 rounded hover:bg-indigo-200/70 text-indigo-600 hover:text-indigo-950 transition"
-                                  title={`Remove ${inst.name}`}
-                                  aria-label={`Remove ${inst.name}`}
+                            {selectedInstallers.map((inst) => {
+                              const otherJobs = (inst.assignments || []).filter(
+                                (a) => a.date === draft.confirmedDate && a.ticketId !== ticket.id
+                              );
+                              return (
+                                <span
+                                  key={inst.id}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border shadow-2xs ${
+                                    otherJobs.length > 0
+                                      ? 'bg-amber-50 border-amber-300 text-amber-950'
+                                      : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                                  }`}
                                 >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              </span>
-                            ))}
+                                  <span className="font-bold">{inst.name}</span>
+                                  <span
+                                    className={`text-[9px] uppercase font-semibold ${
+                                      otherJobs.length > 0 ? 'text-amber-800' : 'text-indigo-600'
+                                    }`}
+                                  >
+                                    ({inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'})
+                                  </span>
+                                  {otherJobs.length > 0 && (
+                                    <span className="px-1.5 py-0.2 rounded bg-amber-200 text-amber-950 text-[9px] font-black">
+                                      Also: {otherJobs.map((b) => b.jobNumber || b.projectName).join(', ')}
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextIds = draft.assignedInstallerIds.filter(
+                                        (id) => id !== inst.id
+                                      );
+                                      setDrafts((prev) => ({
+                                        ...prev,
+                                        [ticket.id]: { ...draft, assignedInstallerIds: nextIds },
+                                      }));
+                                    }}
+                                    className="ml-0.5 p-0.5 rounded hover:bg-black/10 transition"
+                                    title={`Remove ${inst.name}`}
+                                    aria-label={`Remove ${inst.name}`}
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              );
+                            })}
                           </div>
                         );
                       })()}

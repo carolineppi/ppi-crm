@@ -165,13 +165,9 @@ export default function InstallTicketModal({
     const avail = scheduledDate
       ? getInstallerAvailabilityForDate(inst, scheduledDate)
       : { available: true, shift: 'Both' as const };
-    const otherBookings = (inst.assignments || []).filter(
-      (a) => a.date === scheduledDate && a.ticketId !== ticket.id
-    );
     return (
       avail.available &&
-      shiftMatches(avail.shift, ticket.work_shift) &&
-      otherBookings.length === 0
+      shiftMatches(avail.shift, ticket.work_shift)
     );
   });
 
@@ -432,31 +428,53 @@ export default function InstallTicketModal({
                     ? `+ Select available installer (${availableOptions.length})...`
                     : 'No other available installers'}
                 </option>
-                {availableOptions.map((inst) => (
-                  <option key={inst.id} value={inst.id}>
-                    {inst.name} ({inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'})
-                  </option>
-                ))}
+                {availableOptions.map((inst) => {
+                  const otherJobs = (inst.assignments || []).filter(
+                    (a) => a.date === scheduledDate && a.ticketId !== ticket.id
+                  );
+                  return (
+                    <option key={inst.id} value={inst.id}>
+                      {inst.name} ({inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'})
+                      {otherJobs.length > 0
+                        ? ` — Also on: ${otherJobs.map((b) => b.jobNumber || b.projectName).join(', ')}`
+                        : ''}
+                    </option>
+                  );
+                })}
               </select>
 
-              {selectedInstallers.map((inst) => (
-                <span
-                  key={inst.id}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900"
-                >
-                  <span className="font-bold">{inst.name}</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAssignedInstallerIds((prev) => prev.filter((id) => id !== inst.id))
-                    }
-                    className="p-0.5 rounded hover:bg-indigo-200/70 text-indigo-700 cursor-pointer"
-                    title={`Remove ${inst.name}`}
+              {selectedInstallers.map((inst) => {
+                const otherJobs = (inst.assignments || []).filter(
+                  (a) => a.date === scheduledDate && a.ticketId !== ticket.id
+                );
+                return (
+                  <span
+                    key={inst.id}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${
+                      otherJobs.length > 0
+                        ? 'bg-amber-50 border-amber-300 text-amber-950'
+                        : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                    }`}
                   >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
+                    <span className="font-bold">{inst.name}</span>
+                    {otherJobs.length > 0 && (
+                      <span className="px-1.5 py-0.2 rounded bg-amber-200 text-amber-950 text-[9px] font-black">
+                        Also: {otherJobs.map((b) => b.jobNumber || b.projectName).join(', ')}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAssignedInstallerIds((prev) => prev.filter((id) => id !== inst.id))
+                      }
+                      className="p-0.5 rounded hover:bg-black/10 cursor-pointer"
+                      title={`Remove ${inst.name}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                );
+              })}
             </div>
           </div>
 

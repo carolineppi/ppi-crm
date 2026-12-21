@@ -62,10 +62,7 @@ export async function GET() {
       const ids: string[] = Array.isArray(t.assigned_installer_ids)
         ? t.assigned_installer_ids
         : [];
-      const activeDate =
-        t.status === 'confirmed' || t.status === 'completed'
-          ? t.confirmed_install_date || t.requested_install_date
-          : t.requested_install_date;
+      const activeDate = t.confirmed_install_date || t.requested_install_date;
 
       if (!activeDate) continue;
 
