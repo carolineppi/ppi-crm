@@ -24,16 +24,21 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import InstallCalendarMicroView, {
-  CalendarDaySummary,
-} from '@/components/InstallCalendarMicroView';
+import { CalendarDaySummary } from '@/components/InstallCalendarMicroView';
+import InstallDeptCalendar from '@/components/InstallDeptCalendar';
+import InstallTicketModal from '@/components/InstallTicketModal';
 import {
   InstallerRecord,
   getInstallerAvailabilityForDate,
   shiftMatches,
 } from '@/lib/installers/availability';
 import { getWarehouseStatusMeta } from '@/lib/warehouse/helpers';
-import { parseTicketMeta, TICKET_TYPE_BADGE } from '@/lib/installers/ticketMeta';
+import {
+  getInstallTicketColorStyle,
+  parseTicketMeta,
+  TICKET_TYPE_BADGE,
+  TicketType,
+} from '@/lib/installers/ticketMeta';
 
 interface InstallTicketRow {
   id: string;
@@ -112,6 +117,7 @@ export default function InstallDepartmentDashboardPage() {
   >({});
   const [savingTicketId, setSavingTicketId] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [activeModalTicketId, setActiveModalTicketId] = useState<string | null>(null);
 
   const loadData = async () => {
     setIsLoading(true);
@@ -254,13 +260,14 @@ export default function InstallDepartmentDashboardPage() {
     }
   };
 
-  const handleDeleteTicket = async (ticket: InstallTicketRow) => {
+  const handleDeleteTicket = async (ticket: { id: string; requested_install_date: string; job?: { project_name?: string } }) => {
     const label = ticket.job?.project_name || 'this ticket';
     if (!confirm(`Delete ticket for "${label}" (${ticket.requested_install_date})?`)) return;
     setSavingTicketId(ticket.id);
     try {
       const res = await fetch(`/api/install-tickets/${ticket.id}`, { method: 'DELETE' });
       if (res.ok) {
+        if (activeModalTicketId === ticket.id) setActiveModalTicketId(null);
         setFeedbackMsg(`Ticket for "${label}" deleted.`);
         setTimeout(() => setFeedbackMsg(null), 3000);
         await loadData();
@@ -272,6 +279,106 @@ export default function InstallDepartmentDashboardPage() {
       setSavingTicketId(null);
     }
   };
+
+  const handleMoveTicket = async (ticketId: string, newDate: string) => {
+    const target = tickets.find((t) => t.id === ticketId);
+    if (!target) return;
+    const isConfirmed = target.status === 'confirmed' || target.status === 'completed';
+
+    // Optimistic update so drag-and-drop feels instant
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.id === ticketId
+          ? isConfirmed
+            ? { ...t, confirmed_install_date: newDate }
+            : { ...t, requested_install_date: newDate, confirmed_install_date: null }
+          : t
+      )
+    );
+
+    setSavingTicketId(ticketId);
+    try {
+      const res = await fetch(`/api/install-tickets/${ticketId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          isConfirmed
+            ? { status: target.status, confirmedInstallDate: newDate }
+            : { status: target.status, requestedInstallDate: newDate, confirmedInstallDate: null }
+        ),
+      });
+      if (res.ok) {
+        setFeedbackMsg(
+          `Moved ${target.job?.job_number || target.job?.project_name || 'job'} to ${newDate}.`
+        );
+        setTimeout(() => setFeedbackMsg(null), 2500);
+        await loadData();
+      } else {
+        await loadData();
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || 'Failed to reschedule ticket.');
+      }
+    } finally {
+      setSavingTicketId(null);
+    }
+  };
+
+  const handleSaveTicketModal = async (payload: {
+    ticketId: string;
+    scheduledDate: string;
+    publishToCalendar: boolean;
+    assignedCrew: string;
+    assignedInstallerIds: string[];
+    installDeptNotes: string;
+    depositRequired: boolean;
+    depositPaid: boolean;
+    moveEarlierIfPossible: boolean;
+    ticketType: TicketType;
+  }) => {
+    const nextStatus = payload.publishToCalendar ? 'confirmed' : 'pending';
+    setSavingTicketId(payload.ticketId);
+    try {
+      const res = await fetch(`/api/install-tickets/${payload.ticketId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: nextStatus,
+          requestedInstallDate: !payload.publishToCalendar ? payload.scheduledDate : undefined,
+          confirmedInstallDate: payload.publishToCalendar ? payload.scheduledDate : null,
+          assignedCrew: payload.assignedCrew || null,
+          assignedInstallerIds: payload.assignedInstallerIds || [],
+          installDeptNotes: payload.installDeptNotes || null,
+          confirmedBy: payload.publishToCalendar ? 'Install Dept' : undefined,
+          ticketMetaUpdates: {
+            ticketType: payload.ticketType,
+            depositRequired: payload.depositRequired,
+            depositPaid: payload.depositPaid,
+            moveEarlierIfPossible: payload.moveEarlierIfPossible,
+          },
+        }),
+      });
+      if (res.ok) {
+        setFeedbackMsg(
+          payload.publishToCalendar
+            ? `Published to Install Calendar for ${payload.scheduledDate}!`
+            : `Saved updates (pending for ${payload.scheduledDate}).`
+        );
+        setTimeout(() => setFeedbackMsg(null), 3000);
+        setActiveModalTicketId(null);
+        await loadData();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || 'Failed to save ticket updates.');
+      }
+    } finally {
+      setSavingTicketId(null);
+    }
+  };
+
+  const activeModalTicket = useMemo(
+    () => tickets.find((t) => t.id === activeModalTicketId) || null,
+    [tickets, activeModalTicketId]
+  );
 
   const counts = useMemo(() => {
     const pending = tickets.filter((t) => t.status === 'pending' || t.status === 'rescheduled');
@@ -452,145 +559,142 @@ export default function InstallDepartmentDashboardPage() {
         </div>
       </div>
 
-      {/* Main 2-column Layout: Calendar + Tickets Queue */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-        {/* Left: Calendar & Selected Day Override */}
-        <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-4">
-            <InstallCalendarMicroView
-              calendarSummary={calendarSummary}
-              defaultDailyLimit={defaultDailyLimit}
-              selectedDate={selectedCalDate}
-              onSelectDate={setSelectedCalDate}
-              compact={false}
-            />
+      {/* Full-Width 7-Day Drag-and-Drop Install Calendar */}
+      <InstallDeptCalendar
+        tickets={tickets}
+        calendarSummary={calendarSummary}
+        defaultDailyLimit={defaultDailyLimit}
+        selectedDate={selectedCalDate}
+        onSelectDate={setSelectedCalDate}
+        onClickTicket={(ticketId) => setActiveModalTicketId(ticketId)}
+        onMoveTicket={handleMoveTicket}
+      />
 
-            {/* Day Override Controls */}
-            {selectedCalDate && (
-              <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5 text-xs">
-                <div className="font-bold text-slate-800">
-                  Adjust Capacity for {selectedCalDate}
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                      Max Jobs
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={50}
-                      value={overrideLimitInput}
-                      onChange={(e) => setOverrideLimitInput(e.target.value)}
-                      className="w-full px-2 py-1.5 rounded border border-slate-300 bg-white font-bold"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                      Day Note (optional)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Crew training, Holiday..."
-                      value={overrideNoteInput}
-                      onChange={(e) => setOverrideNoteInput(e.target.value)}
-                      className="w-full px-2 py-1.5 rounded border border-slate-300 bg-white"
-                    />
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={isSavingOverride}
-                    onClick={() => handleSaveDayOverride(false)}
-                    className="flex-1 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold"
-                  >
-                    Save Day Limit
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSavingOverride}
-                    onClick={() => handleSaveDayOverride(true)}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold"
-                  >
-                    Reset
-                  </button>
-                </div>
+      {/* Selected Day Capacity Override + Installer Availability Strip */}
+      {selectedCalDate && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Day Override Controls */}
+          <div className="p-4 rounded-2xl border border-slate-200 bg-white shadow-sm space-y-2.5 text-xs">
+            <div className="font-bold text-slate-800">
+              Adjust Capacity for {selectedCalDate}
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Max Jobs
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={overrideLimitInput}
+                  onChange={(e) => setOverrideLimitInput(e.target.value)}
+                  className="w-full px-2 py-1.5 rounded border border-slate-300 bg-white font-bold"
+                />
               </div>
-            )}
+              <div className="col-span-2">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Day Note (optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Crew training, Holiday..."
+                  value={overrideNoteInput}
+                  onChange={(e) => setOverrideNoteInput(e.target.value)}
+                  className="w-full px-2 py-1.5 rounded border border-slate-300 bg-white"
+                />
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isSavingOverride}
+                onClick={() => handleSaveDayOverride(false)}
+                className="flex-1 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
+              >
+                Save Day Limit
+              </button>
+              <button
+                type="button"
+                disabled={isSavingOverride}
+                onClick={() => handleSaveDayOverride(true)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
 
-            {/* Installer Availability for Selected Calendar Day */}
-            {selectedCalDate && (
-              <div className="p-3 rounded-xl border border-slate-200 bg-white space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-800 flex items-center gap-1.5">
-                    <CalendarDays className="w-3.5 h-3.5 text-teal-600" />
-                    Installers on {selectedCalDate}
-                  </span>
-                  <Link
-                    href="/installers"
-                    className="text-[11px] font-bold text-teal-700 hover:underline"
-                  >
-                    Manage →
-                  </Link>
-                </div>
-                {installers.length === 0 ? (
-                  <div className="text-[11px] text-slate-500 italic">
-                    No installers added yet.{' '}
-                    <Link href="/installers" className="text-teal-700 underline font-semibold">
-                      Add installers
-                    </Link>
-                  </div>
-                ) : (
-                  <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-                    {installers.map((inst) => {
-                      const avail = getInstallerAvailabilityForDate(inst, selectedCalDate);
-                      const bookedJobs = (inst.assignments || []).filter(
-                        (a) => a.date === selectedCalDate
-                      );
-                      return (
-                        <div
-                          key={inst.id}
-                          className={`p-2 rounded-lg border flex items-center justify-between gap-2 text-[11px] ${
-                            bookedJobs.length > 0
-                              ? 'bg-blue-50 border-blue-200'
-                              : avail.available
-                              ? 'bg-emerald-50/70 border-emerald-200'
-                              : 'bg-slate-50 border-slate-200 text-slate-400'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="font-bold text-slate-900 truncate">
-                              {inst.name}{' '}
-                              <span className="text-[9px] font-semibold uppercase px-1 py-0.2 rounded bg-white/80 border border-slate-200 text-slate-600">
-                                {inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'}
-                              </span>
-                            </div>
-                            {bookedJobs.length > 0 ? (
-                              <div className="text-[10px] text-blue-800 truncate">
-                                Assigned: {bookedJobs.map((b) => b.jobNumber || b.projectName).join(', ')}
-                              </div>
-                            ) : avail.available ? (
-                              <div className="text-[10px] text-emerald-800">
-                                {avail.shift} Shift
-                                {avail.start && avail.end ? ` (${avail.start}-${avail.end})` : ''}
-                              </div>
-                            ) : (
-                              <div className="text-[10px]">Off / Unavailable</div>
-                            )}
-                          </div>
+          {/* Installer Availability for Selected Calendar Day */}
+          <div className="p-4 rounded-2xl border border-slate-200 bg-white shadow-sm space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                <CalendarDays className="w-3.5 h-3.5 text-teal-600" />
+                Installers on {selectedCalDate}
+              </span>
+              <Link
+                href="/installers"
+                className="text-[11px] font-bold text-teal-700 hover:underline"
+              >
+                Manage →
+              </Link>
+            </div>
+            {installers.length === 0 ? (
+              <div className="text-[11px] text-slate-500 italic">
+                No installers added yet.{' '}
+                <Link href="/installers" className="text-teal-700 underline font-semibold">
+                  Add installers
+                </Link>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                {installers.map((inst) => {
+                  const avail = getInstallerAvailabilityForDate(inst, selectedCalDate);
+                  const bookedJobs = (inst.assignments || []).filter(
+                    (a) => a.date === selectedCalDate
+                  );
+                  return (
+                    <div
+                      key={inst.id}
+                      className={`p-2 rounded-lg border flex items-center justify-between gap-2 text-[11px] ${
+                        bookedJobs.length > 0
+                          ? 'bg-blue-50 border-blue-200'
+                          : avail.available
+                          ? 'bg-emerald-50/70 border-emerald-200'
+                          : 'bg-slate-50 border-slate-200 text-slate-400'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 truncate">
+                          {inst.name}{' '}
+                          <span className="text-[9px] font-semibold uppercase px-1 py-0.2 rounded bg-white/80 border border-slate-200 text-slate-600">
+                            {inst.employment_type === 'subcontractor' ? 'Sub' : 'Emp'}
+                          </span>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
+                        {bookedJobs.length > 0 ? (
+                          <div className="text-[10px] text-blue-800 truncate">
+                            Assigned: {bookedJobs.map((b) => b.jobNumber || b.projectName).join(', ')}
+                          </div>
+                        ) : avail.available ? (
+                          <div className="text-[10px] text-emerald-800">
+                            {avail.shift} Shift
+                            {avail.start && avail.end ? ` (${avail.start}-${avail.end})` : ''}
+                          </div>
+                        ) : (
+                          <div className="text-[10px]">Off / Unavailable</div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
+      )}
 
-        {/* Right 2 Columns: Incoming Install Tickets */}
-        <div className="lg:col-span-2 space-y-4">
+      {/* Full-Width Incoming Install Tickets Queue */}
+      <div className="space-y-4">
           {/* Filter Tabs + Search */}
           <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -721,14 +825,18 @@ export default function InstallDepartmentDashboardPage() {
                             if (!tMeta) return null;
                             return (
                               <>
-                                <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase border ${
-                                    TICKET_TYPE_BADGE[tMeta.ticketType] ||
-                                    'bg-slate-100 text-slate-700 border-slate-300'
-                                  }`}
-                                >
-                                  {tMeta.ticketType}
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase border ${
+                                  getInstallTicketColorStyle(tMeta, ticket.status).pillClass
+                                }`}
+                              >
+                                {tMeta.ticketType}
+                              </span>
+                              {tMeta.depositRequired && !tMeta.depositPaid && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-900 border border-teal-300">
+                                  Deposit Req.
                                 </span>
+                              )}
                                 {tMeta.moveEarlierIfPossible && (
                                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200">
                                     Move Earlier OK
@@ -768,9 +876,13 @@ export default function InstallDepartmentDashboardPage() {
                         </div>
 
                         <div className="flex items-center gap-2">
-                          <h3 className="text-base font-black text-slate-900">
+                          <button
+                            type="button"
+                            onClick={() => setActiveModalTicketId(ticket.id)}
+                            className="text-left text-base font-black text-slate-900 hover:text-indigo-700 hover:underline cursor-pointer"
+                          >
                             {ticket.job?.project_name || 'Untitled Job'}
-                          </h3>
+                          </button>
                           <Link
                             href={`/jobs/${ticket.job_id}`}
                             className="text-xs text-blue-700 font-bold hover:underline inline-flex items-center gap-0.5"
@@ -1137,8 +1249,23 @@ export default function InstallDepartmentDashboardPage() {
               })}
             </div>
           )}
-        </div>
       </div>
+
+      {/* Ticket Detail & Publish to Install Calendar Modal */}
+      <InstallTicketModal
+        ticket={activeModalTicket}
+        installers={installers}
+        calendarSummary={calendarSummary}
+        defaultDailyLimit={defaultDailyLimit}
+        isSaving={Boolean(activeModalTicket && savingTicketId === activeModalTicket.id)}
+        onClose={() => setActiveModalTicketId(null)}
+        onSave={handleSaveTicketModal}
+        onMarkCompleted={async (ticketId) => {
+          await handleUpdateTicket(ticketId, 'completed');
+          setActiveModalTicketId(null);
+        }}
+        onDelete={handleDeleteTicket}
+      />
     </div>
   );
 }

@@ -78,6 +78,7 @@ export default function JobViewerPage() {
   const [moveEarlierIfPossible, setMoveEarlierIfPossible] = useState(false);
   const [clearanceTestingRequired, setClearanceTestingRequired] = useState(false);
   const [phasedJob, setPhasedJob] = useState(false);
+  const [depositRequired, setDepositRequired] = useState(false);
   const [depositPaid, setDepositPaid] = useState(false);
   const [schedulingContact, setSchedulingContact] = useState('');
   const [ticketCustomerEmail, setTicketCustomerEmail] = useState('');
@@ -751,6 +752,7 @@ export default function JobViewerPage() {
             moveEarlierIfPossible,
             clearanceTestingRequired,
             phasedJob,
+            depositRequired,
             depositPaid,
             schedulingContact: schedulingContact.trim(),
             customerEmail: ticketCustomerEmail.trim(),
@@ -772,6 +774,7 @@ export default function JobViewerPage() {
         setMoveEarlierIfPossible(false);
         setClearanceTestingRequired(false);
         setPhasedJob(false);
+        setDepositRequired(false);
         setDepositPaid(false);
         setGeneralInstructions('');
         setWorkOrderDocs([]);
@@ -1711,6 +1714,21 @@ export default function JobViewerPage() {
                   </div>
                 )}
               </div>
+
+              <label className="flex items-start gap-2 cursor-pointer p-2 rounded-lg bg-teal-50/70 border border-teal-200">
+                <input
+                  type="checkbox"
+                  checked={depositRequired}
+                  onChange={(e) => setDepositRequired(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span className="text-[11px] text-teal-950 leading-tight">
+                  <strong className="text-teal-900">Deposit Required</strong>
+                  <span className="block text-[10px] text-teal-800">
+                    Shows as teal on the Install Calendar until Deposit Paid is checked.
+                  </span>
+                </span>
+              </label>
 
               <label className="flex items-start gap-2 cursor-pointer p-2 rounded-lg bg-emerald-50/60 border border-emerald-200">
                 <input

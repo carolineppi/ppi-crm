@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { encodeTicketMeta, parseTicketMeta, TicketType } from '@/lib/installers/ticketMeta';
 
 export async function PATCH(
   request: NextRequest,
@@ -65,6 +66,46 @@ export async function PATCH(
       } else if (!body.assignedCrew) {
         updates.assigned_crew = null;
       }
+    }
+
+    if (body.ticketMetaUpdates && typeof body.ticketMetaUpdates === 'object') {
+      const { data: currentRow } = await supabase
+        .from('install_tickets')
+        .select('site_access_notes')
+        .eq('id', id)
+        .maybeSingle();
+
+      const { meta: existingMeta, plainNotes } = parseTicketMeta(
+        currentRow?.site_access_notes || null
+      );
+      const validTypes: TicketType[] = ['Install', 'Delivery', 'Field Measurement'];
+      const nextType: TicketType = validTypes.includes(body.ticketMetaUpdates.ticketType)
+        ? body.ticketMetaUpdates.ticketType
+        : existingMeta?.ticketType || 'Install';
+
+      // Extract just the raw Access Notes text if already encoded so we don't duplicate summary headers
+      let extraNotes = plainNotes;
+      if (existingMeta) {
+        const accessLine = plainNotes
+          .split('\n')
+          .find((l) => l.startsWith('Access Notes: '));
+        extraNotes = accessLine ? accessLine.slice('Access Notes: '.length).trim() : '';
+      }
+
+      const mergedMeta = {
+        ...(existingMeta || { ticketType: nextType }),
+        ticketType: nextType,
+        ...(body.ticketMetaUpdates.depositRequired !== undefined
+          ? { depositRequired: Boolean(body.ticketMetaUpdates.depositRequired) }
+          : {}),
+        ...(body.ticketMetaUpdates.depositPaid !== undefined
+          ? { depositPaid: Boolean(body.ticketMetaUpdates.depositPaid) }
+          : {}),
+        ...(body.ticketMetaUpdates.moveEarlierIfPossible !== undefined
+          ? { moveEarlierIfPossible: Boolean(body.ticketMetaUpdates.moveEarlierIfPossible) }
+          : {}),
+      };
+      updates.site_access_notes = encodeTicketMeta(mergedMeta, extraNotes || null);
     }
 
     if (body.status === 'confirmed') {

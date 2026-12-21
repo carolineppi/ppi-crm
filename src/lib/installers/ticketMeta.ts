@@ -11,6 +11,7 @@ export interface TicketStructuredMeta {
   moveEarlierIfPossible?: boolean;
   clearanceTestingRequired?: boolean;
   phasedJob?: boolean;
+  depositRequired?: boolean;
   depositPaid?: boolean;
   schedulingContact?: string | null;
   customerEmail?: string | null;
@@ -23,10 +24,109 @@ const META_START = '[[PPI_TICKET_META]]';
 const META_END = '[[/PPI_TICKET_META]]';
 
 export const TICKET_TYPE_BADGE: Record<TicketType, string> = {
-  Install: 'bg-blue-100 text-blue-800 border-blue-300',
-  Delivery: 'bg-amber-100 text-amber-800 border-amber-300',
-  'Field Measurement': 'bg-purple-100 text-purple-800 border-purple-300',
+  Install: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+  Delivery: 'bg-rose-100 text-rose-900 border-rose-300',
+  'Field Measurement': 'bg-slate-200 text-slate-900 border-slate-300',
 };
+
+export type InstallColorKey = 'install' | 'delivery' | 'field_measurement' | 'deposit' | 'move_earlier';
+
+export interface InstallColorStyle {
+  key: InstallColorKey;
+  label: string;
+  isConfirmed: boolean;
+  pillClass: string;
+  dotClass: string;
+  paleSwatch: string;
+  darkSwatch: string;
+}
+
+/**
+ * Color precedence:
+ * 1. Deposit Required (and not yet paid) -> Teal (pale before confirm, dark after)
+ * 2. Move Earlier if Possible            -> Blue (pale before confirm, dark after)
+ * 3. Ticket Type:
+ *    - Install                           -> Green (pale before confirm, dark after)
+ *    - Delivery                          -> Red (pale before confirm, dark after)
+ *    - Field Measurement                 -> Gray (pale before confirm, dark after)
+ */
+export function getInstallTicketColorStyle(
+  meta: TicketStructuredMeta | null | undefined,
+  status: string | null | undefined
+): InstallColorStyle {
+  const isConfirmed = status === 'confirmed' || status === 'completed';
+  const needsDeposit = Boolean(meta?.depositRequired && !meta?.depositPaid);
+  const moveEarlier = Boolean(meta?.moveEarlierIfPossible);
+  const ticketType: TicketType = meta?.ticketType || 'Install';
+
+  if (needsDeposit) {
+    return {
+      key: 'deposit',
+      label: 'Deposit Required',
+      isConfirmed,
+      pillClass: isConfirmed
+        ? 'bg-teal-700 border-teal-800 text-white hover:bg-teal-800'
+        : 'bg-teal-100 border-teal-300 text-teal-950 hover:bg-teal-200',
+      dotClass: isConfirmed ? 'bg-teal-700' : 'bg-teal-200 border border-teal-400',
+      paleSwatch: 'bg-teal-100 border-teal-300',
+      darkSwatch: 'bg-teal-700 border-teal-800',
+    };
+  }
+
+  if (moveEarlier) {
+    return {
+      key: 'move_earlier',
+      label: 'Move Earlier OK',
+      isConfirmed,
+      pillClass: isConfirmed
+        ? 'bg-blue-700 border-blue-800 text-white hover:bg-blue-800'
+        : 'bg-blue-100 border-blue-300 text-blue-950 hover:bg-blue-200',
+      dotClass: isConfirmed ? 'bg-blue-700' : 'bg-blue-200 border border-blue-400',
+      paleSwatch: 'bg-blue-100 border-blue-300',
+      darkSwatch: 'bg-blue-700 border-blue-800',
+    };
+  }
+
+  if (ticketType === 'Delivery') {
+    return {
+      key: 'delivery',
+      label: 'Delivery',
+      isConfirmed,
+      pillClass: isConfirmed
+        ? 'bg-rose-700 border-rose-800 text-white hover:bg-rose-800'
+        : 'bg-rose-100 border-rose-300 text-rose-950 hover:bg-rose-200',
+      dotClass: isConfirmed ? 'bg-rose-700' : 'bg-rose-200 border border-rose-400',
+      paleSwatch: 'bg-rose-100 border-rose-300',
+      darkSwatch: 'bg-rose-700 border-rose-800',
+    };
+  }
+
+  if (ticketType === 'Field Measurement') {
+    return {
+      key: 'field_measurement',
+      label: 'Field Measurement',
+      isConfirmed,
+      pillClass: isConfirmed
+        ? 'bg-slate-700 border-slate-800 text-white hover:bg-slate-800'
+        : 'bg-slate-200 border-slate-300 text-slate-900 hover:bg-slate-300',
+      dotClass: isConfirmed ? 'bg-slate-700' : 'bg-slate-200 border border-slate-400',
+      paleSwatch: 'bg-slate-200 border-slate-300',
+      darkSwatch: 'bg-slate-700 border-slate-800',
+    };
+  }
+
+  return {
+    key: 'install',
+    label: 'Install',
+    isConfirmed,
+    pillClass: isConfirmed
+      ? 'bg-emerald-700 border-emerald-800 text-white hover:bg-emerald-800'
+      : 'bg-emerald-100 border-emerald-300 text-emerald-950 hover:bg-emerald-200',
+    dotClass: isConfirmed ? 'bg-emerald-700' : 'bg-emerald-200 border border-emerald-400',
+    paleSwatch: 'bg-emerald-100 border-emerald-300',
+    darkSwatch: 'bg-emerald-700 border-emerald-800',
+  };
+}
 
 export function encodeTicketMeta(
   meta: TicketStructuredMeta,
@@ -39,6 +139,7 @@ export function encodeTicketMeta(
     meta.moveEarlierIfPossible ? 'Move Earlier if Possible: Yes' : null,
     `Clearance/Testing Required: ${meta.clearanceTestingRequired ? 'Yes' : 'No'}`,
     `Phased Job: ${meta.phasedJob ? 'Yes' : 'No'}`,
+    meta.depositRequired ? 'Deposit Required: Yes' : null,
     meta.depositPaid ? 'Deposit Paid: Yes' : null,
     meta.schedulingContact ? `Scheduling Contact: ${meta.schedulingContact}` : null,
     meta.customerEmail ? `Customer Email: ${meta.customerEmail}` : null,
