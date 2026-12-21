@@ -81,8 +81,8 @@ export async function GET() {
     roles.includes('admin') || roles.includes('accounting') || roles.includes('pm')
       ? ssr
           .from('job_pay_applications')
-          .select('id, job_id, application_number, status, current_payment_due, assigned_accountant, requested_at, submitted_at, paid_at, period_to, job:jobs(job_number, project_name, client_company)')
-          .order('requested_at', { ascending: false })
+          .select('id, job_id, application_number, status, current_payment_due, assigned_accountant, created_at, submitted_at, paid_at, period_to, job:jobs(job_number, project_name, client_company)')
+          .order('created_at', { ascending: false })
           .limit(200)
       : Promise.resolve({ data: [] as any[] }),
     roles.includes('admin') || roles.includes('warehouse') || roles.includes('pm')

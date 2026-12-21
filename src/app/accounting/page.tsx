@@ -97,6 +97,7 @@ export default function AccountingPage() {
   const [newPayLineSource, setNewPayLineSource] = useState<'contract' | 'change_order'>('contract');
   const [isBusy, setIsBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [isAccountingOnly, setIsAccountingOnly] = useState(false);
   const [jobDetails, setJobDetails] = useState<any>(null);
@@ -106,17 +107,22 @@ export default function AccountingPage() {
 
   const fetchAccounting = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const params = new URLSearchParams();
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
       if (accountantFilter !== 'ALL') params.set('accountant', accountantFilter);
       const res = await fetch(`/api/accounting?${params.toString()}`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setQueue(data.queue || []);
         setJobs(data.jobs || []);
         setOpenCoAlerts(data.openCoAlerts || []);
+      } else {
+        setLoadError(data.error || `Failed to load accounting queue (HTTP ${res.status}).`);
       }
+    } catch {
+      setLoadError('Network error loading accounting queue.');
     } finally {
       setIsLoading(false);
     }
@@ -194,10 +200,10 @@ export default function AccountingPage() {
     setShowRetainageEdit(false);
     setFinalBill(Boolean(meta.finalBill));
     setBillToName(meta.billToName || c?.bill_to_name || c?.name || j?.client_name || j?.client_company || '');
-    setCustomerAddress(meta.customerAddress || c?.street || c?.billing_postal_address || j?.address_street || '');
-    setCustomerCity(meta.customerCity || c?.city || j?.address_city || '');
-    setCustomerState(meta.customerState || c?.state || j?.address_state || '');
-    setCustomerZip(meta.customerZip || c?.zip || j?.address_zip || '');
+    setCustomerAddress(meta.customerAddress || c?.address_street || c?.billing_postal_address || j?.address_street || '');
+    setCustomerCity(meta.customerCity || c?.address_city || j?.address_city || '');
+    setCustomerState(meta.customerState || c?.address_state || j?.address_state || '');
+    setCustomerZip(meta.customerZip || c?.address_zip || j?.address_zip || '');
     setCustomerContractNumber(meta.customerContractNumber || '');
     setInvoiceDateOverride(meta.invoiceDateOverride || '');
     setBillingPlatform(meta.billingPlatform || c?.billing_platform || '');
@@ -603,6 +609,18 @@ export default function AccountingPage() {
           <AccountingQueueView />
         ) : (
           <>
+        {loadError && (
+          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs font-semibold flex items-center justify-between">
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-red-600" />
+              {loadError}
+            </span>
+            <button onClick={fetchAccounting} className="text-red-700 hover:underline font-bold">
+              Retry
+            </button>
+          </div>
+        )}
+
         {statusMsg && (
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between">
             <span className="flex items-center gap-1.5">

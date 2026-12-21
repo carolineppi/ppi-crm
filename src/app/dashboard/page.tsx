@@ -201,7 +201,7 @@ function DashboardContent() {
   const myBilledThisMonth = billedPayApps
     .filter((a) => {
       if (!matchesMyAccountant(a.assigned_accountant)) return false;
-      const dt = String(a.submitted_at || a.paid_at || a.period_to || a.requested_at || '');
+      const dt = String(a.submitted_at || a.paid_at || a.period_to || a.created_at || a.requested_at || '');
       return dt.startsWith(curYearMonth);
     })
     .reduce((s, a) => s + (Number(a.current_payment_due) || 0), 0);

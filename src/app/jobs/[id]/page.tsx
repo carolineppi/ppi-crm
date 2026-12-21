@@ -162,6 +162,8 @@ export default function JobViewerPage() {
   const [generalNotesSavedMsg, setGeneralNotesSavedMsg] = useState<string | null>(null);
   const [isRequestingBill, setIsRequestingBill] = useState(false);
   const [billRequestMsg, setBillRequestMsg] = useState<string | null>(null);
+  const [billRequestError, setBillRequestError] = useState(false);
+  const [lastRequestedPayAppId, setLastRequestedPayAppId] = useState<string | null>(null);
   const [pmsList, setPmsList] = useState<string[]>([]);
 
   const handleAssignPm = async (pmName: string) => {
@@ -834,6 +836,8 @@ export default function JobViewerPage() {
     if (!jobId) return;
     setIsRequestingBill(true);
     setBillRequestMsg(null);
+    setBillRequestError(false);
+    setLastRequestedPayAppId(null);
     try {
       const res = await fetch(`/api/jobs/${jobId}/pay-applications`, {
         method: 'POST',
@@ -844,17 +848,21 @@ export default function JobViewerPage() {
           notes: 'Requested by PM from Job Viewer',
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && data.payApplication) {
+        setPayApplications((prev) => [data.payApplication, ...prev]);
+        setLastRequestedPayAppId(data.payApplication.id || null);
         setBillRequestMsg(
           `Billing Request #${data.payApplication.application_number} sent to Accounting Queue${
             job?.assigned_accountant ? ` (${job.assigned_accountant})` : ''
           }.`
         );
       } else {
+        setBillRequestError(true);
         setBillRequestMsg(data.error || 'Failed to submit billing request.');
       }
     } catch {
+      setBillRequestError(true);
       setBillRequestMsg('Network error submitting billing request.');
     } finally {
       setIsRequestingBill(false);
@@ -943,11 +951,26 @@ export default function JobViewerPage() {
       </div>
 
       {billRequestMsg && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-xl text-xs font-semibold flex items-center justify-between">
+        <div
+          className={`px-4 py-3 rounded-xl text-xs font-semibold flex items-center justify-between border ${
+            billRequestError
+              ? 'bg-red-50 border-red-200 text-red-900'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
           <span>{billRequestMsg}</span>
-          <Link href="/accounting" className="underline font-bold text-emerald-700 hover:text-emerald-900">
-            Open Accounting Queue →
-          </Link>
+          {!billRequestError && (
+            <Link
+              href={
+                lastRequestedPayAppId
+                  ? `/accounting?jobId=${jobId}&payAppId=${lastRequestedPayAppId}`
+                  : `/accounting?jobId=${jobId}`
+              }
+              className="underline font-bold text-emerald-700 hover:text-emerald-900"
+            >
+              Open in Accounting Queue →
+            </Link>
+          )}
         </div>
       )}
 

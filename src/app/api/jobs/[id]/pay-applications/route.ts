@@ -192,7 +192,7 @@ export async function POST(
     if (job.customer_id) {
       const { data: c } = await supabase
         .from('customers')
-        .select('name, bill_to_name, billing_platform, billing_postal_address, street, city, state, zip')
+        .select('name, bill_to_name, billing_platform, billing_postal_address, address_street, address_city, address_state, address_zip')
         .eq('id', job.customer_id)
         .maybeSingle();
       custRecord = c || null;
@@ -210,13 +210,13 @@ export async function POST(
         null,
       customerAddress:
         prevMetaParsed.customerAddress ||
-        custRecord?.street ||
+        custRecord?.address_street ||
         custRecord?.billing_postal_address ||
         job.address_street ||
         null,
-      customerCity: prevMetaParsed.customerCity || custRecord?.city || job.address_city || null,
-      customerState: prevMetaParsed.customerState || custRecord?.state || job.address_state || null,
-      customerZip: prevMetaParsed.customerZip || custRecord?.zip || job.address_zip || null,
+      customerCity: prevMetaParsed.customerCity || custRecord?.address_city || job.address_city || null,
+      customerState: prevMetaParsed.customerState || custRecord?.address_state || job.address_state || null,
+      customerZip: prevMetaParsed.customerZip || custRecord?.address_zip || job.address_zip || null,
       customerContractNumber: prevMetaParsed.customerContractNumber || null,
       periodFrom: initialPeriodFrom,
       invoiceDateOverride: null,

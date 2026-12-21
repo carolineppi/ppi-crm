@@ -71,7 +71,7 @@ export async function GET(
     if (jobRow.customer_id) {
       const { data: custRow } = await supabase
         .from('customers')
-        .select('id, name, bill_to_name, billing_email, billing_phone, billing_platform, billing_postal_address, street, city, state, zip')
+        .select('id, name, bill_to_name, billing_email, billing_phone, billing_platform, billing_postal_address, address_street, address_city, address_state, address_zip')
         .eq('id', jobRow.customer_id)
         .maybeSingle();
       customer = custRow || null;
