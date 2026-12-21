@@ -25,7 +25,9 @@ import {
   X,
 } from 'lucide-react';
 import { CalendarDaySummary } from '@/components/InstallCalendarMicroView';
-import InstallDeptCalendar from '@/components/InstallDeptCalendar';
+import InstallDeptCalendar, {
+  InstallDeptCalendarTicket,
+} from '@/components/InstallDeptCalendar';
 import InstallTicketModal from '@/components/InstallTicketModal';
 import {
   InstallerRecord,
@@ -82,6 +84,9 @@ interface InstallTicketRow {
 
 export default function InstallDepartmentDashboardPage() {
   const [tickets, setTickets] = useState<InstallTicketRow[]>([]);
+  const [calendarTickets, setCalendarTickets] = useState<InstallDeptCalendarTicket[]>([]);
+  const [canManageInstall, setCanManageInstall] = useState<boolean>(false);
+  const [roleLoaded, setRoleLoaded] = useState<boolean>(false);
   const [installers, setInstallers] = useState<InstallerRecord[]>([]);
   const [calendarSummary, setCalendarSummary] = useState<
     Record<string, CalendarDaySummary>
@@ -122,46 +127,60 @@ export default function InstallDepartmentDashboardPage() {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const [ticketsRes, installersRes] = await Promise.all([
+      const [meRes, ticketsRes] = await Promise.all([
+        fetch('/api/me'),
         fetch('/api/install-tickets'),
-        fetch('/api/installers'),
       ]);
-      const data = await ticketsRes.json();
-      const instData = await installersRes.json();
+      const meData = await meRes.json().catch(() => ({}));
+      const roles: string[] = Array.isArray(meData?.profile?.roles) ? meData.profile.roles : [];
+      const isManager = roles.includes('admin') || roles.includes('install_coordinator');
+      setCanManageInstall(isManager);
+      setRoleLoaded(true);
 
-      if (installersRes.ok) {
-        setInstallers(instData.installers || []);
+      const data = await ticketsRes.json();
+
+      if (isManager) {
+        const installersRes = await fetch('/api/installers');
+        const instData = await installersRes.json().catch(() => ({}));
+        if (installersRes.ok) {
+          setInstallers(instData.installers || []);
+        }
+      } else {
+        setInstallers([]);
       }
 
       if (ticketsRes.ok) {
         const list: InstallTicketRow[] = data.tickets || [];
         setTickets(list);
+        setCalendarTickets(Array.isArray(data.calendarTickets) ? data.calendarTickets : []);
         setCalendarSummary(data.calendarSummary || {});
         const limit = data.defaultDailyLimit ?? 3;
         setDefaultDailyLimit(limit);
         setLimitInput(String(limit));
 
-        // Seed drafts
-        const nextDrafts: Record<
-          string,
-          {
-            confirmedDate: string;
-            assignedCrew: string;
-            installDeptNotes: string;
-            assignedInstallerIds: string[];
+        if (isManager) {
+          // Seed drafts
+          const nextDrafts: Record<
+            string,
+            {
+              confirmedDate: string;
+              assignedCrew: string;
+              installDeptNotes: string;
+              assignedInstallerIds: string[];
+            }
+          > = {};
+          for (const t of list) {
+            nextDrafts[t.id] = {
+              confirmedDate: t.confirmed_install_date || t.requested_install_date || '',
+              assignedCrew: t.assigned_crew || '',
+              installDeptNotes: t.install_dept_notes || '',
+              assignedInstallerIds: Array.isArray(t.assigned_installer_ids)
+                ? t.assigned_installer_ids
+                : [],
+            };
           }
-        > = {};
-        for (const t of list) {
-          nextDrafts[t.id] = {
-            confirmedDate: t.confirmed_install_date || t.requested_install_date || '',
-            assignedCrew: t.assigned_crew || '',
-            installDeptNotes: t.install_dept_notes || '',
-            assignedInstallerIds: Array.isArray(t.assigned_installer_ids)
-              ? t.assigned_installer_ids
-              : [],
-          };
+          setDrafts(nextDrafts);
         }
-        setDrafts(nextDrafts);
       }
     } finally {
       setIsLoading(false);
@@ -425,23 +444,35 @@ export default function InstallDepartmentDashboardPage() {
             <CalendarCheck2 className="w-4 h-4" />
             <span>Installation Department</span>
           </div>
-          <h1 className="text-2xl font-black tracking-tight">
-            Install Scheduling &amp; Dispatch Dashboard
+          <h1 className="text-2xl font-black tracking-tight flex items-center gap-2.5 flex-wrap">
+            <span>
+              {canManageInstall
+                ? 'Install Scheduling & Dispatch Dashboard'
+                : 'Install Calendar (Read-Only)'}
+            </span>
+            {roleLoaded && !canManageInstall && (
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[11px] font-black uppercase tracking-wider">
+                View Only
+              </span>
+            )}
           </h1>
           <p className="text-xs text-slate-300 max-w-2xl">
-            Review incoming installation tickets from Project Managers, check daily crew capacity,
-            evaluate priority override requests, and confirm final install dates.
+            {canManageInstall
+              ? 'Review incoming installation tickets from Project Managers, check daily crew capacity, evaluate priority override requests, and confirm final install dates.'
+              : 'Read-only view of all scheduled and requested install, delivery, and field measurement dates across the company.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/installers"
-            className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-bold transition flex items-center gap-1.5 border border-emerald-400/30"
-          >
-            <CalendarDays className="w-3.5 h-3.5" />
-            <span>Installer Calendar</span>
-          </Link>
+          {canManageInstall && (
+            <Link
+              href="/installers"
+              className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-bold transition flex items-center gap-1.5 border border-emerald-400/30"
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+              <span>Installer Calendar</span>
+            </Link>
+          )}
           <Link
             href="/warehouse"
             className="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-bold transition flex items-center gap-1.5 border border-amber-400/30"
@@ -453,7 +484,7 @@ export default function InstallDepartmentDashboardPage() {
             onClick={loadData}
             disabled={isLoading}
             className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/10"
-            title="Refresh Install Tickets"
+            title="Refresh Install Calendar"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
@@ -467,7 +498,8 @@ export default function InstallDepartmentDashboardPage() {
         </div>
       )}
 
-      {/* KPI & Global Capacity Bar */}
+      {/* KPI & Global Capacity Bar (Install Managers only) */}
+      {canManageInstall && (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
           <div className="text-[11px] font-bold uppercase text-slate-500">
@@ -518,20 +550,22 @@ export default function InstallDepartmentDashboardPage() {
           </div>
         </div>
       </div>
+      )}
 
-      {/* Full-Width 7-Day Drag-and-Drop Install Calendar */}
+      {/* Full-Width 7-Day Install Calendar (Editable for Managers, Read-Only for PMs/Others) */}
       <InstallDeptCalendar
-        tickets={tickets}
+        tickets={canManageInstall ? tickets : calendarTickets}
         calendarSummary={calendarSummary}
         defaultDailyLimit={defaultDailyLimit}
         selectedDate={selectedCalDate}
         onSelectDate={setSelectedCalDate}
-        onClickTicket={(ticketId) => setActiveModalTicketId(ticketId)}
-        onMoveTicket={handleMoveTicket}
+        onClickTicket={canManageInstall ? (ticketId) => setActiveModalTicketId(ticketId) : undefined}
+        onMoveTicket={canManageInstall ? handleMoveTicket : undefined}
+        readOnly={!canManageInstall}
       />
 
-      {/* Selected Day Capacity Override + Installer Availability Strip */}
-      {selectedCalDate && (
+      {/* Selected Day Capacity Override + Installer Availability Strip (Managers only) */}
+      {canManageInstall && selectedCalDate && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Day Override Controls */}
           <div className="p-4 rounded-2xl border border-slate-200 bg-white shadow-sm space-y-2.5 text-xs">
@@ -667,7 +701,8 @@ export default function InstallDepartmentDashboardPage() {
         </div>
       )}
 
-      {/* Full-Width Incoming Install Tickets Queue */}
+      {/* Full-Width Incoming Install Tickets Queue (Managers only) */}
+      {canManageInstall && (
       <div className="space-y-4">
           {/* Filter Tabs + Search */}
           <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1252,8 +1287,10 @@ export default function InstallDepartmentDashboardPage() {
             </div>
           )}
       </div>
+      )}
 
-      {/* Ticket Detail & Publish to Install Calendar Modal */}
+      {/* Ticket Detail & Publish to Install Calendar Modal (Managers only) */}
+      {canManageInstall && (
       <InstallTicketModal
         ticket={activeModalTicket}
         installers={installers}
@@ -1268,6 +1305,7 @@ export default function InstallDepartmentDashboardPage() {
         }}
         onDelete={handleDeleteTicket}
       />
+      )}
     </div>
   );
 }

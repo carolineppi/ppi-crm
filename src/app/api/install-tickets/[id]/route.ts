@@ -9,7 +9,6 @@ export async function PATCH(
   const { requireApiAuth } = await import('@/lib/auth/rbac');
   const { errorResponse } = await requireApiAuth([
     'admin',
-    'pm',
     'install_coordinator',
     'installer',
   ]);

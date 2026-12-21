@@ -12,19 +12,25 @@ export interface InstallDeptCalendarTicket {
   id: string;
   job_id: string;
   status: string;
-  work_shift: string;
+  work_shift?: string;
   requested_install_date: string;
   confirmed_install_date: string | null;
   is_priority: boolean;
-  site_access_notes: string | null;
-  estimated_duration_days: number;
-  assigned_crew: string | null;
+  site_access_notes?: string | null;
+  ticketMeta?: {
+    ticketType: 'Install' | 'Delivery' | 'Field Measurement';
+    depositRequired?: boolean;
+    depositPaid?: boolean;
+    moveEarlierIfPossible?: boolean;
+  } | null;
+  estimated_duration_days?: number;
+  assigned_crew?: string | null;
   job?: {
     id: string;
     job_number: string | null;
     project_name: string;
-    client_company: string | null;
-    project_manager: string | null;
+    client_company?: string | null;
+    project_manager?: string | null;
     warehouse_status?: string | null;
   };
 }
@@ -35,8 +41,9 @@ interface InstallDeptCalendarProps {
   defaultDailyLimit: number;
   selectedDate: string;
   onSelectDate: (dateStr: string) => void;
-  onClickTicket: (ticketId: string) => void;
-  onMoveTicket: (ticketId: string, newDate: string) => Promise<void> | void;
+  onClickTicket?: (ticketId: string) => void;
+  onMoveTicket?: (ticketId: string, newDate: string) => Promise<void> | void;
+  readOnly?: boolean;
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -55,6 +62,7 @@ export default function InstallDeptCalendar({
   onSelectDate,
   onClickTicket,
   onMoveTicket,
+  readOnly = false,
 }: InstallDeptCalendarProps) {
   const todayStr = useMemo(() => {
     const now = new Date();
@@ -144,6 +152,7 @@ export default function InstallDeptCalendar({
 
   const handleDropOnDate = async (e: React.DragEvent, dateStr: string) => {
     e.preventDefault();
+    if (readOnly || !onMoveTicket) return;
     const ticketId = e.dataTransfer.getData('text/plain') || draggingTicketId;
     setDragOverDate(null);
     setDraggingTicketId(null);
@@ -193,7 +202,9 @@ export default function InstallDeptCalendar({
             </button>
           </div>
           <span className="text-[11px] text-slate-500 hidden xl:inline">
-            Drag any job to reschedule • Click a job to view details &amp; Publish to Install Calendar
+            {readOnly
+              ? 'Read-only schedule • Shows where jobs are currently requested or confirmed'
+              : 'Drag any job to reschedule • Click a job to view details & Publish to Install Calendar'}
           </span>
         </div>
 
@@ -263,14 +274,19 @@ export default function InstallDeptCalendar({
               key={dateStr}
               onClick={() => onSelectDate(dateStr)}
               onDragOver={(e) => {
+                if (readOnly) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'move';
                 if (dragOverDate !== dateStr) setDragOverDate(dateStr);
               }}
               onDragLeave={() => {
+                if (readOnly) return;
                 if (dragOverDate === dateStr) setDragOverDate(null);
               }}
-              onDrop={(e) => handleDropOnDate(e, dateStr)}
+              onDrop={(e) => {
+                if (readOnly) return;
+                handleDropOnDate(e, dateStr);
+              }}
               className={`min-h-[128px] p-1.5 flex flex-col gap-1 transition-colors cursor-pointer ${
                 !isLeftEdge ? 'border-l border-slate-200' : ''
               } ${!isTopRow ? 'border-t border-slate-200' : ''} ${
@@ -323,7 +339,7 @@ export default function InstallDeptCalendar({
               {/* Job Pills */}
               <div className="space-y-1 flex-1 min-w-0">
                 {dayTickets.map((t) => {
-                  const { meta } = parseTicketMeta(t.site_access_notes);
+                  const meta = t.ticketMeta ?? parseTicketMeta(t.site_access_notes).meta;
                   const style = getInstallTicketColorStyle(meta, t.status);
                   const jobNum = t.job?.job_number || '';
                   const projName = t.job?.project_name || 'Untitled Job';
@@ -332,36 +348,43 @@ export default function InstallDeptCalendar({
                   return (
                     <div
                       key={t.id}
-                      draggable
+                      draggable={!readOnly}
                       onDragStart={(e) => {
+                        if (readOnly) return;
                         e.stopPropagation();
                         setDraggingTicketId(t.id);
                         e.dataTransfer.effectAllowed = 'move';
                         e.dataTransfer.setData('text/plain', t.id);
                       }}
                       onDragEnd={() => {
+                        if (readOnly) return;
                         setDraggingTicketId(null);
                         setDragOverDate(null);
                       }}
                       onClick={(e) => {
                         e.stopPropagation();
                         onSelectDate(dateStr);
-                        onClickTicket(t.id);
+                        if (!readOnly && onClickTicket) {
+                          onClickTicket(t.id);
+                        }
                       }}
                       title={`${jobNum ? `[${jobNum}] ` : ''}${projName} — ${style.label} (${
                         style.isConfirmed ? 'Published' : 'Pending'
                       })${
+                        !readOnly &&
                         t.confirmed_install_date &&
                         t.confirmed_install_date !== t.requested_install_date
                           ? ` • Req: ${t.requested_install_date}`
                           : ''
-                      }${t.assigned_crew ? ` • ${t.assigned_crew}` : ''}`}
-                      className={`group rounded-md border px-1.5 py-1 text-[10px] leading-tight cursor-grab active:cursor-grabbing select-none transition shadow-2xs ${
-                        style.pillClass
-                      } ${isDragging ? 'opacity-40 scale-95' : ''}`}
+                      }${!readOnly && t.assigned_crew ? ` • ${t.assigned_crew}` : ''}`}
+                      className={`group rounded-md border px-1.5 py-1 text-[10px] leading-tight select-none transition shadow-2xs ${
+                        readOnly ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+                      } ${style.pillClass} ${isDragging ? 'opacity-40 scale-95' : ''}`}
                     >
                       <div className="flex items-start gap-1 min-w-0">
-                        <GripVertical className="w-2.5 h-2.5 shrink-0 mt-0.5 opacity-40 group-hover:opacity-90" />
+                        {!readOnly && (
+                          <GripVertical className="w-2.5 h-2.5 shrink-0 mt-0.5 opacity-40 group-hover:opacity-90" />
+                        )}
                         <div className="min-w-0 flex-1">
                           <div className="font-mono font-black tracking-tight truncate">
                             {jobNum || 'JOB'}

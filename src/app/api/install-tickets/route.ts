@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { encodeTicketMeta, TicketType } from '@/lib/installers/ticketMeta';
+import { encodeTicketMeta, parseTicketMeta, TicketType } from '@/lib/installers/ticketMeta';
 
 export async function GET(request: NextRequest) {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
@@ -174,8 +174,37 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // Minimal read-only projection for the full-company calendar (no notes, contacts, or attachments)
+    const calendarTickets = allTickets
+      .filter((t: any) => t.status !== 'cancelled')
+      .map((t: any) => {
+        const { meta } = parseTicketMeta(t.site_access_notes);
+        return {
+          id: t.id,
+          job_id: t.job_id,
+          status: t.status,
+          requested_install_date: t.requested_install_date,
+          confirmed_install_date: t.confirmed_install_date,
+          is_priority: Boolean(t.is_priority),
+          ticketMeta: meta
+            ? {
+                ticketType: meta.ticketType,
+                depositRequired: Boolean(meta.depositRequired),
+                depositPaid: Boolean(meta.depositPaid),
+                moveEarlierIfPossible: Boolean(meta.moveEarlierIfPossible),
+              }
+            : null,
+          job: {
+            id: t.job?.id || t.job_id,
+            job_number: t.job?.job_number || null,
+            project_name: t.job?.project_name || 'Untitled Job',
+          },
+        };
+      });
+
     return NextResponse.json({
       tickets: filteredTickets,
+      calendarTickets,
       defaultDailyLimit,
       dayOverrides,
       calendarSummary,
