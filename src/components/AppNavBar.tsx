@@ -9,6 +9,7 @@ import { ROLE_DEFINITIONS, UserRole } from '@/lib/auth/roles';
 import { applyTheme } from '@/lib/theme/themes';
 import { initDiagnosticsCapture } from '@/lib/feedback/diagnostics';
 import FlagIssueModal from '@/components/FlagIssueModal';
+import TeamChatWidget from '@/components/TeamChatWidget';
 
 interface NavLinkItem {
   href: string;
@@ -220,6 +221,7 @@ export default function AppNavBar() {
           if (isRealAdmin) loadOpenFlagsCount();
         }}
       />
+      <TeamChatWidget />
     </div>
   );
 }
