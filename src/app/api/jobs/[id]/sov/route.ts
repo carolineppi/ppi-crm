@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { round2, syncChangeOrderToSov } from '@/lib/accounting/aia-helpers';
-import { groupItemsBySection } from '@/lib/pricing/quote-sections';
+import {
+  buildContractSovLinesFromQuote,
+  ensureContractSovItems,
+  round2,
+  syncChangeOrderToSov,
+} from '@/lib/accounting/aia-helpers';
 import { requireApiAuth } from '@/lib/auth/rbac';
 
 export async function GET(
@@ -21,7 +25,22 @@ export async function GET(
       .order('created_at', { ascending: true });
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    return NextResponse.json({ sovItems: data || [] });
+
+    const rows = data || [];
+    const hasContractLines = rows.some((r: any) => r.source !== 'change_order');
+    if (!hasContractLines) {
+      const { data: job } = await supabase
+        .from('jobs')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (job) {
+        const seeded = await ensureContractSovItems(supabase, job);
+        return NextResponse.json({ sovItems: seeded });
+      }
+    }
+
+    return NextResponse.json({ sovItems: rows });
   } catch (err: any) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to load SOV' },
@@ -65,79 +84,7 @@ export async function POST(
         .single();
       if (!job) return NextResponse.json({ error: 'Job not found' }, { status: 404 });
 
-      const newLines: Array<{
-        item_number: string;
-        description: string;
-        scheduled_value: number;
-      }> = [];
-
-      if (job.contract_id || job.bid_request_id) {
-        const filters: string[] = [];
-        if (job.contract_id) filters.push(`contract_id.eq.${job.contract_id}`);
-        if (job.bid_request_id) filters.push(`bid_request_id.eq.${job.bid_request_id}`);
-        const { data: cart } = await supabase
-          .from('job_quote_carts')
-          .select('*')
-          .or(filters.join(','))
-          .order('updated_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (cart && Array.isArray(cart.items) && cart.items.length > 0) {
-          const grouped = groupItemsBySection(
-            cart.items,
-            Array.isArray(cart.sections) ? cart.sections : [],
-            Number(cart.markup_percent) || 0
-          );
-          let idx = 1;
-          let totalFreight = 0;
-          for (const g of grouped) {
-            totalFreight += Number(g.totals.freight) || 0;
-            if (g.config.pricingMode === 'furnish_and_install') {
-              newLines.push({
-                item_number: String(idx++).padStart(2, '0'),
-                description: `Furnish and Install — ${g.sectionName}`,
-                scheduled_value: round2(g.totals.furnishSell + g.totals.installSell),
-              });
-            } else {
-              newLines.push({
-                item_number: String(idx++).padStart(2, '0'),
-                description: `Furnish Only — ${g.sectionName}`,
-                scheduled_value: round2(g.totals.furnishSell),
-              });
-              if (g.totals.installSell > 0) {
-                newLines.push({
-                  item_number: String(idx++).padStart(2, '0'),
-                  description: `Installation — ${g.sectionName}`,
-                  scheduled_value: round2(g.totals.installSell),
-                });
-              }
-            }
-            for (const addon of g.config.addons || []) {
-              newLines.push({
-                item_number: String(idx++).padStart(2, '0'),
-                description: `${g.sectionName} — ${addon.label}`,
-                scheduled_value: round2(Number(addon.amount) || 0),
-              });
-            }
-          }
-          if (totalFreight > 0) {
-            newLines.push({
-              item_number: String(idx++).padStart(2, '0'),
-              description: 'Shipping',
-              scheduled_value: round2(totalFreight),
-            });
-          }
-        }
-      }
-
-      if (newLines.length === 0) {
-        newLines.push({
-          item_number: '01',
-          description: job.scope_of_work || job.project_name || 'Contract Scope',
-          scheduled_value: round2(Number(job.quote_amount) || 0),
-        });
-      }
+      const newLines = await buildContractSovLinesFromQuote(supabase, job);
 
       // Remove old contract lines, keep synced CO lines
       await supabase
@@ -157,7 +104,7 @@ export async function POST(
 
       await supabase.from('job_sov_items').insert(inserts);
 
-      // Ensure approved COs are synced
+      // Ensure approved COs are synced and ordered after contract lines
       const { data: cos } = await supabase
         .from('job_change_orders')
         .select('*')
@@ -166,11 +113,25 @@ export async function POST(
         await syncChangeOrderToSov(supabase, id, co);
       }
 
-      const { data: updated } = await supabase
+      const { data: allRows } = await supabase
         .from('job_sov_items')
         .select('*')
         .eq('job_id', id)
         .order('sort_order', { ascending: true });
+      const coRows = (allRows || []).filter((r: any) => r.source === 'change_order');
+      for (let i = 0; i < coRows.length; i++) {
+        await supabase
+          .from('job_sov_items')
+          .update({ sort_order: newLines.length + i + 1 })
+          .eq('id', coRows[i].id);
+      }
+
+      const { data: updated } = await supabase
+        .from('job_sov_items')
+        .select('*')
+        .eq('job_id', id)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: true });
       return NextResponse.json({ sovItems: updated || [] });
     }
 

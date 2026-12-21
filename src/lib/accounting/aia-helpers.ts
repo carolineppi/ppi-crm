@@ -1,4 +1,5 @@
 import { SupabaseClient } from '@supabase/supabase-js';
+import { groupItemsBySection } from '@/lib/pricing/quote-sections';
 
 export const ACCOUNTANT_NAMES = [
   'Avery',
@@ -181,4 +182,143 @@ export async function syncChangeOrderToSov(
     ...payload,
     sort_order: nextSort,
   });
+}
+
+export interface ContractSovLineInput {
+  item_number: string;
+  description: string;
+  scheduled_value: number;
+}
+
+/**
+ * Builds broad contract SOV line items from the estimator's latest linked quote cart
+ * (matching QuotePrintModal section totals exactly without double-counting freight).
+ * Falls back to a single job contract scope line if no quote cart exists.
+ */
+export async function buildContractSovLinesFromQuote(
+  supabase: SupabaseClient,
+  job: any
+): Promise<ContractSovLineInput[]> {
+  const newLines: ContractSovLineInput[] = [];
+
+  if (job?.contract_id || job?.bid_request_id) {
+    const filters: string[] = [];
+    if (job.contract_id) filters.push(`contract_id.eq.${job.contract_id}`);
+    if (job.bid_request_id) filters.push(`bid_request_id.eq.${job.bid_request_id}`);
+
+    const { data: cart } = await supabase
+      .from('job_quote_carts')
+      .select('items, sections, markup_percent')
+      .or(filters.join(','))
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (cart && Array.isArray(cart.items) && cart.items.length > 0) {
+      const grouped = groupItemsBySection(
+        cart.items,
+        Array.isArray(cart.sections) ? cart.sections : [],
+        Number(cart.markup_percent) || 0
+      );
+      let idx = 1;
+      for (const g of grouped) {
+        if (g.config.pricingMode === 'furnish_and_install') {
+          newLines.push({
+            item_number: String(idx++).padStart(2, '0'),
+            description: `Furnish and Install — ${g.sectionName}`,
+            scheduled_value: round2(g.totals.furnishSell + g.totals.installSell),
+          });
+        } else {
+          newLines.push({
+            item_number: String(idx++).padStart(2, '0'),
+            description: `Furnish Only — ${g.sectionName}`,
+            scheduled_value: round2(g.totals.furnishSell),
+          });
+          if (g.totals.installSell > 0) {
+            newLines.push({
+              item_number: String(idx++).padStart(2, '0'),
+              description: `Installation — ${g.sectionName}`,
+              scheduled_value: round2(g.totals.installSell),
+            });
+          }
+        }
+        for (const addon of g.config.addons || []) {
+          const label = String(addon?.label || '').trim();
+          const amount = round2(Number(addon?.amount) || 0);
+          if (!label && amount === 0) continue;
+          newLines.push({
+            item_number: String(idx++).padStart(2, '0'),
+            description: `${g.sectionName} — ${label || 'Add-On'}`,
+            scheduled_value: amount,
+          });
+        }
+      }
+    }
+  }
+
+  if (newLines.length === 0) {
+    newLines.push({
+      item_number: '01',
+      description: job?.scope_of_work || job?.project_name || 'Contract Scope',
+      scheduled_value: round2(Number(job?.quote_amount) || 0),
+    });
+  }
+
+  return newLines;
+}
+
+/**
+ * Ensures a job has its original `source = 'contract'` SOV items populated from the
+ * estimator's quote cart (even if change orders were already synced first).
+ */
+export async function ensureContractSovItems(
+  supabase: SupabaseClient,
+  job: any
+): Promise<any[]> {
+  if (!job?.id) return [];
+
+  const { data: existing } = await supabase
+    .from('job_sov_items')
+    .select('*')
+    .eq('job_id', job.id)
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true });
+
+  const rows = existing || [];
+  const hasContractLines = rows.some((r: any) => r.source !== 'change_order');
+  if (hasContractLines) {
+    return rows;
+  }
+
+  const contractLines = await buildContractSovLinesFromQuote(supabase, job);
+  if (contractLines.length === 0) return rows;
+
+  const inserts = contractLines.map((l, i) => ({
+    job_id: job.id,
+    item_number: l.item_number,
+    description: l.description,
+    scheduled_value: l.scheduled_value,
+    source: 'contract',
+    sort_order: i + 1,
+  }));
+
+  await supabase.from('job_sov_items').insert(inserts);
+
+  // Keep existing change order rows ordered after the original contract lines
+  const coRows = rows.filter((r: any) => r.source === 'change_order');
+  for (let i = 0; i < coRows.length; i++) {
+    await supabase
+      .from('job_sov_items')
+      .update({ sort_order: contractLines.length + i + 1 })
+      .eq('id', coRows[i].id);
+  }
+
+  const { data: updated } = await supabase
+    .from('job_sov_items')
+    .select('*')
+    .eq('job_id', job.id)
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true });
+
+  return updated || rows;
 }

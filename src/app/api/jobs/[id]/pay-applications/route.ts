@@ -3,6 +3,7 @@ import { createServerSupabaseClient } from '@/lib/supabase/server';
 import {
   G703Line,
   calculateG702AndG703,
+  ensureContractSovItems,
   round2,
 } from '@/lib/accounting/aia-helpers';
 import {
@@ -50,13 +51,8 @@ export async function POST(
     const supabase = createServerSupabaseClient();
     const body = await request.json();
 
-    const [{ data: job }, { data: sovItems }, { data: prevApps }] = await Promise.all([
+    const [{ data: job }, { data: prevApps }] = await Promise.all([
       supabase.from('jobs').select('*').eq('id', id).single(),
-      supabase
-        .from('job_sov_items')
-        .select('*')
-        .eq('job_id', id)
-        .order('sort_order', { ascending: true }),
       supabase
         .from('job_pay_applications')
         .select('*')
@@ -65,6 +61,9 @@ export async function POST(
     ]);
 
     if (!job) return NextResponse.json({ error: 'Job not found' }, { status: 404 });
+
+    // Ensure original estimator quote sections exist in job_sov_items (even if COs were synced first)
+    const sovItems = await ensureContractSovItems(supabase, job);
 
     const existingApps = prevApps || [];
     const nextAppNum =
@@ -116,6 +115,29 @@ export async function POST(
           balanceToFinish: 0,
         };
       });
+
+      // If previous pay app was created with COs only (missing original contract lines), prepend them
+      const hasPrevContract = initialLines.some((l) => l.source !== 'change_order');
+      if (!hasPrevContract) {
+        const missingContractLines: G703Line[] = (sovItems || [])
+          .filter((s: any) => s.source !== 'change_order' && !existingSovIds.has(s.id))
+          .map((s: any) => ({
+            sovItemId: s.id,
+            itemNumber: s.item_number || '01',
+            description: s.description || 'Scope Item',
+            source: 'contract',
+            scheduledValue: round2(Number(s.scheduled_value) || 0),
+            previousCompleted: 0,
+            thisPeriod: 0,
+            storedMaterials: 0,
+            totalCompletedAndStored: 0,
+            percentComplete: 0,
+            balanceToFinish: round2(Number(s.scheduled_value) || 0),
+          }));
+        if (missingContractLines.length > 0) {
+          initialLines = [...missingContractLines, ...initialLines];
+        }
+      }
 
       // Also append any newly-approved change order SOV items created after the previous application
       const prevCreatedAt = prevTemplateApp.created_at

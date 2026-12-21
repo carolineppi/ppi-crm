@@ -507,21 +507,30 @@ export default function AccountingPage() {
 
   const pullG703FromOriginalSov = () => {
     if (!sovItems || sovItems.length === 0) return;
-    setG703Lines(
-      sovItems.map((s: any) => ({
-        sovItemId: s.id,
-        itemNumber: s.item_number || '01',
-        description: s.description || 'Scope Item',
-        source: s.source === 'change_order' ? 'change_order' : 'contract',
-        scheduledValue: round2(Number(s.scheduled_value) || 0),
-        previousCompleted: 0,
-        thisPeriod: 0,
-        storedMaterials: 0,
-        totalCompletedAndStored: 0,
-        percentComplete: 0,
-        balanceToFinish: round2(Number(s.scheduled_value) || 0),
-      }))
-    );
+    setG703Lines((prev) => {
+      const prevById = new Map<string, G703Line>();
+      for (const line of prev) {
+        if (line.sovItemId) prevById.set(line.sovItemId, line);
+      }
+      return sovItems.map((s: any) => {
+        const existing = prevById.get(s.id);
+        if (existing) return existing;
+        const scheduledValue = round2(Number(s.scheduled_value) || 0);
+        return {
+          sovItemId: s.id,
+          itemNumber: s.item_number || '01',
+          description: s.description || 'Scope Item',
+          source: s.source === 'change_order' ? 'change_order' : 'contract',
+          scheduledValue,
+          previousCompleted: 0,
+          thisPeriod: 0,
+          storedMaterials: 0,
+          totalCompletedAndStored: 0,
+          percentComplete: 0,
+          balanceToFinish: scheduledValue,
+        };
+      });
+    });
   };
 
   const setG703LinePercent = (idx: number, targetPct: number) => {
@@ -1493,6 +1502,24 @@ export default function AccountingPage() {
                           <span>Retainage Only</span>
                         </label>
                       </div>
+
+                      {/* Notice if an existing pay app is missing original estimator contract lines */}
+                      {g703Lines.every((l) => l.source === 'change_order') &&
+                        sovItems.some((s: any) => s.source !== 'change_order') && (
+                          <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold flex items-center gap-1.5">
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                              This Pay Application is missing the original estimate SOV categories.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={pullG703FromOriginalSov}
+                              className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                            >
+                              Pull Original SOV Lines
+                            </button>
+                          </div>
+                        )}
 
                       {/* G703 Customization Toolbar */}
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
