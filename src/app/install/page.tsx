@@ -465,13 +465,21 @@ export default function InstallDepartmentDashboardPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           {canManageInstall && (
-            <Link
-              href="/installers"
-              className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-bold transition flex items-center gap-1.5 border border-emerald-400/30"
-            >
-              <CalendarDays className="w-3.5 h-3.5" />
-              <span>Installer Calendar</span>
-            </Link>
+            <>
+              <Link
+                href="/install/submissions"
+                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-1.5 border border-white/15"
+              >
+                <span>Field Submissions</span>
+              </Link>
+              <Link
+                href="/installers"
+                className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-bold transition flex items-center gap-1.5 border border-emerald-400/30"
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                <span>Installer Calendar</span>
+              </Link>
+            </>
           )}
           <Link
             href="/warehouse"

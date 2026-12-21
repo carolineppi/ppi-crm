@@ -67,11 +67,11 @@ export default function AppNavBar() {
   }, []);
 
   useEffect(() => {
-    if (pathname === '/login') return;
+    if (pathname === '/login' || pathname.startsWith('/forms')) return;
     loadMe();
   }, [pathname]);
 
-  if (pathname === '/login' || !profile) {
+  if (pathname === '/login' || pathname.startsWith('/forms') || !profile) {
     return null;
   }
 
