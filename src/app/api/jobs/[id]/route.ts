@@ -67,8 +67,19 @@ export async function GET(
       if (Array.isArray(carts)) quoteCarts = carts;
     }
 
+    let customer: any = null;
+    if (jobRow.customer_id) {
+      const { data: custRow } = await supabase
+        .from('customers')
+        .select('id, name, bill_to_name, billing_email, billing_phone, billing_platform, billing_postal_address, street, city, state, zip')
+        .eq('id', jobRow.customer_id)
+        .maybeSingle();
+      customer = custRow || null;
+    }
+
     return NextResponse.json({
       job: jobRes.data,
+      customer,
       purchaseOrders: poRes.data || [],
       changeOrders: coRes.data || [],
       payApplications: payAppsRes.data || [],
@@ -268,6 +279,29 @@ export async function PATCH(
         updates.client_name = null;
         updates.client_phone = null;
         updates.client_email = null;
+      }
+    }
+
+    if (body.status !== undefined) {
+      const { data: prevJobRow } = await supabase
+        .from('jobs')
+        .select('status, pm_notes_log')
+        .eq('id', id)
+        .maybeSingle();
+      if (prevJobRow && prevJobRow.status !== body.status) {
+        const baseLog = Array.isArray(updates.pm_notes_log)
+          ? [...updates.pm_notes_log]
+          : Array.isArray(prevJobRow.pm_notes_log)
+            ? [...prevJobRow.pm_notes_log]
+            : [];
+        baseLog.push({
+          id: `phase-${Date.now()}`,
+          author: 'System',
+          category: 'phase_change',
+          content: `Phase changed: ${prevJobRow.status || 'unknown'} → ${body.status}`,
+          createdAt: updates.updated_at,
+        });
+        updates.pm_notes_log = baseLog;
       }
     }
 

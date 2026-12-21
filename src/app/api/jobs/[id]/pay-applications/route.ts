@@ -5,6 +5,13 @@ import {
   calculateG702AndG703,
   round2,
 } from '@/lib/accounting/aia-helpers';
+import {
+  appendPhaseTimestamp,
+  encodeSovMeta,
+  getNextDayYmd,
+  parseSovMeta,
+  SovStructuredMeta,
+} from '@/lib/accounting/sovMeta';
 import { requireApiAuth } from '@/lib/auth/rbac';
 
 export async function GET(
@@ -178,6 +185,49 @@ export async function POST(
       body?.assignedAccountant || prevAssignedAccountant || job.assigned_accountant || null;
 
     const now = new Date().toISOString();
+    const initialStatus = body?.status || 'requested';
+    const prevMetaParsed = prevTemplateApp ? parseSovMeta(prevTemplateApp.notes).meta : {};
+
+    let custRecord: any = null;
+    if (job.customer_id) {
+      const { data: c } = await supabase
+        .from('customers')
+        .select('name, bill_to_name, billing_platform, billing_postal_address, street, city, state, zip')
+        .eq('id', job.customer_id)
+        .maybeSingle();
+      custRecord = c || null;
+    }
+
+    const initialPeriodFrom =
+      body?.periodFrom || getNextDayYmd(prevTemplateApp?.period_to || null);
+    const initialMeta: SovStructuredMeta = {
+      billToName:
+        prevMetaParsed.billToName ||
+        custRecord?.bill_to_name ||
+        custRecord?.name ||
+        job.client_name ||
+        job.client_company ||
+        null,
+      customerAddress:
+        prevMetaParsed.customerAddress ||
+        custRecord?.street ||
+        custRecord?.billing_postal_address ||
+        job.address_street ||
+        null,
+      customerCity: prevMetaParsed.customerCity || custRecord?.city || job.address_city || null,
+      customerState: prevMetaParsed.customerState || custRecord?.state || job.address_state || null,
+      customerZip: prevMetaParsed.customerZip || custRecord?.zip || job.address_zip || null,
+      customerContractNumber: prevMetaParsed.customerContractNumber || null,
+      periodFrom: initialPeriodFrom,
+      invoiceDateOverride: null,
+      billingPlatform: prevMetaParsed.billingPlatform || custRecord?.billing_platform || null,
+      finalBill: false,
+      billUploads: [],
+      invoiceSentUploads: [],
+      phaseHistory: appendPhaseTimestamp([], initialStatus, 'pay_app_created'),
+    };
+    const encodedInitialNotes = encodeSovMeta(initialMeta, body?.notes || null);
+
     const { data: created, error } = await supabase
       .from('job_pay_applications')
       .insert({
@@ -187,10 +237,10 @@ export async function POST(
         completed_retainage_percent: completedRetPct,
         stored_retainage_percent: storedRetPct,
         is_retainage_release: isRetainageRelease,
-        status: body?.status || 'requested',
+        status: initialStatus,
         requested_by: body?.requestedBy || job.project_manager || 'PM',
         assigned_accountant: resolvedAccountant,
-        notes: body?.notes || null,
+        notes: encodedInitialNotes,
         original_contract_sum: summary.originalContractSum,
         net_change_orders: summary.netChangeOrders,
         contract_sum_to_date: summary.contractSumToDate,
@@ -280,6 +330,26 @@ export async function PATCH(
     const now = new Date().toISOString();
     const nextStatus = body.status ?? existing.status;
 
+    const { meta: prevMeta, plainNotes: prevPlainNotes } = parseSovMeta(existing.notes);
+    const incomingMeta: SovStructuredMeta =
+      body.sovMeta && typeof body.sovMeta === 'object' ? body.sovMeta : {};
+    const mergedMeta: SovStructuredMeta = {
+      ...prevMeta,
+      ...incomingMeta,
+      phaseHistory: appendPhaseTimestamp(
+        incomingMeta.phaseHistory ?? prevMeta.phaseHistory,
+        String(nextStatus),
+        'sov_status_change'
+      ),
+    };
+    const plainNotesToSave =
+      body.plainNotes !== undefined
+        ? String(body.plainNotes || '')
+        : body.notes !== undefined
+          ? parseSovMeta(String(body.notes || '')).plainNotes
+          : prevPlainNotes;
+    const encodedNotes = encodeSovMeta(mergedMeta, plainNotesToSave);
+
     const updates: Record<string, any> = {
       period_to: body.periodTo !== undefined ? body.periodTo : existing.period_to,
       completed_retainage_percent: completedRetPct,
@@ -290,7 +360,7 @@ export async function PATCH(
         body.assignedAccountant !== undefined
           ? body.assignedAccountant || null
           : existing.assigned_accountant,
-      notes: body.notes !== undefined ? body.notes : existing.notes,
+      notes: encodedNotes,
       original_contract_sum: summary.originalContractSum,
       net_change_orders: summary.netChangeOrders,
       contract_sum_to_date: summary.contractSumToDate,
@@ -325,6 +395,35 @@ export async function PATCH(
         .update({ assigned_accountant: body.assignedAccountant })
         .eq('id', id);
     }
+
+    // If Final Bill is checked and SOV moves to submitted/paid, auto-update overall job status and log phase timestamp
+    const lowerNext = String(nextStatus || '').toLowerCase();
+    if (mergedMeta.finalBill && (lowerNext === 'submitted' || lowerNext === 'paid')) {
+      const { data: jobRow } = await supabase
+        .from('jobs')
+        .select('status, pm_notes_log')
+        .eq('id', id)
+        .maybeSingle();
+      if (jobRow && jobRow.status !== lowerNext) {
+        const log = Array.isArray(jobRow.pm_notes_log) ? [...jobRow.pm_notes_log] : [];
+        log.push({
+          id: `phase-${Date.now()}`,
+          author: 'Accounting',
+          category: 'phase_change',
+          content: `Phase changed: ${jobRow.status || 'unknown'} → ${lowerNext} (Final Bill SOV #${existing.application_number})`,
+          createdAt: now,
+        });
+        await supabase
+          .from('jobs')
+          .update({
+            status: lowerNext,
+            pm_notes_log: log,
+            updated_at: now,
+          })
+          .eq('id', id);
+      }
+    }
+
     return NextResponse.json({ payApplication: updated });
   } catch (err: any) {
     return NextResponse.json(

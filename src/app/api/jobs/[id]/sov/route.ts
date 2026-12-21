@@ -71,11 +71,14 @@ export async function POST(
         scheduled_value: number;
       }> = [];
 
-      if (job.bid_request_id) {
+      if (job.contract_id || job.bid_request_id) {
+        const filters: string[] = [];
+        if (job.contract_id) filters.push(`contract_id.eq.${job.contract_id}`);
+        if (job.bid_request_id) filters.push(`bid_request_id.eq.${job.bid_request_id}`);
         const { data: cart } = await supabase
           .from('job_quote_carts')
           .select('*')
-          .eq('bid_request_id', job.bid_request_id)
+          .or(filters.join(','))
           .order('updated_at', { ascending: false })
           .limit(1)
           .maybeSingle();
@@ -87,23 +90,25 @@ export async function POST(
             Number(cart.markup_percent) || 0
           );
           let idx = 1;
+          let totalFreight = 0;
           for (const g of grouped) {
+            totalFreight += Number(g.totals.freight) || 0;
             if (g.config.pricingMode === 'furnish_and_install') {
               newLines.push({
                 item_number: String(idx++).padStart(2, '0'),
-                description: `${g.sectionName} — Furnish & Install`,
+                description: `Furnish and Install — ${g.sectionName}`,
                 scheduled_value: round2(g.totals.furnishSell + g.totals.installSell),
               });
             } else {
               newLines.push({
                 item_number: String(idx++).padStart(2, '0'),
-                description: `${g.sectionName} — Furnish Material`,
+                description: `Furnish Only — ${g.sectionName}`,
                 scheduled_value: round2(g.totals.furnishSell),
               });
               if (g.totals.installSell > 0) {
                 newLines.push({
                   item_number: String(idx++).padStart(2, '0'),
-                  description: `${g.sectionName} — Installation`,
+                  description: `Installation — ${g.sectionName}`,
                   scheduled_value: round2(g.totals.installSell),
                 });
               }
@@ -115,6 +120,13 @@ export async function POST(
                 scheduled_value: round2(Number(addon.amount) || 0),
               });
             }
+          }
+          if (totalFreight > 0) {
+            newLines.push({
+              item_number: String(idx++).padStart(2, '0'),
+              description: 'Shipping',
+              scheduled_value: round2(totalFreight),
+            });
           }
         }
       }

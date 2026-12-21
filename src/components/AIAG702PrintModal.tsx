@@ -3,6 +3,7 @@
 import React from 'react';
 import { Printer, X } from 'lucide-react';
 import { G703Line, calculateG702AndG703 } from '@/lib/accounting/aia-helpers';
+import { parseSovMeta } from '@/lib/accounting/sovMeta';
 
 interface AIAG702PrintModalProps {
   isOpen: boolean;
@@ -37,6 +38,19 @@ export default function AIAG702PrintModal({
 
   const balanceToFinishIncRetainage =
     summary.contractSumToDate - summary.totalEarnedLessRetainage;
+
+  const { meta: sovMeta } = parseSovMeta(payApp.notes);
+  const billToDisplay = sovMeta.billToName || job.client_company || '—';
+  const billToAddr = [
+    sovMeta.customerAddress,
+    sovMeta.customerCity,
+    [sovMeta.customerState, sovMeta.customerZip].filter(Boolean).join(' '),
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const invoiceDateDisplay =
+    sovMeta.invoiceDateOverride ||
+    (payApp.created_at ? new Date(payApp.created_at).toLocaleDateString() : new Date().toLocaleDateString());
 
   const additions = lines
     .filter((l) => l.source === 'change_order' && l.scheduledValue >= 0)
@@ -108,6 +122,14 @@ export default function AIAG702PrintModal({
                   <strong>Application No:</strong> {payApp.application_number}
                 </div>
                 <div>
+                  <strong>Invoice Date:</strong> {invoiceDateDisplay}
+                </div>
+                {sovMeta.periodFrom && (
+                  <div>
+                    <strong>Period From:</strong> {sovMeta.periodFrom}
+                  </div>
+                )}
+                <div>
                   <strong>Period To:</strong> {payApp.period_to || '—'}
                 </div>
               </div>
@@ -116,7 +138,8 @@ export default function AIAG702PrintModal({
             <div className="grid grid-cols-3 gap-4 border border-slate-300 p-3 text-xs">
               <div>
                 <div className="text-[10px] font-bold uppercase text-slate-500">To (Contractor / Owner)</div>
-                <div className="font-bold mt-0.5">{job.client_company || '—'}</div>
+                <div className="font-bold mt-0.5">{billToDisplay}</div>
+                {billToAddr && <div>{billToAddr}</div>}
                 <div>Attn: {job.client_name || 'Accounts Payable'}</div>
               </div>
               <div>
@@ -131,11 +154,21 @@ export default function AIAG702PrintModal({
                 <div>
                   <strong>Job #:</strong> {job.job_number || '—'}
                 </div>
+                {sovMeta.customerContractNumber && (
+                  <div>
+                    <strong>Contract #:</strong> {sovMeta.customerContractNumber}
+                  </div>
+                )}
                 <div>
                   <strong>PM:</strong> {job.project_manager || '—'}
                 </div>
                 <div>
-                  <strong>Status:</strong> {payApp.is_retainage_release ? 'Retainage Release' : 'Progress Billing'}
+                  <strong>Status:</strong>{' '}
+                  {sovMeta.finalBill
+                    ? 'Final Bill'
+                    : payApp.is_retainage_release
+                      ? 'Retainage Release'
+                      : 'Progress Billing'}
                 </div>
               </div>
             </div>

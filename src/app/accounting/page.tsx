@@ -14,6 +14,10 @@ import {
   Trash2,
   CheckCircle2,
   Briefcase,
+  Upload,
+  Mail,
+  Clock,
+  ExternalLink,
 } from 'lucide-react';
 import AIAG702PrintModal from '@/components/AIAG702PrintModal';
 import AccountingQueueView from '@/components/hr/AccountingQueueView';
@@ -23,6 +27,16 @@ import {
   calculateG702AndG703,
   round2,
 } from '@/lib/accounting/aia-helpers';
+import {
+  BILLING_PLATFORM_OPTIONS,
+  SOV_WORKFLOW_STATUS_OPTIONS,
+  SovAttachment,
+  PhaseTimestamp,
+  encodeSovMeta,
+  getNextDayYmd,
+  parseSovMeta,
+} from '@/lib/accounting/sovMeta';
+import { parseWarehouseMeta } from '@/lib/warehouse/poLifecycle';
 
 function fmt(n: number | null | undefined) {
   return `$${(Number(n) || 0).toLocaleString('en-US', {
@@ -51,8 +65,27 @@ export default function AccountingPage() {
   const [storedRetPct, setStoredRetPct] = useState('10');
   const [isRetainageRelease, setIsRetainageRelease] = useState(false);
   const [periodTo, setPeriodTo] = useState(new Date().toISOString().slice(0, 10));
+  const [periodFrom, setPeriodFrom] = useState('');
   const [assignedAccountant, setAssignedAccountant] = useState('');
   const [payAppNotes, setPayAppNotes] = useState('');
+  const [sovStatus, setSovStatus] = useState('draft');
+  const [showRetainageEdit, setShowRetainageEdit] = useState(false);
+  const [finalBill, setFinalBill] = useState(false);
+  const [billToName, setBillToName] = useState('');
+  const [customerAddress, setCustomerAddress] = useState('');
+  const [customerCity, setCustomerCity] = useState('');
+  const [customerState, setCustomerState] = useState('');
+  const [customerZip, setCustomerZip] = useState('');
+  const [customerContractNumber, setCustomerContractNumber] = useState('');
+  const [invoiceDateOverride, setInvoiceDateOverride] = useState('');
+  const [billingPlatform, setBillingPlatform] = useState('');
+  const [billUploads, setBillUploads] = useState<SovAttachment[]>([]);
+  const [invoiceSentUploads, setInvoiceSentUploads] = useState<SovAttachment[]>([]);
+  const [sovPhaseHistory, setSovPhaseHistory] = useState<PhaseTimestamp[]>([]);
+  const [isUploadingBill, setIsUploadingBill] = useState(false);
+  const [isUploadingSentInv, setIsUploadingSentInv] = useState(false);
+  const [employeesList, setEmployeesList] = useState<Array<{ fullName: string; email: string }>>([]);
+  const [jobCustomer, setJobCustomer] = useState<any>(null);
 
   // Add SOV row inline
   const [newSovDesc, setNewSovDesc] = useState('');
@@ -128,6 +161,7 @@ export default function AccountingPage() {
     ]);
     setSovItems(sovData.sovItems || []);
     setJobDetails(jobData?.job || null);
+    setJobCustomer(jobData?.customer || null);
     setJobPOs(Array.isArray(jobData?.purchaseOrders) ? jobData.purchaseOrders : []);
     setJobCOs(Array.isArray(jobData?.changeOrders) ? jobData.changeOrders : []);
     const apps = appsData.payApplications || [];
@@ -136,23 +170,50 @@ export default function AccountingPage() {
     const target = openPayAppId
       ? apps.find((a: any) => a.id === openPayAppId) || apps[0] || null
       : apps[0] || null;
-    selectPayAppForEditing(target);
+    selectPayAppForEditing(target, jobData?.job || null, jobData?.customer || null);
   };
 
-  const selectPayAppForEditing = (app: any | null) => {
+  const selectPayAppForEditing = (app: any | null, jobRef?: any, custRef?: any) => {
     setActivePayApp(app);
     if (!app) {
       setG703Lines([]);
       return;
     }
+    const { meta, plainNotes } = parseSovMeta(app.notes);
+    const j = jobRef ?? jobDetails;
+    const c = custRef ?? jobCustomer;
     setG703Lines(Array.isArray(app.g703_lines) ? app.g703_lines : []);
     setCompletedRetPct(String(app.completed_retainage_percent ?? 10));
     setStoredRetPct(String(app.stored_retainage_percent ?? 10));
     setIsRetainageRelease(Boolean(app.is_retainage_release));
     setPeriodTo(app.period_to || new Date().toISOString().slice(0, 10));
+    setPeriodFrom(meta.periodFrom || getNextDayYmd(null));
     setAssignedAccountant(app.assigned_accountant || '');
-    setPayAppNotes(app.notes || '');
+    setPayAppNotes(plainNotes);
+    setSovStatus(app.status || 'draft');
+    setShowRetainageEdit(false);
+    setFinalBill(Boolean(meta.finalBill));
+    setBillToName(meta.billToName || c?.bill_to_name || c?.name || j?.client_name || j?.client_company || '');
+    setCustomerAddress(meta.customerAddress || c?.street || c?.billing_postal_address || j?.address_street || '');
+    setCustomerCity(meta.customerCity || c?.city || j?.address_city || '');
+    setCustomerState(meta.customerState || c?.state || j?.address_state || '');
+    setCustomerZip(meta.customerZip || c?.zip || j?.address_zip || '');
+    setCustomerContractNumber(meta.customerContractNumber || '');
+    setInvoiceDateOverride(meta.invoiceDateOverride || '');
+    setBillingPlatform(meta.billingPlatform || c?.billing_platform || '');
+    setBillUploads(Array.isArray(meta.billUploads) ? meta.billUploads : []);
+    setInvoiceSentUploads(Array.isArray(meta.invoiceSentUploads) ? meta.invoiceSentUploads : []);
+    setSovPhaseHistory(Array.isArray(meta.phaseHistory) ? meta.phaseHistory : []);
   };
+
+  useEffect(() => {
+    fetch('/api/employees')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.employees)) setEmployeesList(d.employees);
+      })
+      .catch(() => {});
+  }, []);
 
   const selectedJob = useMemo(
     () => jobs.find((j) => j.id === selectedJobId) || null,
@@ -248,10 +309,54 @@ export default function AccountingPage() {
     }
   };
 
+  const buildCurrentSovMeta = () => ({
+    billToName: billToName.trim() || null,
+    customerAddress: customerAddress.trim() || null,
+    customerCity: customerCity.trim() || null,
+    customerState: customerState.trim() || null,
+    customerZip: customerZip.trim() || null,
+    customerContractNumber: customerContractNumber.trim() || null,
+    periodFrom: periodFrom || null,
+    invoiceDateOverride: invoiceDateOverride || null,
+    billingPlatform: billingPlatform.trim() || null,
+    finalBill,
+    billUploads,
+    invoiceSentUploads,
+    phaseHistory: sovPhaseHistory,
+  });
+
+  const handleUploadSovFile = async (
+    files: FileList | null,
+    kind: 'bill' | 'invoice_sent'
+  ) => {
+    if (!files || files.length === 0 || !selectedJobId || !activePayApp) return;
+    if (kind === 'bill') setIsUploadingBill(true);
+    else setIsUploadingSentInv(true);
+    try {
+      for (const file of Array.from(files)) {
+        const fd = new FormData();
+        fd.append('jobId', selectedJobId);
+        fd.append('payAppId', activePayApp.id);
+        fd.append('kind', kind);
+        fd.append('file', file);
+        const res = await fetch('/api/accounting/upload', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (res.ok && data.attachment) {
+          if (kind === 'bill') setBillUploads((prev) => [...prev, data.attachment]);
+          else setInvoiceSentUploads((prev) => [...prev, data.attachment]);
+        }
+      }
+    } finally {
+      if (kind === 'bill') setIsUploadingBill(false);
+      else setIsUploadingSentInv(false);
+    }
+  };
+
   const handleSavePayApp = async (nextStatus?: string) => {
     if (!selectedJobId || !activePayApp) return;
     setIsBusy(true);
     try {
+      const targetStatus = nextStatus || sovStatus || activePayApp.status;
       const res = await fetch(`/api/jobs/${selectedJobId}/pay-applications`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -262,16 +367,17 @@ export default function AccountingPage() {
           storedRetainagePercent: Number(storedRetPct) || 0,
           isRetainageRelease,
           assignedAccountant: assignedAccountant || null,
-          notes: payAppNotes,
+          plainNotes: payAppNotes,
+          sovMeta: buildCurrentSovMeta(),
           g703Lines,
-          status: nextStatus || activePayApp.status,
+          status: targetStatus,
         }),
       });
       const data = await res.json();
       if (res.ok && data.payApplication) {
         setStatusMsg(
-          `Saved Pay App #${data.payApplication.application_number}${
-            nextStatus ? ` (${nextStatus})` : ''
+          `Saved SOV #${data.payApplication.application_number}${
+            targetStatus ? ` (${targetStatus})` : ''
           }.`
         );
         await loadJobWorkspace(selectedJobId, data.payApplication.id);
@@ -558,10 +664,11 @@ export default function AccountingPage() {
               className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-semibold"
             >
               <option value="ALL">All Statuses</option>
-              <option value="requested">PM Requested</option>
-              <option value="draft">Draft</option>
-              <option value="submitted">Submitted</option>
-              <option value="paid">Paid</option>
+              {SOV_WORKFLOW_STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
             <button
               type="button"
@@ -1022,9 +1129,332 @@ export default function AccountingPage() {
                     </div>
                   </div>
 
-                  {activePayApp && liveSummary && (
-                    <div className="space-y-4 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
-                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  {activePayApp && liveSummary && (() => {
+                    const pmName = (jobDetails?.project_manager || selectedJob?.project_manager || '').trim();
+                    const pmEmp = employeesList.find(
+                      (e) => e.fullName.trim().toLowerCase() === pmName.toLowerCase()
+                    );
+                    const originalEstimateAmount = round2(Number(jobDetails?.quote_amount ?? selectedJob?.quote_amount) || 0);
+                    const originalCoAmount = round2(
+                      jobCOs
+                        .filter((co) => co.status === 'approved' || co.status === 'billed')
+                        .reduce(
+                          (s, co) =>
+                            s + (co.type === 'deduction' ? -Math.abs(Number(co.amount) || 0) : Math.abs(Number(co.amount) || 0)),
+                          0
+                        )
+                    );
+                    const originalEstPlusCos = round2(originalEstimateAmount + originalCoAmount);
+                    const balanceToFinishPlusRet = round2(
+                      liveSummary.contractSumToDate - liveSummary.totalEarnedLessRetainage
+                    );
+                    const warehousePhotos = jobPOs.flatMap((po) => {
+                      const { meta } = parseWarehouseMeta(po.notes);
+                      return [
+                        ...(meta.receivedPhotos || []).map((ph) => ({ ...ph, poNumber: po.po_number, kind: 'Received' })),
+                        ...(meta.returnPhotos || []).map((ph) => ({ ...ph, poNumber: po.po_number, kind: 'Returned' })),
+                      ];
+                    });
+                    const invoiceDateDisplay =
+                      invoiceDateOverride ||
+                      (activePayApp.created_at
+                        ? new Date(activePayApp.created_at).toLocaleDateString()
+                        : new Date().toLocaleDateString());
+
+                    return (
+                    <div className="space-y-4 text-xs">
+                      {/* Dynamic SOV Header Title */}
+                      <div className="text-sm sm:text-base font-black text-slate-900 tracking-tight">
+                        {selectedJob.job_number ? `${selectedJob.job_number}-` : ''}SOV{' '}
+                        {activePayApp.application_number} ({periodFrom || '—'} to {periodTo || '—'}){' '}
+                        {selectedJob.project_name}
+                        {finalBill && (
+                          <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-100 text-rose-800 border border-rose-200 align-middle">
+                            Final Bill
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Card 1: Job / Estimator / Accountant / Retainage / Status / Actions */}
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-sky-50/80 border border-sky-200 rounded-2xl p-4">
+                        {/* Left */}
+                        <div className="space-y-2.5">
+                          <div>
+                            <div className="text-[10px] font-bold uppercase text-slate-500">Job</div>
+                            <div className="font-bold text-slate-900">
+                              {selectedJob.job_number ? `${selectedJob.job_number} - ` : ''}
+                              {selectedJob.project_name}
+                              {selectedJob.client_company ? ` - ${selectedJob.client_company}` : ''}
+                            </div>
+                            <div className="text-[11px] text-slate-600 mt-0.5">
+                              Estimator:{' '}
+                              <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold">
+                                {jobDetails?.estimator_name || 'Unassigned'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex-1 min-w-[130px]">
+                              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                                Accountant
+                              </label>
+                              <select
+                                value={assignedAccountant}
+                                onChange={(e) => setAssignedAccountant(e.target.value)}
+                                className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
+                              >
+                                <option value="">Unassigned</option>
+                                {ACCOUNTANT_NAMES.map((name) => (
+                                  <option key={name} value={name}>
+                                    {name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="flex flex-col gap-1 pt-3">
+                              <Link
+                                href={`/jobs/${selectedJob.id}`}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 text-[10px] font-bold inline-flex items-center gap-1"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Job Overview</span>
+                              </Link>
+                              <Link
+                                href="/customers"
+                                className="px-2.5 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-900 border border-sky-300 text-[10px] font-bold inline-flex items-center gap-1"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Customer Info</span>
+                              </Link>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Center: Retainage & Final Bill */}
+                        <div className="space-y-2.5 md:border-x md:border-sky-200/80 md:px-4">
+                          <div>
+                            <div className="text-[10px] font-bold uppercase text-slate-500">
+                              Retainage
+                            </div>
+                            <div className="text-lg font-black text-slate-900">
+                              {completedRetPct}%
+                              {storedRetPct !== completedRetPct && (
+                                <span className="text-xs font-semibold text-slate-500 ml-1">
+                                  ({storedRetPct}% stored)
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setShowRetainageEdit((v) => !v)}
+                              className="mt-1 px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[11px] font-bold"
+                            >
+                              {showRetainageEdit ? 'Hide Retainage Editor' : 'Change Retainage'}
+                            </button>
+                            {showRetainageEdit && (
+                              <div className="grid grid-cols-2 gap-2 mt-2">
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-500">
+                                    Completed %
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.5"
+                                    min={0}
+                                    value={completedRetPct}
+                                    onChange={(e) => setCompletedRetPct(e.target.value)}
+                                    className="w-full px-2 py-1 rounded border border-slate-300 bg-white font-mono text-right"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-500">
+                                    Stored %
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.5"
+                                    min={0}
+                                    value={storedRetPct}
+                                    onChange={(e) => setStoredRetPct(e.target.value)}
+                                    className="w-full px-2 py-1 rounded border border-slate-300 bg-white font-mono text-right"
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          <label className="flex items-start gap-2 cursor-pointer pt-1">
+                            <input
+                              type="checkbox"
+                              checked={finalBill}
+                              onChange={(e) => setFinalBill(e.target.checked)}
+                              className="mt-0.5 rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                            />
+                            <span className="font-bold text-slate-800 leading-tight">
+                              Final Bill this Job
+                              <span className="block text-[10px] font-normal text-slate-500">
+                                Auto-updates job status when submitted/paid.
+                              </span>
+                            </span>
+                          </label>
+                        </div>
+
+                        {/* Right: Status, Email PM, Print AIA, Bill Retainage */}
+                        <div className="space-y-2.5">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                              Status
+                            </label>
+                            <select
+                              value={sovStatus}
+                              onChange={(e) => setSovStatus(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold"
+                            >
+                              {SOV_WORKFLOW_STATUS_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="text-[11px] text-slate-700 flex items-center gap-1.5">
+                            <Mail className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            <span>Email PM:</span>
+                            {pmEmp?.email ? (
+                              <a
+                                href={`mailto:${pmEmp.email}`}
+                                className="text-blue-700 font-semibold hover:underline truncate"
+                              >
+                                {pmEmp.email}
+                              </a>
+                            ) : (
+                              <span className="text-slate-500">{pmName || 'Unassigned'}</span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-col gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setShowPrintModal(true)}
+                              className="w-full px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center justify-center gap-1.5"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>Print AIA</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleCreatePayApp(true)}
+                              className="w-full px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-900 font-bold"
+                            >
+                              Bill Retainage
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Card 2: Bill-To Address */}
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-sky-50/50 border border-sky-200 rounded-2xl p-3.5">
+                        <div className="sm:col-span-3">
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                            Bill to Name
+                          </label>
+                          <input
+                            type="text"
+                            value={billToName}
+                            onChange={(e) => setBillToName(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                            Customer Address
+                          </label>
+                          <input
+                            type="text"
+                            value={customerAddress}
+                            onChange={(e) => setCustomerAddress(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                            City
+                          </label>
+                          <input
+                            type="text"
+                            value={customerCity}
+                            onChange={(e) => setCustomerCity(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                          />
+                        </div>
+                        <div className="sm:col-span-1">
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                            State
+                          </label>
+                          <input
+                            type="text"
+                            value={customerState}
+                            onChange={(e) => setCustomerState(e.target.value)}
+                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                            Zip
+                          </label>
+                          <input
+                            type="text"
+                            value={customerZip}
+                            onChange={(e) => setCustomerZip(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Card 3: Application #, Customer Contract #, Invoice Date, Period From/To, Retainage Only */}
+                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 bg-sky-50/50 border border-sky-200 rounded-2xl p-3.5 items-end">
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                            Application #
+                          </label>
+                          <div className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-mono font-bold text-slate-900">
+                            {activePayApp.application_number}
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                            Customer Contract #
+                          </label>
+                          <input
+                            type="text"
+                            value={customerContractNumber}
+                            onChange={(e) => setCustomerContractNumber(e.target.value)}
+                            placeholder="Optional"
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                            Invoice Date
+                          </label>
+                          <div className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-100 font-semibold text-slate-700">
+                            {invoiceDateDisplay}
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                            Period From
+                          </label>
+                          <input
+                            type="date"
+                            value={periodFrom}
+                            onChange={(e) => setPeriodFrom(e.target.value)}
+                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
+                          />
+                        </div>
                         <div>
                           <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
                             Period To
@@ -1036,65 +1466,20 @@ export default function AccountingPage() {
                             className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
                           />
                         </div>
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
-                            Completed Ret. %
-                          </label>
+                        <label className="flex items-center gap-2 font-bold text-amber-800 cursor-pointer pb-1.5">
                           <input
-                            type="number"
-                            step="0.5"
-                            min={0}
-                            value={completedRetPct}
-                            onChange={(e) => setCompletedRetPct(e.target.value)}
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-mono text-right"
+                            type="checkbox"
+                            checked={isRetainageRelease}
+                            onChange={(e) => setIsRetainageRelease(e.target.checked)}
                           />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
-                            Stored Matl Ret. %
-                          </label>
-                          <input
-                            type="number"
-                            step="0.5"
-                            min={0}
-                            value={storedRetPct}
-                            onChange={(e) => setStoredRetPct(e.target.value)}
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-mono text-right"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
-                            Accountant
-                          </label>
-                          <select
-                            value={assignedAccountant}
-                            onChange={(e) => setAssignedAccountant(e.target.value)}
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
-                          >
-                            <option value="">Unassigned</option>
-                            {ACCOUNTANT_NAMES.map((name) => (
-                              <option key={name} value={name}>
-                                {name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="flex items-end">
-                          <label className="flex items-center gap-1.5 font-bold text-amber-800 cursor-pointer pb-1.5">
-                            <input
-                              type="checkbox"
-                              checked={isRetainageRelease}
-                              onChange={(e) => setIsRetainageRelease(e.target.checked)}
-                            />
-                            <span>Retainage Release</span>
-                          </label>
-                        </div>
+                          <span>Retainage Only</span>
+                        </label>
                       </div>
 
                       {/* G703 Customization Toolbar */}
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         <span className="text-slate-500">
-                          Customize items &amp; scheduled amounts for this pay app &amp; future apps (original SOV &amp; POs stay unchanged).
+                          Broad estimate sections &amp; Change Orders — enter either $ or % Charged This Period.
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
@@ -1115,118 +1500,136 @@ export default function AccountingPage() {
                         </div>
                       </div>
 
-                      {/* G703 Editable Table */}
+                      {/* G703 Editable Table matching Screenshot 1 */}
                       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                         <table className="w-full text-left border-collapse text-[11px]">
                           <thead className="bg-slate-100 text-[10px] uppercase text-slate-600 border-b border-slate-200">
                             <tr>
-                              <th className="p-2">Item</th>
-                              <th className="p-2">Description</th>
-                              <th className="p-2 text-right">Scheduled ($)</th>
-                              <th className="p-2 text-right">Prev. App</th>
-                              <th className="p-2 text-right">This Period ($)</th>
-                              <th className="p-2 text-right">Stored Matl ($)</th>
-                              <th className="p-2 text-right">% Done</th>
+                              <th className="p-2">Name / Description</th>
+                              <th className="p-2 text-right">Scheduled Value</th>
+                              <th className="p-2 text-right">From Previous</th>
+                              <th className="p-2 text-right">$ Charged</th>
+                              <th className="p-2 text-right">% Charged</th>
+                              <th className="p-2 text-right">This Period</th>
+                              <th className="p-2 text-right">Material Stored</th>
+                              <th className="p-2 text-right">Total Comp.</th>
+                              <th className="p-2 text-right">Balance to Finish</th>
                               <th className="p-2 text-center">Del</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
                             {liveSummary.lines.length === 0 ? (
                               <tr>
-                                <td colSpan={8} className="p-4 text-center text-slate-400">
-                                  No items in this pay application. Add custom line items below or click Pull Original SOV.
+                                <td colSpan={10} className="p-4 text-center text-slate-400">
+                                  No items in this SOV yet. Add custom line items below or click Pull Original SOV.
                                 </td>
                               </tr>
                             ) : (
-                              liveSummary.lines.map((l, idx) => (
-                                <tr key={l.sovItemId || idx}>
-                                  <td className="p-2">
-                                    <input
-                                      type="text"
-                                      value={g703Lines[idx]?.itemNumber ?? ''}
-                                      onChange={(e) =>
-                                        updateG703LineText(idx, 'itemNumber', e.target.value)
-                                      }
-                                      className="w-16 px-1.5 py-1 rounded border border-slate-300 font-mono"
-                                    />
-                                  </td>
-                                  <td className="p-2">
-                                    <input
-                                      type="text"
-                                      value={g703Lines[idx]?.description ?? ''}
-                                      onChange={(e) =>
-                                        updateG703LineText(idx, 'description', e.target.value)
-                                      }
-                                      className="w-full min-w-[180px] px-1.5 py-1 rounded border border-slate-300"
-                                    />
-                                  </td>
-                                  <td className="p-2 text-right">
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      value={g703Lines[idx]?.scheduledValue ?? 0}
-                                      onChange={(e) =>
-                                        updateG703LineField(
-                                          idx,
-                                          'scheduledValue',
-                                          Number(e.target.value)
-                                        )
-                                      }
-                                      className="w-24 px-1.5 py-1 rounded border border-slate-300 text-right font-mono font-semibold"
-                                    />
-                                  </td>
-                                  <td className="p-2 text-right font-mono">{fmt(l.previousCompleted)}</td>
-                                  <td className="p-2 text-right">
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      value={g703Lines[idx]?.thisPeriod ?? 0}
-                                      onChange={(e) =>
-                                        updateG703LineField(idx, 'thisPeriod', Number(e.target.value))
-                                      }
-                                      className="w-24 px-1.5 py-1 rounded border border-slate-300 text-right font-mono"
-                                    />
-                                  </td>
-                                  <td className="p-2 text-right">
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      value={g703Lines[idx]?.storedMaterials ?? 0}
-                                      onChange={(e) =>
-                                        updateG703LineField(
-                                          idx,
-                                          'storedMaterials',
-                                          Number(e.target.value)
-                                        )
-                                      }
-                                      className="w-24 px-1.5 py-1 rounded border border-slate-300 text-right font-mono"
-                                    />
-                                  </td>
-                                  <td className="p-2 text-right">
-                                    <input
-                                      type="number"
-                                      step="1"
-                                      min={0}
-                                      max={100}
-                                      value={Math.round(l.percentComplete)}
-                                      onChange={(e) =>
-                                        setG703LinePercent(idx, Number(e.target.value) || 0)
-                                      }
-                                      className="w-16 px-1.5 py-1 rounded border border-slate-300 text-right font-mono"
-                                    />
-                                  </td>
-                                  <td className="p-2 text-center">
-                                    <button
-                                      type="button"
-                                      onClick={() => removeG703Line(idx)}
-                                      className="p-1 text-slate-400 hover:text-rose-600"
-                                      title="Remove item from pay app"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))
+                              liveSummary.lines.map((l, idx) => {
+                                const periodPct =
+                                  l.scheduledValue !== 0
+                                    ? Math.round((l.thisPeriod / l.scheduledValue) * 1000) / 10
+                                    : 0;
+                                return (
+                                  <tr key={l.sovItemId || idx} className="hover:bg-slate-50/70">
+                                    <td className="p-2">
+                                      <input
+                                        type="text"
+                                        value={g703Lines[idx]?.description ?? ''}
+                                        onChange={(e) =>
+                                          updateG703LineText(idx, 'description', e.target.value)
+                                        }
+                                        className="w-full min-w-[200px] px-1.5 py-1 rounded border border-slate-300 font-medium"
+                                      />
+                                    </td>
+                                    <td className="p-2 text-right">
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        value={g703Lines[idx]?.scheduledValue ?? 0}
+                                        onChange={(e) =>
+                                          updateG703LineField(
+                                            idx,
+                                            'scheduledValue',
+                                            Number(e.target.value)
+                                          )
+                                        }
+                                        className="w-24 px-1.5 py-1 rounded border border-slate-300 text-right font-mono font-semibold"
+                                      />
+                                    </td>
+                                    <td className="p-2 text-right font-mono text-slate-600 whitespace-nowrap">
+                                      {fmt(l.previousCompleted)}
+                                    </td>
+                                    <td className="p-2 text-right">
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        value={g703Lines[idx]?.thisPeriod ?? 0}
+                                        onChange={(e) =>
+                                          updateG703LineField(
+                                            idx,
+                                            'thisPeriod',
+                                            Number(e.target.value)
+                                          )
+                                        }
+                                        className="w-24 px-1.5 py-1 rounded border border-blue-300 bg-blue-50/30 text-right font-mono font-semibold"
+                                      />
+                                    </td>
+                                    <td className="p-2 text-right">
+                                      <div className="inline-flex items-center gap-0.5">
+                                        <input
+                                          type="number"
+                                          step="1"
+                                          min={0}
+                                          max={100}
+                                          value={periodPct}
+                                          onChange={(e) => {
+                                            const p = Number(e.target.value) || 0;
+                                            const amt = round2((l.scheduledValue * p) / 100);
+                                            updateG703LineField(idx, 'thisPeriod', amt);
+                                          }}
+                                          className="w-16 px-1.5 py-1 rounded border border-blue-300 bg-blue-50/30 text-right font-mono"
+                                        />
+                                        <span className="text-slate-400">%</span>
+                                      </div>
+                                    </td>
+                                    <td className="p-2 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                                      {fmt(l.thisPeriod)}
+                                    </td>
+                                    <td className="p-2 text-right">
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        value={g703Lines[idx]?.storedMaterials ?? 0}
+                                        onChange={(e) =>
+                                          updateG703LineField(
+                                            idx,
+                                            'storedMaterials',
+                                            Number(e.target.value)
+                                          )
+                                        }
+                                        className="w-24 px-1.5 py-1 rounded border border-slate-300 text-right font-mono"
+                                      />
+                                    </td>
+                                    <td className="p-2 text-right font-mono font-bold whitespace-nowrap">
+                                      {fmt(l.totalCompletedAndStored)}
+                                    </td>
+                                    <td className="p-2 text-right font-mono text-slate-700 whitespace-nowrap">
+                                      {fmt(l.balanceToFinish)}
+                                    </td>
+                                    <td className="p-2 text-center">
+                                      <button
+                                        type="button"
+                                        onClick={() => removeG703Line(idx)}
+                                        className="p-1 text-slate-400 hover:text-rose-600"
+                                        title="Remove item from SOV"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })
                             )}
                           </tbody>
                         </table>
@@ -1235,14 +1638,14 @@ export default function AccountingPage() {
                         <div className="p-2.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center gap-2 text-[11px]">
                           <input
                             type="text"
-                            placeholder="Item # / Name"
+                            placeholder="Item #"
                             value={newPayLineNum}
                             onChange={(e) => setNewPayLineNum(e.target.value)}
-                            className="w-24 px-2 py-1 rounded border border-slate-300 bg-white font-mono"
+                            className="w-20 px-2 py-1 rounded border border-slate-300 bg-white font-mono"
                           />
                           <input
                             type="text"
-                            placeholder="Custom line description (e.g. Toilet Partitions — Labor Breakout)..."
+                            placeholder="Custom line description (e.g. Shipping, Toilet Partitions)..."
                             value={newPayLineDesc}
                             onChange={(e) => setNewPayLineDesc(e.target.value)}
                             className="flex-1 min-w-[200px] px-2 py-1 rounded border border-slate-300 bg-white"
@@ -1279,52 +1682,248 @@ export default function AccountingPage() {
                         </div>
                       </div>
 
-                      {/* G702 Summary Strip */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-xl bg-white border border-slate-200">
+                      {/* 3x3 AIA G702 Summary Grid (matching Screenshot 2) */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-sky-50/80 border border-sky-200">
                         <div>
-                          <div className="text-[10px] text-slate-500 uppercase font-bold">
-                            Contract To Date
-                          </div>
-                          <div className="font-mono font-bold text-slate-900">
-                            {fmt(liveSummary.contractSumToDate)}
-                          </div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">Original Contract Sum</div>
+                          <div className="font-mono font-bold text-slate-900 text-sm">{fmt(liveSummary.originalContractSum)}</div>
                         </div>
                         <div>
-                          <div className="text-[10px] text-slate-500 uppercase font-bold">
-                            Completed &amp; Stored
-                          </div>
-                          <div className="font-mono font-bold text-slate-900">
-                            {fmt(liveSummary.totalCompletedAndStored)}
-                          </div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">Change Order Amount</div>
+                          <div className="font-mono font-bold text-slate-900 text-sm">{fmt(liveSummary.netChangeOrders)}</div>
                         </div>
                         <div>
-                          <div className="text-[10px] text-slate-500 uppercase font-bold">
-                            Total Retainage
-                          </div>
-                          <div className="font-mono font-bold text-amber-700">
-                            {fmt(liveSummary.retainageAmount)}
-                          </div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">Contract Sum to Date</div>
+                          <div className="font-mono font-black text-slate-900 text-sm">{fmt(liveSummary.contractSumToDate)}</div>
+                        </div>
+
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">Total Completed and Stored</div>
+                          <div className="font-mono font-bold text-slate-900 text-sm">{fmt(liveSummary.totalCompletedAndStored)}</div>
                         </div>
                         <div>
-                          <div className="text-[10px] text-slate-500 uppercase font-bold">
-                            Current Payment Due
+                          <div className="text-[10px] font-bold uppercase text-slate-500">Less {completedRetPct}% Retainage</div>
+                          <div className="font-mono font-bold text-amber-700 text-sm">{fmt(liveSummary.retainageAmount)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">Total Earned Less Retainer</div>
+                          <div className="font-mono font-bold text-slate-900 text-sm">{fmt(liveSummary.totalEarnedLessRetainage)}</div>
+                        </div>
+
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">Previously Billed</div>
+                          <div className="font-mono font-bold text-slate-700 text-sm">{fmt(liveSummary.lessPreviousCertificates)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">Current Payment Due</div>
+                          <div className="font-mono font-black text-emerald-700 text-base">{fmt(liveSummary.currentPaymentDue)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">Balance to Finish, Plus Retainage</div>
+                          <div className="font-mono font-bold text-slate-900 text-sm">{fmt(balanceToFinishPlusRet)}</div>
+                        </div>
+                      </div>
+
+                      {/* Original Estimate and CO Amounts (Read-Only Reference) */}
+                      <div className="space-y-1.5">
+                        <h3 className="text-sm font-black text-slate-900">
+                          Original Estimate and CO Amounts
+                        </h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                          <div>
+                            <div className="text-[10px] font-bold uppercase text-slate-500">Original Estimate Contract Amount</div>
+                            <div className="font-mono font-bold text-slate-900">{fmt(originalEstimateAmount)}</div>
                           </div>
-                          <div className="font-mono font-black text-emerald-700 text-sm">
-                            {fmt(liveSummary.currentPaymentDue)}
+                          <div>
+                            <div className="text-[10px] font-bold uppercase text-slate-500">Original CO Amount</div>
+                            <div className="font-mono font-bold text-slate-900">{fmt(originalCoAmount)}</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] font-bold uppercase text-slate-500">Original Estimate Contract Amount + COs</div>
+                            <div className="font-mono font-black text-slate-900">{fmt(originalEstPlusCos)}</div>
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      {/* Notes, Billing Platform (presets + custom text), & Invoice Date Override */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="sm:col-span-2">
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                            Notes
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={payAppNotes}
+                            onChange={(e) => setPayAppNotes(e.target.value)}
+                            placeholder="Internal accounting or billing notes..."
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                          />
+                        </div>
+                        <div className="space-y-2.5">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                              Billing Platform
+                            </label>
+                            <input
+                              type="text"
+                              list="billing-platform-presets"
+                              value={billingPlatform}
+                              onChange={(e) => setBillingPlatform(e.target.value)}
+                              placeholder="Select or type custom..."
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                            />
+                            <datalist id="billing-platform-presets">
+                              {BILLING_PLATFORM_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt} />
+                              ))}
+                            </datalist>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                              Invoice Date Override
+                            </label>
+                            <input
+                              type="date"
+                              value={invoiceDateOverride}
+                              onChange={(e) => setInvoiceDateOverride(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Attachments (Bill Upload, Warehouse Receiving Photos, Invoice Sent to Customer) */}
+                      <div className="space-y-2">
+                        <h3 className="text-sm font-black text-slate-900 bg-sky-50 border border-sky-200 px-3.5 py-2 rounded-xl">
+                          Attachments
+                        </h3>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          {/* Bill Upload */}
+                          <div className="p-3 rounded-xl border border-slate-200 bg-white space-y-2">
+                            <div className="font-bold text-slate-700">Bill Upload</div>
+                            <label className="flex items-center justify-center gap-1.5 px-3 py-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 cursor-pointer text-[11px] font-semibold text-slate-600">
+                              <Upload className="w-3.5 h-3.5 text-blue-600" />
+                              <span>{isUploadingBill ? 'Uploading...' : 'Drop or click to upload bill'}</span>
+                              <input
+                                type="file"
+                                multiple
+                                disabled={isUploadingBill}
+                                onChange={(e) => {
+                                  handleUploadSovFile(e.target.files, 'bill');
+                                  e.target.value = '';
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                            {billUploads.map((att, i) => (
+                              <div key={`bill-${i}`} className="flex items-center justify-between gap-2 text-[11px] bg-blue-50 px-2 py-1 rounded border border-blue-200">
+                                <a href={att.url} target="_blank" rel="noreferrer" className="text-blue-800 font-semibold hover:underline truncate">
+                                  {att.filename}
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => setBillUploads((prev) => prev.filter((_, idx) => idx !== i))}
+                                  className="text-blue-600 hover:text-rose-600 font-bold"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* Receiving Photos (from Warehouse) */}
+                          <div className="p-3 rounded-xl border border-slate-200 bg-white space-y-2">
+                            <div className="font-bold text-slate-700">
+                              Receiving Photos (from Warehouse)
+                            </div>
+                            {warehousePhotos.length === 0 ? (
+                              <div className="text-[11px] text-slate-400 italic py-2">
+                                No receiving photos uploaded on this job&apos;s POs yet.
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {warehousePhotos.map((ph, i) => (
+                                  <a
+                                    key={`wh-${i}`}
+                                    href={ph.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold hover:underline"
+                                  >
+                                    {ph.poNumber} • {ph.kind} #{i + 1}
+                                  </a>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Invoice Sent to Customer */}
+                          <div className="p-3 rounded-xl border border-slate-200 bg-white space-y-2">
+                            <div className="font-bold text-slate-700">Invoice Sent to Customer</div>
+                            <label className="flex items-center justify-center gap-1.5 px-3 py-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 cursor-pointer text-[11px] font-semibold text-slate-600">
+                              <Upload className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>{isUploadingSentInv ? 'Uploading...' : 'Drop or click to upload invoice'}</span>
+                              <input
+                                type="file"
+                                multiple
+                                disabled={isUploadingSentInv}
+                                onChange={(e) => {
+                                  handleUploadSovFile(e.target.files, 'invoice_sent');
+                                  e.target.value = '';
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                            {invoiceSentUploads.map((att, i) => (
+                              <div key={`sent-${i}`} className="flex items-center justify-between gap-2 text-[11px] bg-emerald-50 px-2 py-1 rounded border border-emerald-200">
+                                <a href={att.url} target="_blank" rel="noreferrer" className="text-emerald-800 font-semibold hover:underline truncate">
+                                  {att.filename}
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => setInvoiceSentUploads((prev) => prev.filter((_, idx) => idx !== i))}
+                                  className="text-emerald-600 hover:text-rose-600 font-bold"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Phase Timestamps Audit Strip */}
+                      {sovPhaseHistory.length > 0 && (
+                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                          <div className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>Phase Transition Timestamps</span>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {sovPhaseHistory.map((ph, i) => (
+                              <span
+                                key={`ph-${i}`}
+                                className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] text-slate-700"
+                              >
+                                <strong className="uppercase">{ph.phase}</strong> •{' '}
+                                {new Date(ph.timestamp).toLocaleString()}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Save & Action Buttons */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={isBusy || isUploadingBill || isUploadingSentInv}
                             onClick={() => handleSavePayApp()}
                             className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold flex items-center gap-1.5"
                           >
                             <Save className="w-3.5 h-3.5" />
-                            <span>Save Draft</span>
+                            <span>Save SOV</span>
                           </button>
                           <button
                             type="button"
@@ -1354,7 +1953,8 @@ export default function AccountingPage() {
                         </button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
                 </div>
               </>
             )}
@@ -1377,6 +1977,7 @@ export default function AccountingPage() {
                 stored_retainage_percent: Number(storedRetPct) || 0,
                 is_retainage_release: isRetainageRelease,
                 g703_lines: g703Lines,
+                notes: encodeSovMeta(buildCurrentSovMeta(), payAppNotes),
               }
             : null
         }
