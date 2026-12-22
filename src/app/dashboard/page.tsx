@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { DashboardWidgetConfig } from '@/lib/auth/roles';
 import EmailDocumentViewer from '@/components/EmailDocumentViewer';
+import GlobalSearchBar from '@/components/GlobalSearchBar';
 
 function DashboardContent() {
   const searchParams = useSearchParams();
@@ -233,6 +234,9 @@ function DashboardContent() {
             {savedToast}
           </div>
         )}
+
+        {/* Role-Scoped Search Anything Bar */}
+        <GlobalSearchBar roles={profile?.roles} />
 
         {/* Top 10-Wide Row: Welcome (5x1) + Alerts Box (5x1) */}
         <div className="grid grid-cols-1 lg:grid-cols-10 gap-4">

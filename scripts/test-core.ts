@@ -22,6 +22,7 @@ import {
 } from '../src/lib/warehouse/poLifecycle';
 import { canAccessPath, UserProfile } from '../src/lib/auth/roles';
 import { getPmInitials } from '../src/lib/jobs/createJobFromBid';
+import { getSearchCapabilities } from '../src/lib/search/capabilities';
 
 let passed = 0;
 function check(name: string, fn: () => void) {
@@ -338,6 +339,37 @@ check('RBAC enforces role routes and inactive lockout', () => {
   assert.equal(canAccessPath(makeProfile(['accounting']), '/pm/cc-purchases'), true);
   assert.equal(canAccessPath(makeProfile(['accounting']), '/admin/users'), false);
   assert.equal(canAccessPath(makeProfile(['estimator'], true, ['/accounting']), '/accounting'), true);
+});
+
+check('Search capabilities strictly scope bids, jobs, bills, and POs by role', () => {
+  const est = getSearchCapabilities(['estimator']);
+  assert.equal(est.bids, true);
+  assert.equal(est.isBidScopedToSelf, true);
+  assert.equal(est.jobs, false);
+  assert.equal(est.bills, false);
+  assert.equal(est.purchaseOrders, false);
+
+  const pm = getSearchCapabilities(['pm']);
+  assert.equal(pm.bids, false);
+  assert.equal(pm.jobs, true);
+  assert.equal(pm.isJobScopedToSelf, true);
+  assert.equal(pm.bills, true);
+  assert.equal(pm.purchaseOrders, true);
+
+  const acct = getSearchCapabilities(['accounting']);
+  assert.equal(acct.bids, false);
+  assert.equal(acct.jobs, true);
+  assert.equal(acct.bills, true);
+  assert.equal(acct.purchaseOrders, false);
+
+  const admin = getSearchCapabilities(['admin']);
+  assert.equal(admin.bids, true);
+  assert.equal(admin.jobs, true);
+  assert.equal(admin.bills, true);
+  assert.equal(admin.purchaseOrders, true);
+  assert.equal(admin.customers, true);
+  assert.equal(admin.isBidScopedToSelf, false);
+  assert.equal(admin.isJobScopedToSelf, false);
 });
 
 console.log(`\n🎉 ALL ${passed} CORE REGRESSION TESTS PASSED!`);
