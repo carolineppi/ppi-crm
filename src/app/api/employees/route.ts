@@ -20,6 +20,7 @@ export async function GET() {
     const rows = data || [];
     const estimatorSet = new Set<string>();
     const pmSet = new Set<string>();
+    const accountantSet = new Set<string>();
 
     const employees = rows.map((r: any) => {
       const name = String(r.full_name || r.email || '').trim();
@@ -29,6 +30,9 @@ export async function GET() {
       }
       if (name && roles.includes('pm')) {
         pmSet.add(name);
+      }
+      if (name && roles.includes('accounting')) {
+        accountantSet.add(name);
       }
       return {
         id: r.id,
@@ -41,6 +45,7 @@ export async function GET() {
     return NextResponse.json({
       estimators: Array.from(estimatorSet).sort((a, b) => a.localeCompare(b)),
       pms: Array.from(pmSet).sort((a, b) => a.localeCompare(b)),
+      accountants: Array.from(accountantSet).sort((a, b) => a.localeCompare(b)),
       employees,
     });
   } catch (err: any) {

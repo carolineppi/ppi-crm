@@ -35,16 +35,6 @@ import {
   getEstimatorColor,
 } from '@/lib/date-utils';
 
-const ESTIMATORS = [
-  'Lisa Williams',
-  'Harrison Schumaker',
-  'Nick Mudd',
-  'Joe Bunn',
-  'Stacey Scott',
-  'Rob Brinlee',
-  'Jennifer MacPherson',
-];
-
 interface JobItem {
   id: string;
   contractId?: string | null;
@@ -107,7 +97,7 @@ export default function EstimatorWorkspacePage() {
   const [sortBy, setSortBy] = useState<'dueDate' | 'received' | 'projectName'>('dueDate');
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [estimatorsList, setEstimatorsList] = useState<string[]>(ESTIMATORS);
+  const [estimatorsList, setEstimatorsList] = useState<string[]>([]);
   const [canSwitchEstimator, setCanSwitchEstimator] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 

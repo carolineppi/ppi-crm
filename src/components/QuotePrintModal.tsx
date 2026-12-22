@@ -46,9 +46,7 @@ export default function QuotePrintModal({
   bidSwitchedToQuoted,
 }: QuotePrintModalProps) {
   const [showLinePrices, setShowLinePrices] = useState(false);
-  const [resolvedEmail, setResolvedEmail] = useState<string>(
-    estimatorEmail || 'harrison@partitionplus.com'
-  );
+  const [resolvedEmail, setResolvedEmail] = useState<string>(estimatorEmail || '');
 
   useEffect(() => {
     if (!isOpen) return;

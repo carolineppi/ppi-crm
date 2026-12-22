@@ -88,16 +88,6 @@ interface ContractRecord {
   } | null;
 }
 
-const DEFAULT_ESTIMATORS = [
-  'Lisa Williams',
-  'Harrison Schumaker',
-  'Nick Mudd',
-  'Joe Bunn',
-  'Stacey Scott',
-  'Rob Brinlee',
-  'Jennifer MacPherson',
-];
-
 type QueueFilter = 'needs_estimator' | 'all_active' | 'assigned' | 'no_bid' | 'all';
 
 function getContractGcs(c: ContractRecord): string[] {
@@ -144,7 +134,7 @@ export default function BidCalendarContractsPage() {
   const [dueDrafts, setDueDrafts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
 
-  const [estimatorsList, setEstimatorsList] = useState<string[]>(DEFAULT_ESTIMATORS);
+  const [estimatorsList, setEstimatorsList] = useState<string[]>([]);
   const [assignmentRules, setAssignmentRules] = useState<AssignmentRule[]>([]);
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [showManualBidModal, setShowManualBidModal] = useState(false);

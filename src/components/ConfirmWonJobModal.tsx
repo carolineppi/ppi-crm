@@ -18,16 +18,6 @@ import {
 import { uploadBidDocument } from '@/lib/uploads/uploadBidDocument';
 import { buildJobLineItemsFromQuoteCart } from '@/lib/pricing/quote-sections';
 
-const ESTIMATORS = [
-  'Lisa Williams',
-  'Harrison Schumaker',
-  'Nick Mudd',
-  'Joe Bunn',
-  'Stacey Scott',
-  'Rob Brinlee',
-  'Jennifer MacPherson',
-];
-
 const CONTRACT_STATUS_OPTIONS = [
   'Contract Received',
   'PO Received',
@@ -182,7 +172,7 @@ export default function ConfirmWonJobModal({
   const [scopeOfWork, setScopeOfWork] = useState('');
   const [estimatorName, setEstimatorName] = useState('');
   const [projectManager, setProjectManager] = useState('');
-  const [estimatorsList, setEstimatorsList] = useState<string[]>(ESTIMATORS);
+  const [estimatorsList, setEstimatorsList] = useState<string[]>([]);
   const [pmsList, setPmsList] = useState<string[]>([]);
   const [confirmedBy, setConfirmedBy] = useState('');
   const [notes, setNotes] = useState('');
@@ -391,8 +381,8 @@ export default function ConfirmWonJobModal({
       .catch(() => {
         // ignore match errors
       });
-    setEstimatorName(bid.estimatorName || ESTIMATORS[0] || '');
-    setConfirmedBy(bid.estimatorName || ESTIMATORS[0] || '');
+    setEstimatorName(bid.estimatorName || '');
+    setConfirmedBy(bid.estimatorName || '');
     setProjectManager('');
     setNotes(bid.notes || '');
 

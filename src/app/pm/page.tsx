@@ -25,16 +25,6 @@ import {
 import type { LineItemOrderStatus } from '@/lib/jobs/lineItemOrderStatus';
 import { getSubmittalSummary, JobSubmittal } from '@/lib/jobs/submittals';
 
-const DEFAULT_PMS = [
-  'Lisa Williams',
-  'Harrison Schumaker',
-  'Nick Mudd',
-  'Joe Bunn',
-  'Stacey Scott',
-  'Rob Brinlee',
-  'Jennifer MacPherson',
-];
-
 interface PMJob {
   id: string;
   job_number: string | null;
@@ -157,8 +147,7 @@ export default function ProjectManagerDashboardPage() {
   };
 
   const pmList = useMemo(() => {
-    const base = employeePms.length > 0 ? employeePms : DEFAULT_PMS;
-    const set = new Set(base);
+    const set = new Set<string>(employeePms);
     jobs.forEach((j) => {
       if (j.project_manager) set.add(j.project_manager);
     });
@@ -291,7 +280,7 @@ export default function ProjectManagerDashboardPage() {
           </button>
           {pmList.map((pm) => {
             const count = jobs.filter((j) => j.project_manager === pm).length;
-            if (count === 0 && !DEFAULT_PMS.includes(pm)) return null;
+            if (count === 0 && !employeePms.includes(pm)) return null;
             return (
               <button
                 key={pm}

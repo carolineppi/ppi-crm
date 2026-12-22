@@ -22,7 +22,6 @@ import {
 import AIAG702PrintModal from '@/components/AIAG702PrintModal';
 import AccountingQueueView from '@/components/hr/AccountingQueueView';
 import {
-  ACCOUNTANT_NAMES,
   G703Line,
   calculateG702AndG703,
   round2,
@@ -85,6 +84,7 @@ export default function AccountingPage() {
   const [isUploadingBill, setIsUploadingBill] = useState(false);
   const [isUploadingSentInv, setIsUploadingSentInv] = useState(false);
   const [employeesList, setEmployeesList] = useState<Array<{ fullName: string; email: string }>>([]);
+  const [accountantsFromDb, setAccountantsFromDb] = useState<string[]>([]);
   const [jobCustomer, setJobCustomer] = useState<any>(null);
 
   // Add SOV row inline
@@ -217,9 +217,21 @@ export default function AccountingPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (Array.isArray(d?.employees)) setEmployeesList(d.employees);
+        if (Array.isArray(d?.accountants)) setAccountantsFromDb(d.accountants);
       })
       .catch(() => {});
   }, []);
+
+  const accountantOptions = useMemo(() => {
+    const set = new Set<string>(accountantsFromDb);
+    queue.forEach((a) => {
+      if (a?.assigned_accountant) set.add(String(a.assigned_accountant));
+    });
+    jobs.forEach((j) => {
+      if (j?.assigned_accountant) set.add(String(j.assigned_accountant));
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [accountantsFromDb, queue, jobs]);
 
   const selectedJob = useMemo(
     () => jobs.find((j) => j.id === selectedJobId) || null,
@@ -668,7 +680,7 @@ export default function AccountingPage() {
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <span className="font-bold text-slate-500 mr-1">Accountant Queue:</span>
-            {['ALL', ...ACCOUNTANT_NAMES, 'UNASSIGNED'].map((name) => (
+            {['ALL', ...accountantOptions, 'UNASSIGNED'].map((name) => (
               <button
                 key={name}
                 type="button"
@@ -1232,7 +1244,7 @@ export default function AccountingPage() {
                                 className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
                               >
                                 <option value="">Unassigned</option>
-                                {ACCOUNTANT_NAMES.map((name) => (
+                                {accountantOptions.map((name) => (
                                   <option key={name} value={name}>
                                     {name}
                                   </option>
