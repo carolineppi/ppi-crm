@@ -29,6 +29,9 @@ jobs:
       - name: TypeScript check
         run: npm run typecheck
 
+      - name: Run core business logic tests
+        run: npm run test:core
+
       - name: Run precedence unit tests
         run: npm run test:precedence
 

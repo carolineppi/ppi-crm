@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict';
+import { calculateG702AndG703, round2 } from '../src/lib/accounting/aia-helpers';
+import {
+  computeSectionTotals,
+  groupItemsBySection,
+  buildJobLineItemsFromQuoteCart,
+} from '../src/lib/pricing/quote-sections';
+import {
+  appendPhaseTimestamp,
+  encodeSovMeta,
+  getNextDayYmd,
+  parseSovMetaFromRow,
+} from '../src/lib/accounting/sovMeta';
+import {
+  encodeTicketMeta,
+  getInstallTicketColorStyle,
+  parseTicketMetaFromRow,
+} from '../src/lib/installers/ticketMeta';
+import {
+  encodeWarehouseMeta,
+  parseWarehouseMetaFromRow,
+} from '../src/lib/warehouse/poLifecycle';
+import { canAccessPath, UserProfile } from '../src/lib/auth/roles';
+import { getPmInitials } from '../src/lib/jobs/createJobFromBid';
+
+let passed = 0;
+function check(name: string, fn: () => void) {
+  fn();
+  console.log(`✓ ${name}`);
+  passed += 1;
+}
+
+console.log('--- Running Core Business Logic Regression Tests ---');
+
+// 1. AIA G702 / G703 Math
+check('G702 calculates contract, COs, retainage, and payment due accurately', () => {
+  const summary = calculateG702AndG703({
+    lines: [
+      {
+        sovItemId: '1',
+        itemNumber: '01',
+        description: 'Furnish and Install — Toilet Accessories',
+        source: 'contract',
+        scheduledValue: 15000,
+        previousCompleted: 5000,
+        thisPeriod: 5000,
+        storedMaterials: 1000,
+        totalCompletedAndStored: 0,
+        percentComplete: 0,
+        balanceToFinish: 0,
+      },
+      {
+        sovItemId: '2',
+        itemNumber: 'CO-1',
+        description: 'CO-1: Added Grab Bars',
+        source: 'change_order',
+        scheduledValue: 2000,
+        previousCompleted: 0,
+        thisPeriod: 1000,
+        storedMaterials: 0,
+        totalCompletedAndStored: 0,
+        percentComplete: 0,
+        balanceToFinish: 0,
+      },
+      {
+        sovItemId: '3',
+        itemNumber: 'CO-2',
+        description: 'CO-2: Deducted Mirror',
+        source: 'change_order',
+        scheduledValue: -500,
+        previousCompleted: 0,
+        thisPeriod: 0,
+        storedMaterials: 0,
+        totalCompletedAndStored: 0,
+        percentComplete: 0,
+        balanceToFinish: 0,
+      },
+    ],
+    completedRetainagePercent: 10,
+    storedRetainagePercent: 5,
+    lessPreviousCertificates: 4500,
+    isRetainageRelease: false,
+  });
+
+  assert.equal(summary.originalContractSum, 15000);
+  assert.equal(summary.netChangeOrders, 1500);
+  assert.equal(summary.contractSumToDate, 16500);
+  assert.equal(summary.totalCompletedWork, 11000);
+  assert.equal(summary.totalStoredMaterials, 1000);
+  assert.equal(summary.totalCompletedAndStored, 12000);
+  assert.equal(summary.retainageOnCompleted, 1100);
+  assert.equal(summary.retainageOnStored, 50);
+  assert.equal(summary.retainageAmount, 1150);
+  assert.equal(summary.totalEarnedLessRetainage, 10850);
+  assert.equal(summary.currentPaymentDue, 6350);
+  assert.equal(summary.lines[0].balanceToFinish, 4000);
+});
+
+check('G702 retainage release zeros out retainage', () => {
+  const summary = calculateG702AndG703({
+    lines: [
+      {
+        sovItemId: '1',
+        itemNumber: '01',
+        description: 'Contract Scope',
+        source: 'contract',
+        scheduledValue: 10000,
+        previousCompleted: 10000,
+        thisPeriod: 0,
+        storedMaterials: 0,
+        totalCompletedAndStored: 10000,
+        percentComplete: 100,
+        balanceToFinish: 0,
+      },
+    ],
+    completedRetainagePercent: 10,
+    storedRetainagePercent: 10,
+    lessPreviousCertificates: 9000,
+    isRetainageRelease: true,
+  });
+  assert.equal(summary.retainageAmount, 0);
+  assert.equal(summary.totalEarnedLessRetainage, 10000);
+  assert.equal(summary.currentPaymentDue, 1000);
+});
+
+// 2. Quote Section & Freight Math
+check('computeSectionTotals rolls freight into furnishSell without double-counting', () => {
+  const totals = computeSectionTotals(
+    {
+      pricingMode: 'furnish_only_plus_install',
+      markupPercent: 20,
+      freight: 500,
+      taxPercent: 0,
+      installCost: 1000,
+      addons: [{ id: 'a1', label: 'High Privacy', amount: 1800 }],
+    },
+    [
+      {
+        priceItemId: 'p1',
+        manufacturer: 'Bobrick',
+        sku: 'B-369',
+        description: 'Combo Unit',
+        quantity: 2,
+        unitCost: 1000,
+      },
+    ]
+  );
+
+  // baseCost = 2000 + 500 = 2500; * 1.20 = 3000 furnishSell
+  assert.equal(round2(totals.furnishSell), 3000);
+  assert.equal(round2(totals.installSell), 1000);
+  assert.equal(round2(totals.addonsTotal), 1800);
+  assert.equal(round2(totals.sectionTotal), 5800);
+});
+
+check('groupItemsBySection honors materialSellOverride and sums exact package total', () => {
+  const grouped = groupItemsBySection(
+    [
+      {
+        priceItemId: 'p1',
+        manufacturer: 'Scranton',
+        sku: 'HDPE',
+        description: 'HDPE Partitions',
+        quantity: 9,
+        unitCost: 1000,
+        section: 'Toilet Partitions',
+      },
+    ],
+    [
+      {
+        id: 's1',
+        name: 'Toilet Partitions',
+        pricingMode: 'furnish_only_plus_install',
+        markupPercent: 25,
+        freight: 250,
+        taxPercent: 0,
+        installCost: 500,
+        materialSellOverride: 15675,
+        addons: [{ id: 'a1', label: 'ADD FOR HIGH PRIVACY', amount: 1800 }],
+      },
+    ]
+  );
+  assert.equal(grouped.length, 1);
+  assert.equal(round2(grouped[0].totals.furnishSell), 15675);
+  assert.equal(round2(grouped[0].totals.sectionTotal), 17975);
+});
+
+check('buildJobLineItemsFromQuoteCart preserves override sell value', () => {
+  const { lineItems, quoteTotal } = buildJobLineItemsFromQuoteCart({
+    markup_percent: 0,
+    items: [
+      {
+        priceItemId: '1',
+        manufacturer: 'Test',
+        sku: 'SKU1',
+        description: 'Item',
+        quantity: 2,
+        unitCost: 0,
+        section: 'Accessories',
+      },
+    ],
+    sections: [
+      {
+        id: 's1',
+        name: 'Accessories',
+        pricingMode: 'furnish_and_install',
+        markupPercent: 0,
+        freight: 0,
+        taxPercent: 0,
+        installCost: 0,
+        materialSellOverride: 1000,
+        addons: [],
+      },
+    ],
+  });
+  assert.equal(quoteTotal, 1000);
+  assert.equal(lineItems[0].unitPrice, 500);
+});
+
+// 3. PM Initials Helper
+check('getPmInitials handles empty, single, and full names', () => {
+  assert.equal(getPmInitials(null), 'XX');
+  assert.equal(getPmInitials(''), 'XX');
+  assert.equal(getPmInitials('Steven Gross'), 'SG');
+  assert.equal(getPmInitials('David'), 'DA');
+});
+
+// 4. Metadata Row Readers & Helpers
+check('parseSovMetaFromRow prefers typed JSONB metadata over legacy notes tag', () => {
+  const notes = encodeSovMeta({ finalBill: false, billingPlatform: 'Direct' }, 'Invoice note');
+  const res = parseSovMetaFromRow({
+    notes,
+    metadata: { finalBill: true, billingPlatform: 'Textura' },
+  });
+  assert.equal(res.meta.finalBill, true);
+  assert.equal(res.meta.billingPlatform, 'Textura');
+  assert.equal(res.plainNotes, 'Invoice note');
+});
+
+check('parseTicketMetaFromRow falls back cleanly to legacy tag when JSONB is empty', () => {
+  const notes = encodeTicketMeta(
+    { ticketType: 'Delivery', depositRequired: true, depositPaid: false },
+    'Use rear dock'
+  );
+  const res = parseTicketMetaFromRow({ site_access_notes: notes, metadata: {} });
+  assert.equal(res.meta?.ticketType, 'Delivery');
+  assert.equal(res.meta?.depositRequired, true);
+  assert.match(res.plainNotes, /Use rear dock/);
+});
+
+check('parseWarehouseMetaFromRow merges warehouse_metadata JSONB cleanly', () => {
+  const notes = encodeWarehouseMeta({ stage: 'received', piecesReceived: 4 }, 'Pallet OK');
+  const res = parseWarehouseMetaFromRow({
+    notes,
+    warehouse_metadata: { stage: 'dispatched', dispatchDate: '2026-12-22' },
+  });
+  assert.equal(res.meta.stage, 'dispatched');
+  assert.equal(res.meta.piecesReceived, 4);
+  assert.equal(res.meta.dispatchDate, '2026-12-22');
+  assert.equal(res.plainNotes, 'Pallet OK');
+});
+
+check('getNextDayYmd and appendPhaseTimestamp behave deterministically', () => {
+  assert.equal(getNextDayYmd('2026-12-31'), '2027-01-01');
+  const h1 = appendPhaseTimestamp([], 'draft', 'init');
+  const h2 = appendPhaseTimestamp(h1, 'draft', 'duplicate_should_skip');
+  const h3 = appendPhaseTimestamp(h2, 'submitted', 'submit');
+  assert.equal(h2.length, 1);
+  assert.equal(h3.length, 2);
+  assert.equal(h3[1].phase, 'submitted');
+});
+
+// 5. Install Calendar Color Precedence
+check('Install color precedence: Deposit Req > Move Earlier > Ticket Type', () => {
+  assert.equal(
+    getInstallTicketColorStyle(
+      { ticketType: 'Delivery', depositRequired: true, depositPaid: false, moveEarlierIfPossible: true },
+      'pending'
+    ).key,
+    'deposit'
+  );
+  assert.match(
+    getInstallTicketColorStyle({ ticketType: 'Install', depositRequired: true, depositPaid: false }, 'pending')
+      .pillClass,
+    /bg-teal-100/
+  );
+  assert.match(
+    getInstallTicketColorStyle({ ticketType: 'Install', depositRequired: true, depositPaid: false }, 'confirmed')
+      .pillClass,
+    /bg-teal-700/
+  );
+  assert.equal(
+    getInstallTicketColorStyle(
+      { ticketType: 'Delivery', depositRequired: true, depositPaid: true, moveEarlierIfPossible: true },
+      'pending'
+    ).key,
+    'move_earlier'
+  );
+  assert.equal(
+    getInstallTicketColorStyle({ ticketType: 'Delivery' }, 'confirmed').key,
+    'delivery'
+  );
+  assert.equal(
+    getInstallTicketColorStyle({ ticketType: 'Field Measurement' }, 'pending').key,
+    'field_measurement'
+  );
+  assert.equal(
+    getInstallTicketColorStyle({ ticketType: 'Install' }, 'confirmed').key,
+    'install'
+  );
+});
+
+// 6. RBAC Route Access Checks
+function makeProfile(roles: UserProfile['roles'], isActive = true, allowedPages: string[] | null = null): UserProfile {
+  return {
+    id: 'u1',
+    auth_user_id: 'a1',
+    email: 'test@partitionplus.com',
+    full_name: 'Test User',
+    primary_role: roles[0],
+    roles,
+    allowed_pages: allowedPages,
+    installer_id: null,
+    is_active: isActive,
+    dashboard_config: null,
+  };
+}
+
+check('RBAC enforces role routes and inactive lockout', () => {
+  assert.equal(canAccessPath(makeProfile(['admin'], false), '/admin/users'), false);
+  assert.equal(canAccessPath(makeProfile(['admin']), '/admin/users'), true);
+  assert.equal(canAccessPath(makeProfile(['estimator']), '/estimator'), true);
+  assert.equal(canAccessPath(makeProfile(['estimator']), '/accounting'), false);
+  assert.equal(canAccessPath(makeProfile(['estimator']), '/pm/cc-purchases'), true);
+  assert.equal(canAccessPath(makeProfile(['pm']), '/install'), true);
+  assert.equal(canAccessPath(makeProfile(['pm']), '/pm/cc-purchases'), true);
+  assert.equal(canAccessPath(makeProfile(['accounting']), '/accounting'), true);
+  assert.equal(canAccessPath(makeProfile(['accounting']), '/pm/cc-purchases'), true);
+  assert.equal(canAccessPath(makeProfile(['accounting']), '/admin/users'), false);
+  assert.equal(canAccessPath(makeProfile(['estimator'], true, ['/accounting']), '/accounting'), true);
+});
+
+console.log(`\n🎉 ALL ${passed} CORE REGRESSION TESTS PASSED!`);
