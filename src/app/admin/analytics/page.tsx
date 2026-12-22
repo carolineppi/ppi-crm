@@ -21,6 +21,7 @@ import type {
   EstimatorAnalyticsResult,
   EstimatorRowStats,
 } from '@/lib/analytics/estimatorMetrics';
+import PmAnalyticsPanel from '@/components/analytics/PmAnalyticsPanel';
 
 const RANGE_OPTIONS: Array<{ value: AnalyticsDateRange; label: string }> = [
   { value: 'this_month', label: 'This Month' },
@@ -77,6 +78,7 @@ type SortKey = keyof Pick<
 >;
 
 export default function AdminAnalyticsPage() {
+  const [activeTab, setActiveTab] = useState<'estimator' | 'pm'>('estimator');
   const [range, setRange] = useState<AnalyticsDateRange>('this_month');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
@@ -240,35 +242,72 @@ export default function AdminAnalyticsPage() {
             <BarChart3 className="w-4 h-4" />
             <span>Admin Analytics</span>
           </div>
-          <h1 className="text-2xl font-black tracking-tight">Estimator Reporting</h1>
+          <h1 className="text-2xl font-black tracking-tight">
+            {activeTab === 'estimator' ? 'Estimator Reporting' : 'PM Reporting'}
+          </h1>
           <p className="text-xs text-slate-300 max-w-2xl">
-            Contract-level win rates (<strong>Won ÷ All Quoted</strong>), deal sizes, quote processing
-            funnel, markup health, bidding platform conversion, and top general contractors.
+            {activeTab === 'estimator'
+              ? 'Contract-level win rates (Won ÷ All Quoted), deal sizes, quote processing funnel, markup health, bidding platform conversion, and top general contractors.'
+              : 'Project manager workload, gross margins (PO + CC spend), change orders, billing/unbilled backlog, retainage held, schedule adherence, and at-risk jobs.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            disabled={!data}
-            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
-          </button>
-          <button
-            type="button"
-            onClick={loadAnalytics}
-            disabled={isLoading}
-            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 cursor-pointer"
-            title="Refresh"
-          >
-            <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
+          {activeTab === 'estimator' && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={!data}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={loadAnalytics}
+                disabled={isLoading}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 cursor-pointer"
+                title="Refresh"
+              >
+                <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </>
+          )}
         </div>
       </div>
 
+      {/* Tab Switcher */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-1.5 shadow-sm inline-flex gap-1 text-xs">
+        <button
+          type="button"
+          onClick={() => setActiveTab('estimator')}
+          className={`px-4 py-2 rounded-xl font-bold transition cursor-pointer ${
+            activeTab === 'estimator'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          Estimator Reporting
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('pm')}
+          className={`px-4 py-2 rounded-xl font-bold transition cursor-pointer ${
+            activeTab === 'pm'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          PM Reporting
+        </button>
+      </div>
+
+      {activeTab === 'pm' ? (
+        <PmAnalyticsPanel />
+      ) : (
+        <>
       {/* Filters */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -704,6 +743,8 @@ export default function AdminAnalyticsPage() {
           </div>
         </>
       ) : null}
+        </>
+      )}
     </div>
   );
 }

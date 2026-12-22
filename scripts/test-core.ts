@@ -24,6 +24,7 @@ import { canAccessPath, UserProfile } from '../src/lib/auth/roles';
 import { getPmInitials } from '../src/lib/jobs/createJobFromBid';
 import { getSearchCapabilities } from '../src/lib/search/capabilities';
 import { computeEstimatorAnalytics } from '../src/lib/analytics/estimatorMetrics';
+import { computePmAnalytics } from '../src/lib/analytics/pmMetrics';
 
 let passed = 0;
 function check(name: string, fn: () => void) {
@@ -429,6 +430,60 @@ check('Estimator analytics counts wins/losses per contract and computes Won / Al
   const direct = res.platforms.find((p) => p.platform === 'Direct Email / Unspecified');
   assert.ok(direct);
   assert.equal(direct.leads, 1);
+});
+
+check('PM analytics excludes unassigned jobs and rolls up margin (PO+CC), COs, billing, and flags', () => {
+  const res = computePmAnalytics({
+    now: new Date('2026-12-22T12:00:00Z'),
+    range: 'all_time',
+    activePms: ['Steven'],
+    jobs: [
+      { id: 'j1', job_number: '26-1001ST', project_name: 'Job One', project_manager: 'Steven', status: 'ordered', quote_amount: 10000, pm_assigned_at: '2026-12-01T00:00:00Z', created_at: '2026-12-01T00:00:00Z', is_historical_import: false, submittals: [{ status: 'pending' }] },
+      // Unassigned job -> MUST be excluded per user rule
+      { id: 'j2', job_number: '26-1002XX', project_name: 'Unassigned Job', project_manager: '', status: 'active', quote_amount: 50000, created_at: '2026-12-02T00:00:00Z', is_historical_import: false },
+    ],
+    purchaseOrders: [
+      { id: 'po1', job_id: 'j1', vendor: 'Bobrick', status: 'received', total_cost: 6000, has_damage_or_shortage: true, expected_delivery_date: '2026-12-10', date_received: '2026-12-09', created_at: '2026-12-03T00:00:00Z' },
+      // Cancelled PO -> ignored
+      { id: 'po2', job_id: 'j1', vendor: 'Bobrick', status: 'cancelled', total_cost: 9999, has_damage_or_shortage: false, created_at: '2026-12-04T00:00:00Z' },
+    ],
+    changeOrders: [
+      { id: 'co1', job_id: 'j1', type: 'addition', amount: 2500, status: 'approved', approved_at: '2026-12-05T00:00:00Z' },
+      { id: 'co2', job_id: 'j1', type: 'deduction', amount: 500, status: 'billed', approved_at: '2026-12-06T00:00:00Z' },
+      { id: 'co3', job_id: 'j1', type: 'addition', amount: 3000, status: 'pending', created_at: '2026-12-07T00:00:00Z' },
+    ],
+    payApplications: [
+      { id: 'pa1', job_id: 'j1', application_number: 1, status: 'submitted', current_payment_due: 4500, total_completed_and_stored: 5000, retainage_amount: 500, final_bill: false, submitted_at: '2026-12-10T00:00:00Z' },
+    ],
+    installTickets: [
+      { id: 't1', job_id: 'j1', status: 'confirmed', deposit_required: true, deposit_paid: false, requested_install_date: '2026-12-15', confirmed_install_date: '2026-12-14' },
+    ],
+    fieldSubmissions: [
+      { id: 'f1', job_id: 'j1', form_type: 'pm_cc_purchase', pm_action_required: false, status: 'new', data: { receiptTotal: 500 }, created_at: '2026-12-08T00:00:00Z' },
+      { id: 'f2', job_id: 'j1', form_type: 'field_report', pm_action_required: true, status: 'new', data: {}, created_at: '2026-12-12T00:00:00Z' },
+    ],
+  });
+
+  // Unassigned job excluded
+  assert.equal(res.kpis.activeJobs, 1);
+  // Revised contract = 10000 + 2500 - 500 = 12000 (pending CO ignored)
+  assert.equal(res.kpis.revisedContractAmount, 12000);
+  // Cost = 6000 PO + 500 CC = 6500 (cancelled PO ignored)
+  assert.equal(res.kpis.poSpend, 6000);
+  assert.equal(res.kpis.ccSpend, 500);
+  assert.equal(res.kpis.totalCost, 6500);
+  assert.equal(res.kpis.grossProfit, 5500);
+  assert.equal(res.kpis.grossMarginPercent, 45.8);
+  // Billing
+  assert.equal(res.kpis.billedAmount, 4500);
+  assert.equal(res.kpis.unbilledBacklog, 7000);
+  assert.equal(res.kpis.retainageHeld, 500);
+  // Flags: 1 pm_action_required + 1 damaged PO + 1 open submittal + 1 unpaid deposit = 4
+  assert.equal(res.kpis.openActionFlags, 4);
+  assert.equal(res.atRiskJobs.length, 1);
+  assert.equal(res.pms[0].avgDaysToFirstPo, 2);
+  assert.equal(res.pms[0].onTimeInstallPercent, 100);
+  assert.equal(res.topSuppliers[0].onTimeDeliveryRate, 100);
 });
 
 console.log(`\n🎉 ALL ${passed} CORE REGRESSION TESTS PASSED!`);
