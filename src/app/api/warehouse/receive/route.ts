@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { deriveJobWarehouseStatus } from '@/lib/warehouse/helpers';
-import { encodeWarehouseMeta, parseWarehouseMeta } from '@/lib/warehouse/poLifecycle';
+import { encodeWarehouseMeta, parseWarehouseMetaFromRow } from '@/lib/warehouse/poLifecycle';
 import { requireApiAuth } from '@/lib/auth/rbac';
 
 export async function POST(request: NextRequest) {
@@ -94,7 +94,7 @@ export async function POST(request: NextRequest) {
           ? 'received'
           : 'partial';
 
-      const { meta: prevWhMeta } = parseWarehouseMeta(po.notes);
+      const { meta: prevWhMeta } = parseWarehouseMetaFromRow(po);
       const nextWhMeta = {
         ...prevWhMeta,
         stage: prevWhMeta.stage === 'dispatched' || prevWhMeta.stage === 'returned'
@@ -122,6 +122,12 @@ export async function POST(request: NextRequest) {
           received_by: receivedBy || po.received_by || null,
           has_damage_or_shortage: hasDiscrepancy,
           notes: updatedNotes,
+          warehouse_metadata: nextWhMeta,
+          warehouse_stage: nextWhMeta.stage || null,
+          date_received:
+            nextWhMeta.dateReceived && /^\d{4}-\d{2}-\d{2}/.test(nextWhMeta.dateReceived)
+              ? nextWhMeta.dateReceived.slice(0, 10)
+              : null,
           items: updatedItems,
           updated_at: new Date().toISOString(),
         })

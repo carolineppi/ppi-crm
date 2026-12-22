@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { requireApiAuth } from '@/lib/auth/rbac';
-import { encodeWarehouseMeta, parseWarehouseMeta } from '@/lib/warehouse/poLifecycle';
+import { encodeWarehouseMeta, parseWarehouseMetaFromRow } from '@/lib/warehouse/poLifecycle';
 
 export async function POST(request: NextRequest) {
   const { errorResponse } = await requireApiAuth(['warehouse', 'pm', 'admin']);
@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
     const supabase = createServerSupabaseClient();
     const { data: po, error: poErr } = await supabase
       .from('job_purchase_orders')
-      .select('id, job_id, status, notes')
+      .select('id, job_id, status, notes, warehouse_metadata')
       .eq('id', poId)
       .single();
 
@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Purchase order not found' }, { status: 404 });
     }
 
-    const { meta: existingMeta } = parseWarehouseMeta(po.notes);
+    const { meta: existingMeta } = parseWarehouseMetaFromRow(po);
     const nextMeta = { ...existingMeta };
 
     if (action === 'dispatch') {
@@ -61,6 +61,16 @@ export async function POST(request: NextRequest) {
       .from('job_purchase_orders')
       .update({
         notes: updatedNotes,
+        warehouse_metadata: nextMeta,
+        warehouse_stage: nextMeta.stage || null,
+        dispatch_date:
+          nextMeta.dispatchDate && /^\d{4}-\d{2}-\d{2}/.test(nextMeta.dispatchDate)
+            ? nextMeta.dispatchDate.slice(0, 10)
+            : null,
+        return_date:
+          nextMeta.returnDate && /^\d{4}-\d{2}-\d{2}/.test(nextMeta.returnDate)
+            ? nextMeta.returnDate.slice(0, 10)
+            : null,
         updated_at: new Date().toISOString(),
       })
       .eq('id', poId)

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { encodeTicketMeta, parseTicketMeta, TicketType } from '@/lib/installers/ticketMeta';
+import { encodeTicketMeta, parseTicketMetaFromRow, TicketType } from '@/lib/installers/ticketMeta';
 
 export async function PATCH(
   request: NextRequest,
@@ -70,13 +70,11 @@ export async function PATCH(
     if (body.ticketMetaUpdates && typeof body.ticketMetaUpdates === 'object') {
       const { data: currentRow } = await supabase
         .from('install_tickets')
-        .select('site_access_notes')
+        .select('site_access_notes, metadata')
         .eq('id', id)
         .maybeSingle();
 
-      const { meta: existingMeta, plainNotes } = parseTicketMeta(
-        currentRow?.site_access_notes || null
-      );
+      const { meta: existingMeta, plainNotes } = parseTicketMetaFromRow(currentRow);
       const validTypes: TicketType[] = ['Install', 'Delivery', 'Field Measurement'];
       const nextType: TicketType = validTypes.includes(body.ticketMetaUpdates.ticketType)
         ? body.ticketMetaUpdates.ticketType
@@ -105,6 +103,11 @@ export async function PATCH(
           : {}),
       };
       updates.site_access_notes = encodeTicketMeta(mergedMeta, extraNotes || null);
+      updates.metadata = mergedMeta;
+      updates.ticket_type = mergedMeta.ticketType;
+      updates.deposit_required = Boolean(mergedMeta.depositRequired);
+      updates.deposit_paid = Boolean(mergedMeta.depositPaid);
+      updates.move_earlier = Boolean(mergedMeta.moveEarlierIfPossible);
     }
 
     if (body.status === 'confirmed') {

@@ -11,6 +11,7 @@ import {
   encodeSovMeta,
   getNextDayYmd,
   parseSovMeta,
+  parseSovMetaFromRow,
   SovStructuredMeta,
 } from '@/lib/accounting/sovMeta';
 import { requireApiAuth } from '@/lib/auth/rbac';
@@ -208,7 +209,7 @@ export async function POST(
 
     const now = new Date().toISOString();
     const initialStatus = body?.status || 'requested';
-    const prevMetaParsed = prevTemplateApp ? parseSovMeta(prevTemplateApp.notes).meta : {};
+    const prevMetaParsed = prevTemplateApp ? parseSovMetaFromRow(prevTemplateApp).meta : {};
 
     let custRecord: any = null;
     if (job.customer_id) {
@@ -263,6 +264,9 @@ export async function POST(
         requested_by: body?.requestedBy || job.project_manager || 'PM',
         assigned_accountant: resolvedAccountant,
         notes: encodedInitialNotes,
+        metadata: initialMeta,
+        final_bill: Boolean(initialMeta.finalBill),
+        billing_platform: initialMeta.billingPlatform || null,
         original_contract_sum: summary.originalContractSum,
         net_change_orders: summary.netChangeOrders,
         contract_sum_to_date: summary.contractSumToDate,
@@ -352,7 +356,7 @@ export async function PATCH(
     const now = new Date().toISOString();
     const nextStatus = body.status ?? existing.status;
 
-    const { meta: prevMeta, plainNotes: prevPlainNotes } = parseSovMeta(existing.notes);
+    const { meta: prevMeta, plainNotes: prevPlainNotes } = parseSovMetaFromRow(existing);
     const incomingMeta: SovStructuredMeta =
       body.sovMeta && typeof body.sovMeta === 'object' ? body.sovMeta : {};
     const mergedMeta: SovStructuredMeta = {
@@ -383,6 +387,9 @@ export async function PATCH(
           ? body.assignedAccountant || null
           : existing.assigned_accountant,
       notes: encodedNotes,
+      metadata: mergedMeta,
+      final_bill: Boolean(mergedMeta.finalBill),
+      billing_platform: mergedMeta.billingPlatform || null,
       original_contract_sum: summary.originalContractSum,
       net_change_orders: summary.netChangeOrders,
       contract_sum_to_date: summary.contractSumToDate,

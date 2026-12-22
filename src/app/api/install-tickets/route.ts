@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { encodeTicketMeta, parseTicketMeta, TicketType } from '@/lib/installers/ticketMeta';
+import { encodeTicketMeta, parseTicketMetaFromRow, TicketType } from '@/lib/installers/ticketMeta';
 
 export async function GET(request: NextRequest) {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
@@ -178,7 +178,7 @@ export async function GET(request: NextRequest) {
     const calendarTickets = allTickets
       .filter((t: any) => t.status !== 'cancelled')
       .map((t: any) => {
-        const { meta } = parseTicketMeta(t.site_access_notes);
+        const { meta } = parseTicketMetaFromRow(t);
         return {
           id: t.id,
           job_id: t.job_id,
@@ -340,21 +340,30 @@ export async function POST(request: NextRequest) {
         ? siteOpenDays
         : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 
+    const ticketMetaPayload = hasStructuredTicket
+      ? {
+          ticketType: resolvedType,
+          moveEarlierIfPossible: Boolean(moveEarlierIfPossible),
+          clearanceTestingRequired: Boolean(clearanceTestingRequired),
+          phasedJob: Boolean(phasedJob),
+          depositRequired: Boolean(depositRequired),
+          depositPaid: Boolean(depositPaid),
+          schedulingContact: schedulingContact ? String(schedulingContact).trim() : null,
+          customerEmail: customerEmail ? String(customerEmail).trim() : null,
+          generalInstructions: generalInstructions ? String(generalInstructions).trim() : null,
+          workOrderDocs: Array.isArray(workOrderDocs) ? workOrderDocs : [],
+          drawingDocs: Array.isArray(drawingDocs) ? drawingDocs : [],
+        }
+      : {
+          ticketType: resolvedType,
+          moveEarlierIfPossible: Boolean(moveEarlierIfPossible),
+          depositRequired: Boolean(depositRequired),
+          depositPaid: Boolean(depositPaid),
+        };
+
     const encodedNotes = hasStructuredTicket
       ? encodeTicketMeta(
-          {
-            ticketType: resolvedType,
-            moveEarlierIfPossible: Boolean(moveEarlierIfPossible),
-            clearanceTestingRequired: Boolean(clearanceTestingRequired),
-            phasedJob: Boolean(phasedJob),
-            depositRequired: Boolean(depositRequired),
-            depositPaid: Boolean(depositPaid),
-            schedulingContact: schedulingContact ? String(schedulingContact).trim() : null,
-            customerEmail: customerEmail ? String(customerEmail).trim() : null,
-            generalInstructions: generalInstructions ? String(generalInstructions).trim() : null,
-            workOrderDocs: Array.isArray(workOrderDocs) ? workOrderDocs : [],
-            drawingDocs: Array.isArray(drawingDocs) ? drawingDocs : [],
-          },
+          ticketMetaPayload,
           siteAccessNotes ? String(siteAccessNotes).trim() : null
         )
       : siteAccessNotes
@@ -374,6 +383,11 @@ export async function POST(request: NextRequest) {
         is_priority: Boolean(isPriority || isDayFull),
         priority_reason: priorityReason ? String(priorityReason).trim() : null,
         site_access_notes: encodedNotes,
+        metadata: ticketMetaPayload,
+        ticket_type: resolvedType,
+        deposit_required: Boolean(depositRequired),
+        deposit_paid: Boolean(depositPaid),
+        move_earlier: Boolean(moveEarlierIfPossible),
         estimated_duration_days: Number(estimatedDurationDays) || 1,
         crew_size_needed: crewSizeNeeded ? Number(crewSizeNeeded) : null,
         submitted_by: submittedBy || null,
