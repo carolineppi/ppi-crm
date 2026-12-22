@@ -23,6 +23,7 @@ import {
 import { canAccessPath, UserProfile } from '../src/lib/auth/roles';
 import { getPmInitials } from '../src/lib/jobs/createJobFromBid';
 import { getSearchCapabilities } from '../src/lib/search/capabilities';
+import { computeEstimatorAnalytics } from '../src/lib/analytics/estimatorMetrics';
 
 let passed = 0;
 function check(name: string, fn: () => void) {
@@ -370,6 +371,64 @@ check('Search capabilities strictly scope bids, jobs, bills, and POs by role', (
   assert.equal(admin.customers, true);
   assert.equal(admin.isBidScopedToSelf, false);
   assert.equal(admin.isJobScopedToSelf, false);
+});
+
+check('Estimator analytics counts wins/losses per contract and computes Won / All Quoted', () => {
+  const res = computeEstimatorAnalytics({
+    now: new Date('2026-12-22T12:00:00Z'),
+    range: 'all_time',
+    activeEstimators: ['Alice', 'Bob'],
+    contracts: [
+      { id: 'c1', status: 'active', assigned_estimator_name: 'Alice', quote_amount: 10000, created_at: '2026-12-01T10:00:00Z' },
+      { id: 'c2', status: 'active', assigned_estimator_name: 'Alice', quote_amount: 20000, created_at: '2026-12-02T10:00:00Z' },
+      { id: 'c3', status: 'active', assigned_estimator_name: 'Alice', quote_amount: 5000, created_at: '2026-12-03T10:00:00Z' },
+      { id: 'c4', status: 'active', assigned_estimator_name: 'Bob', quote_amount: 15000, created_at: '2026-12-04T10:00:00Z' },
+    ],
+    bidRequests: [
+      // c1: won by 1 GC, lost by another -> counts as 1 WON contract (NOT 1 win + 1 loss)
+      { id: 'b1', contract_id: 'c1', client_company: 'GC One', estimator_status: 'won', email_received_at: '2026-12-01T10:00:00Z', raw_payload: { platform: 'BuildingConnected' } },
+      { id: 'b2', contract_id: 'c1', client_company: 'GC Two', estimator_status: 'lost', email_received_at: '2026-12-01T10:00:00Z', raw_payload: { platform: 'BuildingConnected' } },
+      // c2: lost by ALL GCs -> counts as 1 LOST in All Quoted
+      { id: 'b3', contract_id: 'c2', client_company: 'GC One', estimator_status: 'lost', email_received_at: '2026-12-02T10:00:00Z', raw_payload: { platform: 'PlanHub' } },
+      { id: 'b4', contract_id: 'c2', client_company: 'GC Three', estimator_status: 'lost', email_received_at: '2026-12-02T10:00:00Z', raw_payload: { platform: 'PlanHub' } },
+      // c3: no bid -> counts in All Quoted per user rule
+      { id: 'b5', contract_id: 'c3', client_company: 'GC Two', estimator_status: 'no_bid', email_received_at: '2026-12-03T10:00:00Z', raw_payload: {} },
+      // c4: still submitted -> counts in All Quoted
+      { id: 'b6', contract_id: 'c4', client_company: 'GC Four', estimator_status: 'submitted', email_received_at: '2026-12-04T10:00:00Z', raw_payload: { platform: 'BuildingConnected' } },
+    ],
+    jobs: [
+      { id: 'j1', contract_id: 'c1', bid_request_id: 'b1', estimator_name: 'Alice', quote_amount: 10000, status: 'active', won_confirmed_at: '2026-12-11T10:00:00Z', is_historical_import: false },
+    ],
+    quoteCarts: [],
+  });
+
+  // Overall: 1 won / 4 all quoted = 25%
+  assert.equal(res.kpis.wonCount, 1);
+  assert.equal(res.kpis.lostCount, 1);
+  assert.equal(res.kpis.noBidCount, 1);
+  assert.equal(res.kpis.allQuotedCount, 4);
+  assert.equal(res.kpis.overallWinRate, 25);
+  assert.equal(res.kpis.wonAmount, 10000);
+  assert.equal(res.kpis.avgDealSize, 10000);
+  assert.equal(res.kpis.avgDaysToWin, 10);
+  // Dollar win rate: 10000 / (10000 + 20000 + 5000 + 15000) = 20%
+  assert.equal(res.kpis.dollarWeightedWinRate, 20);
+  // Alice: 1 won / 3 all quoted = 33.3%
+  const alice = res.estimators.find((e) => e.estimator === 'Alice');
+  assert.ok(alice);
+  assert.equal(alice.wonCount, 1);
+  assert.equal(alice.allQuotedCount, 3);
+  assert.equal(alice.winRate, 33.3);
+  // Platforms: BuildingConnected = 2 contracts (1 won), PlanHub = 1 contract (0 won), Direct = 1 contract
+  const bc = res.platforms.find((p) => p.platform === 'BuildingConnected');
+  assert.ok(bc);
+  assert.equal(bc.leads, 2);
+  assert.equal(bc.gcInvites, 3);
+  assert.equal(bc.wonCount, 1);
+  assert.equal(bc.winRate, 50);
+  const direct = res.platforms.find((p) => p.platform === 'Direct Email / Unspecified');
+  assert.ok(direct);
+  assert.equal(direct.leads, 1);
 });
 
 console.log(`\n🎉 ALL ${passed} CORE REGRESSION TESTS PASSED!`);
