@@ -171,3 +171,24 @@ export function parseTicketMeta(rawNotes: string | null | undefined): {
   }
   return { meta: null, plainNotes: raw };
 }
+
+/**
+ * Reads structured ticket metadata preferring the typed `metadata` JSONB column
+ * when populated, and falling back to the legacy `[[PPI_TICKET_META]]` block.
+ */
+export function parseTicketMetaFromRow(row: {
+  metadata?: Record<string, any> | null;
+  site_access_notes?: string | null;
+} | null | undefined): {
+  meta: TicketStructuredMeta | null;
+  plainNotes: string;
+} {
+  const fromNotes = parseTicketMeta(row?.site_access_notes);
+  if (row?.metadata && typeof row.metadata === 'object' && Object.keys(row.metadata).length > 0) {
+    return {
+      meta: { ...(fromNotes.meta || {}), ...(row.metadata as TicketStructuredMeta) },
+      plainNotes: fromNotes.plainNotes,
+    };
+  }
+  return fromNotes;
+}

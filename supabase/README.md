@@ -10,6 +10,7 @@ Run these in order inside **Supabase Dashboard → SQL Editor** (or via Supabase
 4. `20261202_create_contracts.sql` — Canonical `contracts` table & numbering function
 5. `20261221_create_team_chat.sql` — Team Chat tables, RLS policies, Realtime publication & default channels
 6. `20261221_create_public_field_forms.sql` — Public & PM field form submissions table (`field_report`, `delivery_report`, `field_measurement`, `cc_purchase`, `pm_cc_purchase`)
+7. `20261222_promote_metadata_to_jsonb.sql` — Promotes legacy `[[PPI_*_META]]` blocks into indexed `metadata` / `warehouse_metadata` JSONB columns and key typed columns on `job_pay_applications`, `install_tickets`, and `job_purchase_orders` (safe automatic backfill, keeps original notes intact)
 
 ## Pre-Migration Core Tables
 

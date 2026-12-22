@@ -73,6 +73,27 @@ export function parseSovMeta(rawNotes: string | null | undefined): {
   return { meta: {}, plainNotes: raw.trim() };
 }
 
+/**
+ * Reads structured SOV metadata preferring the typed `metadata` JSONB column
+ * when populated, and falling back to the legacy `[[PPI_SOV_META]]` block in `notes`.
+ */
+export function parseSovMetaFromRow(row: {
+  metadata?: Record<string, any> | null;
+  notes?: string | null;
+} | null | undefined): {
+  meta: SovStructuredMeta;
+  plainNotes: string;
+} {
+  const fromNotes = parseSovMeta(row?.notes);
+  if (row?.metadata && typeof row.metadata === 'object' && Object.keys(row.metadata).length > 0) {
+    return {
+      meta: { ...fromNotes.meta, ...(row.metadata as SovStructuredMeta) },
+      plainNotes: fromNotes.plainNotes,
+    };
+  }
+  return fromNotes;
+}
+
 export function encodeSovMeta(
   meta: SovStructuredMeta,
   plainNotes?: string | null

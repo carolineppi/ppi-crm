@@ -45,6 +45,31 @@ export function parseWarehouseMeta(rawNotes: string | null | undefined): {
   return { meta: {}, plainNotes: raw.trim() };
 }
 
+/**
+ * Reads warehouse PO lifecycle metadata preferring `warehouse_metadata` JSONB
+ * when populated, and falling back to the legacy `[[PPI_WH_META]]` block in `notes`.
+ */
+export function parseWarehouseMetaFromRow(row: {
+  warehouse_metadata?: Record<string, any> | null;
+  notes?: string | null;
+} | null | undefined): {
+  meta: WarehousePoMeta;
+  plainNotes: string;
+} {
+  const fromNotes = parseWarehouseMeta(row?.notes);
+  if (
+    row?.warehouse_metadata &&
+    typeof row.warehouse_metadata === 'object' &&
+    Object.keys(row.warehouse_metadata).length > 0
+  ) {
+    return {
+      meta: { ...fromNotes.meta, ...(row.warehouse_metadata as WarehousePoMeta) },
+      plainNotes: fromNotes.plainNotes,
+    };
+  }
+  return fromNotes;
+}
+
 export function encodeWarehouseMeta(
   meta: WarehousePoMeta,
   existingRawNotes: string | null | undefined
