@@ -30,6 +30,7 @@ import {
   FolderOpen,
   Upload,
   ExternalLink,
+  CreditCard,
 } from 'lucide-react';
 import InstallCalendarMicroView, {
   CalendarDaySummary,
@@ -56,6 +57,7 @@ export default function JobViewerPage() {
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
   const [changeOrders, setChangeOrders] = useState<any[]>([]);
   const [payApplications, setPayApplications] = useState<any[]>([]);
+  const [ccPurchasesCount, setCcPurchasesCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState(true);
 
   const [materialEta, setMaterialEta] = useState('');
@@ -205,6 +207,12 @@ export default function JobViewerPage() {
         setPurchaseOrders(data.purchaseOrders || []);
         setChangeOrders(data.changeOrders || []);
         setPayApplications(data.payApplications || []);
+        fetch(`/api/field-forms?type=pm_cc_purchase&jobId=${jobId}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (Array.isArray(d?.submissions)) setCcPurchasesCount(d.submissions.length);
+          })
+          .catch(() => {});
         setMaterialEta(data.job.material_eta || '');
         setSiteAvailableRange(data.job.site_available_range || '');
         setRequestedInstallDate(data.job.requested_install_date || '');
@@ -908,6 +916,13 @@ export default function JobViewerPage() {
           >
             <FileDiff className="w-4 h-4" />
             <span>Change Orders ({changeOrders.length})</span>
+          </Link>
+          <Link
+            href={`/pm/cc-purchases?jobId=${job.id}`}
+            className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5"
+          >
+            <CreditCard className="w-4 h-4" />
+            <span>CC Purchases ({ccPurchasesCount})</span>
           </Link>
           <button
             type="button"

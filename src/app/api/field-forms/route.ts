@@ -18,6 +18,7 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const formType = searchParams.get('type') || 'all';
     const status = searchParams.get('status') || 'all';
+    const jobId = searchParams.get('jobId') || '';
 
     let query = supabase
       .from('field_form_submissions')
@@ -32,6 +33,7 @@ export async function GET(request: NextRequest) {
 
     if (formType !== 'all') query = query.eq('form_type', formType);
     if (status !== 'all') query = query.eq('status', status);
+    if (jobId) query = query.eq('job_id', jobId);
 
     const { data, error } = await query;
     if (error) {

@@ -1,13 +1,15 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
   CreditCard,
   Loader2,
   CheckCircle2,
   AlertTriangle,
+  Briefcase,
 } from 'lucide-react';
 import {
   FormAttachment,
@@ -16,7 +18,10 @@ import {
 } from '@/lib/forms/fieldForms';
 import { PhotoUploadField } from '@/components/forms/PublicFormShell';
 
-export default function PmCcPurchasePage() {
+function PmCcPurchaseFormInner() {
+  const searchParams = useSearchParams();
+  const urlJobId = (searchParams.get('jobId') || '').trim();
+
   const [purchaser, setPurchaser] = useState('');
   const [employees, setEmployees] = useState<Array<{ id: string; fullName: string }>>([]);
   const [jobs, setJobs] = useState<
@@ -27,11 +32,13 @@ export default function PmCcPurchasePage() {
   const [merchant, setMerchant] = useState('');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [receiptTotal, setReceiptTotal] = useState('');
-  const [category, setCategory] = useState<string>('Job Expense');
+  // When opened from a job page (?jobId=...), auto-select Job Expense & pre-fill that job.
+  // When opened from the top bar, leave Category & Job blank so non-job purchases are effortless.
+  const [category, setCategory] = useState<string>(urlJobId ? 'Job Expense' : '');
   const [jobExpenseSubcategory, setJobExpenseSubcategory] = useState<string>(
     JOB_EXPENSE_SUBCATEGORIES[0]
   );
-  const [jobId, setJobId] = useState('');
+  const [jobId, setJobId] = useState(urlJobId);
   const [receiptFiles, setReceiptFiles] = useState<FormAttachment[]>([]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -39,6 +46,13 @@ export default function PmCcPurchasePage() {
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
 
   const isJobExpense = category === 'Job Expense';
+
+  useEffect(() => {
+    if (urlJobId) {
+      setJobId(urlJobId);
+      setCategory('Job Expense');
+    }
+  }, [urlJobId]);
 
   useEffect(() => {
     Promise.all([
@@ -59,26 +73,27 @@ export default function PmCcPurchasePage() {
           );
         }
         if (Array.isArray(jobsData?.jobs)) {
-          setJobs(
-            jobsData.jobs.map((j: any) => ({
-              id: j.id,
-              job_number: j.job_number || null,
-              project_name: j.project_name || 'Untitled Job',
-            }))
-          );
+          const list = jobsData.jobs.map((j: any) => ({
+            id: j.id,
+            job_number: j.job_number || null,
+            project_name: j.project_name || 'Untitled Job',
+          }));
+          setJobs(list);
         }
       })
       .catch(() => {})
       .finally(() => setIsLoadingOptions(false));
   }, []);
 
+  const linkedJobObj = jobs.find((j) => j.id === jobId) || null;
+
   const resetForm = () => {
     setMerchant('');
     setDate(new Date().toISOString().slice(0, 10));
     setReceiptTotal('');
-    setCategory('Job Expense');
+    setCategory(urlJobId ? 'Job Expense' : '');
     setJobExpenseSubcategory(JOB_EXPENSE_SUBCATEGORIES[0]);
-    setJobId('');
+    setJobId(urlJobId);
     setReceiptFiles([]);
     setErrorMsg(null);
     setSubmittedRef(null);
@@ -88,6 +103,10 @@ export default function PmCcPurchasePage() {
     e.preventDefault();
     setErrorMsg(null);
 
+    if (!category) {
+      setErrorMsg('Please select a Category.');
+      return;
+    }
     const totalNum = Number(receiptTotal);
     if (!Number.isFinite(totalNum) || totalNum <= 0) {
       setErrorMsg('Please enter a valid Receipt Total greater than $0.');
@@ -134,12 +153,21 @@ export default function PmCcPurchasePage() {
   return (
     <div className="max-w-2xl mx-auto space-y-5">
       <div className="flex items-center justify-between">
-        <Link
-          href="/pm"
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" /> Back to PM Portal
-        </Link>
+        {urlJobId ? (
+          <Link
+            href={`/jobs/${urlJobId}`}
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to Job
+          </Link>
+        ) : (
+          <Link
+            href="/pm"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to PM Portal
+          </Link>
+        )}
         <Link
           href="/install/submissions"
           className="text-xs font-bold text-blue-700 hover:underline"
@@ -155,10 +183,31 @@ export default function PmCcPurchasePage() {
         <div>
           <h1 className="text-xl font-black tracking-tight">Credit Card Purchase</h1>
           <p className="text-xs text-slate-300">
-            Submit PM &amp; office staff credit card receipts linked to job expenses when applicable.
+            {urlJobId && linkedJobObj
+              ? `Attached to ${linkedJobObj.job_number ? `[${linkedJobObj.job_number}] ` : ''}${linkedJobObj.project_name}`
+              : 'Submit job purchases or non-job expenses (office supplies, snacks, outreach, etc.).'}
           </p>
         </div>
       </div>
+
+      {urlJobId && linkedJobObj && (
+        <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-teal-950 text-xs font-bold flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5">
+            <Briefcase className="w-4 h-4 text-teal-700" />
+            <span>
+              Auto-linked to Job:{' '}
+              {linkedJobObj.job_number ? `[${linkedJobObj.job_number}] ` : ''}
+              {linkedJobObj.project_name}
+            </span>
+          </span>
+          <Link
+            href={`/jobs/${urlJobId}`}
+            className="text-teal-700 hover:underline text-[11px]"
+          >
+            View Job
+          </Link>
+        </div>
+      )}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
         {submittedRef ? (
@@ -180,6 +229,14 @@ export default function PmCcPurchasePage() {
               >
                 Submit Another
               </button>
+              {urlJobId && (
+                <Link
+                  href={`/jobs/${urlJobId}`}
+                  className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold hover:bg-teal-800"
+                >
+                  Back to Job
+                </Link>
+              )}
               <Link
                 href="/install/submissions"
                 className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50"
@@ -229,7 +286,7 @@ export default function PmCcPurchasePage() {
                   required
                   value={merchant}
                   onChange={(e) => setMerchant(e.target.value)}
-                  placeholder="e.g. Home Depot, Amazon, Delta"
+                  placeholder="e.g. Home Depot, Costco, Amazon"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                 />
               </div>
@@ -276,6 +333,7 @@ export default function PmCcPurchasePage() {
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
               >
+                <option value="">Select category...</option>
                 {PM_CC_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
@@ -328,6 +386,29 @@ export default function PmCcPurchasePage() {
               </div>
             )}
 
+            {!isJobExpense && (
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-800">
+                  Link to Job (Optional)
+                </label>
+                <select
+                  value={jobId}
+                  onChange={(e) => setJobId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  <option value="">
+                    {isLoadingOptions ? 'Loading jobs...' : 'None (non-job expense)'}
+                  </option>
+                  {jobs.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.job_number ? `[${j.job_number}] ` : ''}
+                      {j.project_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <PhotoUploadField
               label="Receipt"
               formType="pm_cc_purchase"
@@ -349,5 +430,19 @@ export default function PmCcPurchasePage() {
         )}
       </div>
     </div>
+  );
+}
+
+export default function PmCcPurchasePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-2xl mx-auto p-10 text-center text-xs text-slate-500">
+          Loading credit card purchase form...
+        </div>
+      }
+    >
+      <PmCcPurchaseFormInner />
+    </Suspense>
   );
 }
