@@ -63,10 +63,10 @@ type SortKey = keyof Pick<
   | 'activeJobs'
   | 'completedJobs'
   | 'revisedContractAmount'
+  | 'expectedCost'
   | 'totalCost'
-  | 'expectedProfit'
+  | 'costVariance'
   | 'grossProfit'
-  | 'profitVariance'
   | 'grossMarginPercent'
   | 'netChangeOrders'
   | 'billedAmount'
@@ -159,12 +159,13 @@ export default function PmAnalyticsPanel() {
         'PO Cost $',
         'CC Cost $',
         'Total Cost $ (PO+CC)',
-        'Expected Profit $',
-        'Expected Margin %',
+        'Expected Cost $',
+        'Matched Actual Cost $',
+        'Cost Variance $ (Act-Exp)',
+        'Cost Variance %',
+        'Est. Cost Coverage Jobs',
         'Actual Profit $',
         'Actual Margin %',
-        'Profit Variance $ (Act-Exp)',
-        'Est. Cost Coverage Jobs',
         'Net COs (Period)',
         'Pending COs',
         'Billed (Period)',
@@ -188,12 +189,13 @@ export default function PmAnalyticsPanel() {
           r.poSpend,
           r.ccSpend,
           r.totalCost,
-          r.expectedProfit ?? '',
-          r.expectedMarginPercent ?? '',
+          r.expectedCost ?? '',
+          r.expectedMatchedActualCost ?? '',
+          r.costVariance ?? '',
+          r.costVariancePercent ?? '',
+          r.expectedCoverageJobs,
           r.grossProfit,
           r.grossMarginPercent ?? '',
-          r.profitVariance ?? '',
-          r.expectedCoverageJobs,
           r.netChangeOrders,
           r.pendingCoCount,
           r.billedAmount,
@@ -258,9 +260,9 @@ export default function PmAnalyticsPanel() {
         'Status',
         'Revised Contract $',
         'Actual Cost $ (PO+CC)',
-        'Expected Profit $',
+        'Expected Cost $',
+        'Cost Variance $ (Act-Exp)',
         'Actual Profit $',
-        'Profit Variance $',
         'Margin %',
         'Risk Reasons',
       ]
@@ -276,9 +278,9 @@ export default function PmAnalyticsPanel() {
           j.status,
           j.revisedContractAmount,
           j.totalCost,
-          j.expectedProfit ?? '',
+          j.expectedCost ?? '',
+          j.costVariance ?? '',
           j.actualProfit,
-          j.profitVariance ?? '',
           j.grossMarginPercent ?? '',
           j.reasons.join('; '),
         ]
@@ -509,23 +511,23 @@ export default function PmAnalyticsPanel() {
 
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
               <div className="text-[10px] font-bold uppercase text-slate-600 flex items-center gap-1">
-                <TrendingUp className="w-3.5 h-3.5" /> Expected vs Actual
+                <TrendingUp className="w-3.5 h-3.5" /> Cost vs Estimate
               </div>
               <div
                 className={`text-2xl font-black mt-1 ${
-                  data.kpis.profitVariance === null
+                  data.kpis.costVariance === null
                     ? 'text-slate-400'
-                    : data.kpis.profitVariance < 0
+                    : data.kpis.costVariance > 0
                     ? 'text-rose-700'
                     : 'text-emerald-700'
                 }`}
               >
-                {fmtSignedCurrency(data.kpis.profitVariance)}
+                {fmtSignedCurrency(data.kpis.costVariance)}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
-                Exp: <strong>{fmtCurrency(data.kpis.expectedProfit)}</strong> (
-                {fmtPct(data.kpis.expectedMarginPercent)}) •{' '}
-                {data.kpis.expectedCoverageJobs} jobs
+                Est: <strong>{fmtCurrency(data.kpis.expectedCost)}</strong> vs Act:{' '}
+                <strong>{fmtCurrency(data.kpis.expectedMatchedActualCost)}</strong> (
+                {data.kpis.expectedCoverageJobs} jobs)
               </div>
             </div>
 
@@ -652,7 +654,7 @@ export default function PmAnalyticsPanel() {
             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-black text-slate-900">PM Performance Leaderboard</h2>
               <span className="text-[11px] text-slate-500">
-                COs adjust Contract $ only • Actual Profit = Contract $ − (PO + CC) • Variance = Actual − Expected (jobs w/ est. cost)
+                COs adjust Contract $ only • Actual Profit = Contract $ − (PO + CC) • Cost Var. = Actual − Expected (jobs w/ est. cost)
               </span>
             </div>
             <div className="overflow-x-auto">
@@ -665,10 +667,10 @@ export default function PmAnalyticsPanel() {
                         ['activeJobs', 'Active', 'text-right'],
                         ['completedJobs', 'Done', 'text-right'],
                         ['revisedContractAmount', 'Contract $', 'text-right'],
+                        ['expectedCost', 'Est. Cost', 'text-right'],
                         ['totalCost', 'PO + CC $', 'text-right'],
-                        ['expectedProfit', 'Exp. Profit', 'text-right'],
+                        ['costVariance', 'Cost Var.', 'text-right'],
                         ['grossProfit', 'Act. Profit', 'text-right'],
-                        ['profitVariance', 'Variance', 'text-right'],
                         ['grossMarginPercent', 'Margin %', 'text-right'],
                         ['netChangeOrders', 'Net CO $', 'text-right'],
                         ['billedAmount', 'Billed $', 'text-right'],
@@ -713,20 +715,36 @@ export default function PmAnalyticsPanel() {
                           {fmtCurrency(r.revisedContractAmount)}
                         </td>
                         <td
+                          className="px-2.5 py-2.5 text-right text-slate-600 whitespace-nowrap"
+                          title={
+                            r.expectedCoverageJobs > 0
+                              ? `${r.expectedCoverageJobs}/${r.evaluatedJobs} jobs with estimator cost (matched actual: ${fmtCurrency(r.expectedMatchedActualCost)})`
+                              : 'No estimator cost data for these jobs'
+                          }
+                        >
+                          {fmtCurrency(r.expectedCost)}
+                        </td>
+                        <td
                           className="px-2.5 py-2.5 text-right text-slate-700 whitespace-nowrap"
                           title={`PO: ${fmtCurrency(r.poSpend)} • CC: ${fmtCurrency(r.ccSpend)}`}
                         >
                           {fmtCurrency(r.totalCost)}
                         </td>
                         <td
-                          className="px-2.5 py-2.5 text-right text-slate-600 whitespace-nowrap"
+                          className={`px-2.5 py-2.5 text-right font-black whitespace-nowrap ${
+                            r.costVariance === null
+                              ? 'text-slate-400'
+                              : r.costVariance > 0
+                              ? 'text-rose-700'
+                              : 'text-emerald-700'
+                          }`}
                           title={
-                            r.expectedCoverageJobs > 0
-                              ? `${r.expectedCoverageJobs}/${r.evaluatedJobs} jobs with estimator cost (${fmtPct(r.expectedMarginPercent)} exp. margin)`
-                              : 'No estimator cost data for these jobs'
+                            r.costVariancePercent !== null
+                              ? `Actual − Expected (${r.costVariancePercent > 0 ? '+' : ''}${r.costVariancePercent.toFixed(1)}% vs est.; negative = under budget)`
+                              : 'No estimator cost baseline'
                           }
                         >
-                          {fmtCurrency(r.expectedProfit)}
+                          {fmtSignedCurrency(r.costVariance)}
                         </td>
                         <td
                           className={`px-2.5 py-2.5 text-right font-semibold whitespace-nowrap ${
@@ -734,17 +752,6 @@ export default function PmAnalyticsPanel() {
                           }`}
                         >
                           {fmtCurrency(r.grossProfit)}
-                        </td>
-                        <td
-                          className={`px-2.5 py-2.5 text-right font-black whitespace-nowrap ${
-                            r.profitVariance === null
-                              ? 'text-slate-400'
-                              : r.profitVariance < 0
-                              ? 'text-rose-700'
-                              : 'text-emerald-700'
-                          }`}
-                        >
-                          {fmtSignedCurrency(r.profitVariance)}
                         </td>
                         <td
                           className={`px-2.5 py-2.5 text-right font-black ${
@@ -830,16 +837,16 @@ export default function PmAnalyticsPanel() {
                           >
                             {fmtPct(j.grossMarginPercent)}
                           </strong>
-                          {j.profitVariance !== null && (
+                          {j.costVariance !== null && (
                             <>
                               {' '}
-                              • Var:{' '}
+                              • Cost Var:{' '}
                               <strong
                                 className={
-                                  j.profitVariance < 0 ? 'text-rose-700' : 'text-emerald-700'
+                                  j.costVariance > 0 ? 'text-rose-700' : 'text-emerald-700'
                                 }
                               >
-                                {fmtSignedCurrency(j.profitVariance)}
+                                {fmtSignedCurrency(j.costVariance)}
                               </strong>
                             </>
                           )}

@@ -485,17 +485,17 @@ check('PM analytics excludes unassigned jobs and rolls up margin (PO+CC), COs, b
   assert.equal(res.pms[0].avgDaysToFirstPo, 2);
   assert.equal(res.pms[0].onTimeInstallPercent, 100);
   assert.equal(res.topSuppliers[0].onTimeDeliveryRate, 100);
-  // No quote cart or line_items unitCost -> expectedProfit/variance stay null (never fake 100%)
+  // No quote cart or line_items unitCost -> expectedCost/costVariance stay null (never fake $0 cost)
   assert.equal(res.kpis.expectedCoverageJobs, 0);
-  assert.equal(res.kpis.expectedProfit, null);
-  assert.equal(res.kpis.profitVariance, null);
+  assert.equal(res.kpis.expectedCost, null);
+  assert.equal(res.kpis.costVariance, null);
   assert.equal(res.reconciliation.totalJobsFetched, 2);
   assert.equal(res.reconciliation.unassignedExcludedCount, 1);
   assert.equal(res.reconciliation.matchedPosCount, 1);
   assert.equal(res.reconciliation.cancelledPosCount, 1);
 });
 
-check('PM analytics computes Expected vs Actual Profit & Variance cleanly across active + completed jobs and COs', () => {
+check('PM analytics compares Expected vs Actual Job Cost cleanly across active + completed jobs and COs', () => {
   const res = computePmAnalytics({
     now: new Date('2026-12-22T12:00:00Z'),
     range: 'all_time',
@@ -505,9 +505,7 @@ check('PM analytics computes Expected vs Actual Profit & Variance cleanly across
       // j1: active, linked quote cart (material 5500 + freight 500 = 6000 expected cost)
       // Base Quote 10000 + CO +1000 - CO 500 = 10500 revised contract
       // Actual POs: 6000 + 600 = 6600 (COs NOT added as separate cost!)
-      // Expected Profit = 10000 - 6000 = 4000 (40.0%)
-      // Actual Profit = 10500 - 6600 = 3900 (37.1%)
-      // Variance = 3900 - 4000 = -100
+      // Cost Variance = 6600 - 6000 = +600 (over budget -> flagged in at-risk!)
       {
         id: 'j1',
         contract_id: 'c1',
@@ -520,7 +518,7 @@ check('PM analytics computes Expected vs Actual Profit & Variance cleanly across
         is_historical_import: false,
       },
       // j2: completed historical job with line_items unitCost fallback (qty 2 * 1500 = 3000)
-      // Base Quote 5000, Actual PO 2500 -> Expected Profit = 2000, Actual Profit = 2500, Variance = +500
+      // Base Quote 5000, Actual PO 2500 -> Cost Variance = 2500 - 3000 = -500 (under budget)
       {
         id: 'j2',
         job_number: '23-0500ST',
@@ -586,17 +584,76 @@ check('PM analytics computes Expected vs Actual Profit & Variance cleanly across
   // Actual Profit = 23500 - 15100 = 8400
   assert.equal(res.kpis.grossProfit, 8400);
   assert.equal(res.kpis.grossMarginPercent, 35.7);
-  // Expected Profit baseline only covers j1 + j2 (2 jobs, NOT j3)
+  // Expected vs Actual Cost baseline only covers j1 + j2 (2 jobs, NOT j3)
   assert.equal(res.kpis.expectedCoverageJobs, 2);
-  assert.equal(res.kpis.expectedBaseContract, 15000);
   assert.equal(res.kpis.expectedCost, 9000);
-  assert.equal(res.kpis.expectedProfit, 6000);
-  assert.equal(res.kpis.expectedMarginPercent, 40);
-  // Matched Actual Profit on j1 + j2 = 3900 + 2500 = 6400 -> Variance = +400
-  assert.equal(res.kpis.expectedMatchedActualProfit, 6400);
-  assert.equal(res.kpis.profitVariance, 400);
-  assert.equal(res.pms[0].profitVariance, 400);
+  // Matched Actual Cost on j1 + j2 = 6600 + 2500 = 9100 -> Cost Variance = +100 (+1.1%)
+  assert.equal(res.kpis.expectedMatchedActualCost, 9100);
+  assert.equal(res.kpis.costVariance, 100);
+  assert.equal(res.kpis.costVariancePercent, 1.1);
+  assert.equal(res.pms[0].costVariance, 100);
+  // j1 is $600 over expected cost -> flagged at risk
+  assert.equal(res.atRiskJobs.length, 1);
+  assert.equal(res.atRiskJobs[0].jobId, 'j1');
+  assert.equal(res.atRiskJobs[0].costVariance, 600);
   assert.equal(res.reconciliation.matchedPosCount, 4);
+});
+
+check('Historical jobs use created_at (not upload updated_at) and fall back to imported CSV analytics without double-counting', () => {
+  const histJob = {
+    id: 'h1',
+    job_number: '23-0607MM',
+    project_name: 'MFSMC Cardiac Procedures',
+    project_manager: 'Mark',
+    status: 'completed',
+    quote_amount: 8215,
+    is_historical_import: true,
+    created_at: '2023-06-07T00:00:00Z',
+    updated_at: '2026-12-20T18:00:00Z', // import/upload timestamp must be ignored!
+    historical_contract_plus_cos: 8775,
+    historical_billed_amount: 8775,
+    historical_po_cost: 7442.45,
+    historical_cc_cost: 265,
+    historical_po_cc_total: 7707.45,
+    historical_net_co: 560,
+  };
+
+  // On this_month (Dec 2026), job dated 2023-06-07 must NOT count as completed/billed this month
+  const thisMonth = computePmAnalytics({
+    now: new Date('2026-12-23T12:00:00Z'),
+    range: 'this_month',
+    includeHistorical: true,
+    jobs: [histJob],
+    purchaseOrders: [],
+    changeOrders: [],
+    payApplications: [],
+    installTickets: [],
+    fieldSubmissions: [],
+  });
+  assert.equal(thisMonth.kpis.completedJobs, 0);
+  assert.equal(thisMonth.kpis.billedAmount, 0);
+  assert.equal(thisMonth.reconciliation.completedOutsideRange, 1);
+
+  // On all_time, imported CSV columns populate Contract, PO+CC, Profit, Net CO, and Billed without double-counting
+  const allTime = computePmAnalytics({
+    now: new Date('2026-12-23T12:00:00Z'),
+    range: 'all_time',
+    includeHistorical: true,
+    jobs: [histJob],
+    purchaseOrders: [],
+    changeOrders: [],
+    payApplications: [],
+    installTickets: [],
+    fieldSubmissions: [],
+  });
+  assert.equal(allTime.kpis.completedJobs, 1);
+  assert.equal(allTime.kpis.revisedContractAmount, 8775); // NOT 8215 + 560 + 560
+  assert.equal(allTime.kpis.poSpend, 7442.45);
+  assert.equal(allTime.kpis.ccSpend, 265);
+  assert.equal(allTime.kpis.totalCost, 7707.45);
+  assert.equal(allTime.kpis.grossProfit, 1067.55);
+  assert.equal(allTime.kpis.netChangeOrders, 560);
+  assert.equal(allTime.kpis.billedAmount, 8775);
 });
 
 async function runAsyncChecks() {

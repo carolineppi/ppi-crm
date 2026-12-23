@@ -18,12 +18,10 @@ export interface PmRowStats {
   grossProfit: number; // revisedContractAmount - totalCost
   grossMarginPercent: number | null;
   expectedCoverageJobs: number; // evaluated jobs with estimator cost baseline
-  expectedBaseContract: number; // sum of base quote on jobs with expectedCost
-  expectedCost: number; // sum of estimator expected cost on jobs with expectedCost
-  expectedProfit: number | null; // expectedBaseContract - expectedCost (null if no coverage)
-  expectedMarginPercent: number | null;
-  expectedMatchedActualProfit: number | null; // actual profit on the same subset with expectedCost
-  profitVariance: number | null; // actualProfit - expectedProfit on matched subset
+  expectedCost: number | null; // sum of estimator expected cost on jobs with expectedCost
+  expectedMatchedActualCost: number | null; // sum of actual PO+CC cost on the same covered jobs
+  costVariance: number | null; // actualCost - expectedCost on matched subset (> 0 over budget, < 0 under budget)
+  costVariancePercent: number | null; // (costVariance / expectedCost) * 100
   netChangeOrders: number;
   pendingCoCount: number;
   billedAmount: number; // submitted/paid in range
@@ -50,9 +48,9 @@ export interface AtRiskJobRow {
   revisedContractAmount: number;
   totalCost: number;
   grossMarginPercent: number | null;
-  expectedProfit: number | null;
+  expectedCost: number | null;
   actualProfit: number;
-  profitVariance: number | null;
+  costVariance: number | null;
   reasons: string[];
   riskScore: number;
 }
@@ -109,12 +107,10 @@ export interface PmAnalyticsResult {
     grossProfit: number; // revisedContractAmount - totalCost
     grossMarginPercent: number | null;
     expectedCoverageJobs: number;
-    expectedBaseContract: number;
-    expectedCost: number;
-    expectedProfit: number | null;
-    expectedMarginPercent: number | null;
-    expectedMatchedActualProfit: number | null;
-    profitVariance: number | null;
+    expectedCost: number | null;
+    expectedMatchedActualCost: number | null;
+    costVariance: number | null;
+    costVariancePercent: number | null;
     netChangeOrders: number;
     pendingCoCount: number;
     pendingCoAmount: number;
@@ -427,9 +423,8 @@ export function computePmAnalytics(params: {
       periodPoSpend: number;
       periodCcSpend: number;
       expectedCoverageJobs: number;
-      expectedBaseContract: number;
       expectedCost: number;
-      expectedMatchedActualProfit: number;
+      expectedMatchedActualCost: number;
       netChangeOrders: number;
       pendingCoCount: number;
       billedAmount: number;
@@ -454,9 +449,8 @@ export function computePmAnalytics(params: {
         periodPoSpend: 0,
         periodCcSpend: 0,
         expectedCoverageJobs: 0,
-        expectedBaseContract: 0,
         expectedCost: 0,
-        expectedMatchedActualProfit: 0,
+        expectedMatchedActualCost: 0,
         netChangeOrders: 0,
         pendingCoCount: 0,
         billedAmount: 0,
@@ -489,9 +483,8 @@ export function computePmAnalytics(params: {
   let totalPeriodPoSpend = 0;
   let totalPeriodCcSpend = 0;
   let totalExpectedCoverageJobs = 0;
-  let totalExpectedBaseContract = 0;
   let totalExpectedCost = 0;
-  let totalExpectedMatchedActualProfit = 0;
+  let totalExpectedMatchedActualCost = 0;
   let totalNetCos = 0;
   let totalPendingCoCount = 0;
   let totalPendingCoAmount = 0;
@@ -526,7 +519,13 @@ export function computePmAnalytics(params: {
 
     // Approved/billed change orders adjust CONTRACT REVENUE ONLY.
     // Per business rule: COs are NEVER added as separate costs (costs come strictly from POs + CC receipts).
+    const isHistorical = Boolean(job.is_historical_import);
+    // For historical jobs, ALWAYS anchor dates to listed created_at (never upload/import updated_at).
+    const historicalDateIso: string | null =
+      job.created_at || job.won_confirmed_at || job.updated_at || null;
+
     let jobNetCoAllTime = 0;
+    let jobApprovedCoCount = 0;
     let jobPendingCoCount = 0;
     let jobPendingCoAmount = 0;
     for (const co of jobCos) {
@@ -535,6 +534,7 @@ export function computePmAnalytics(params: {
       const coStatus = String(co.status || '').toLowerCase();
       if (coStatus === 'approved' || coStatus === 'billed') {
         jobNetCoAllTime += signed;
+        jobApprovedCoCount += 1;
         if (inDateRange(co.approved_at || co.created_at, start, end)) {
           pmStats.netChangeOrders += signed;
           totalNetCos += signed;
@@ -545,8 +545,31 @@ export function computePmAnalytics(params: {
       }
     }
 
+    const histNetCo = Number(job.historical_net_co) || 0;
+    const hasHistContractPlusCos =
+      job.historical_contract_plus_cos !== null &&
+      job.historical_contract_plus_cos !== undefined &&
+      Number(job.historical_contract_plus_cos) > 0;
+    const histContractPlusCos = hasHistContractPlusCos
+      ? round2(Number(job.historical_contract_plus_cos))
+      : 0;
+
+    if (jobApprovedCoCount === 0 && histNetCo !== 0) {
+      jobNetCoAllTime = histNetCo;
+      if (inDateRange(historicalDateIso, start, end)) {
+        pmStats.netChangeOrders += histNetCo;
+        totalNetCos += histNetCo;
+      }
+    }
+
     const baseQuote = round2(Number(job.quote_amount) || 0);
-    const revisedContract = round2(baseQuote + jobNetCoAllTime);
+    // Avoid double-counting Net CO when using imported "Contract Amount Plus COs"
+    const revisedContract =
+      jobApprovedCoCount > 0
+        ? round2(baseQuote + jobNetCoAllTime)
+        : hasHistContractPlusCos
+        ? histContractPlusCos
+        : round2(baseQuote + jobNetCoAllTime);
 
     // Live PO & CC costs for this job
     let jobPoCostAllTime = 0;
@@ -600,11 +623,13 @@ export function computePmAnalytics(params: {
 
     // Linked CC purchases (both public install-cc-purchases & PM cc_purchases)
     let jobPmActionCount = 0;
+    let jobCcRowCount = 0;
     for (const s of jobSubs) {
       if (s.pm_action_required && s.status !== 'resolved') {
         jobPmActionCount += 1;
       }
       if (s.form_type === 'cc_purchase' || s.form_type === 'pm_cc_purchase') {
+        jobCcRowCount += 1;
         const total = Number(s.data?.receiptTotal) || 0;
         jobCcCostAllTime += total;
         if (inDateRange(s.submission_date || s.created_at, start, end)) {
@@ -614,17 +639,44 @@ export function computePmAnalytics(params: {
       }
     }
 
+    // Fallback to imported historical CSV PO/CC totals ONLY when no live rows exist for that job
+    if (jobPos.length === 0) {
+      const hasHistPo = job.historical_po_cost !== null && job.historical_po_cost !== undefined;
+      const histPo = hasHistPo
+        ? Number(job.historical_po_cost) || 0
+        : jobCcRowCount === 0
+        ? Number(job.historical_po_cc_total) || 0
+        : 0;
+      if (histPo !== 0) {
+        jobPoCostAllTime = histPo;
+        if (inDateRange(historicalDateIso, start, end)) {
+          pmStats.periodPoSpend += histPo;
+          totalPeriodPoSpend += histPo;
+        }
+      }
+    }
+
+    if (jobCcRowCount === 0) {
+      const histCc = Number(job.historical_cc_cost) || 0;
+      if (histCc !== 0) {
+        jobCcCostAllTime = histCc;
+        if (inDateRange(historicalDateIso, start, end)) {
+          pmStats.periodCcSpend += histCc;
+          totalPeriodCcSpend += histCc;
+        }
+      }
+    }
+
     const jobTotalCost = round2(jobPoCostAllTime + jobCcCostAllTime);
     const jobActualProfit = round2(revisedContract - jobTotalCost);
     const jobGrossMargin =
       revisedContract > 0 ? round1((jobActualProfit / revisedContract) * 100) : null;
 
-    // Expected Cost / Profit / Variance (null if job has no quote cart or line_items unitCost)
+    // Expected Cost vs Actual Cost Variance (null if job has no quote cart or line_items unitCost)
+    // Positive costVariance = over budget (bad); negative costVariance = under budget (good).
     const jobExpectedCost = extractExpectedCostForJob(job, cartByContractId, cartByBidId);
-    const jobExpectedProfit =
-      jobExpectedCost !== null ? round2(baseQuote - jobExpectedCost) : null;
-    const jobProfitVariance =
-      jobExpectedProfit !== null ? round2(jobActualProfit - jobExpectedProfit) : null;
+    const jobCostVariance =
+      jobExpectedCost !== null ? round2(jobTotalCost - jobExpectedCost) : null;
 
     // Billing / Retainage / Unbilled backlog
     const sortedApps = [...jobApps].sort(
@@ -639,9 +691,12 @@ export function computePmAnalytics(params: {
       (max, a) => Math.max(max, Number(a.total_completed_and_stored) || 0),
       0
     );
+    const histBilled = Number(job.historical_billed_amount) || 0;
+    const effectiveCompletedStored =
+      billedApps.length > 0 ? maxCompletedStored : histBilled;
     const jobUnbilledBacklog = completed
       ? 0
-      : Math.max(0, round2(revisedContract - maxCompletedStored));
+      : Math.max(0, round2(revisedContract - effectiveCompletedStored));
 
     const hasPaidFinal = billedApps.some((a) => {
       const isFinal = Boolean(a.final_bill || a.metadata?.finalBill);
@@ -672,8 +727,27 @@ export function computePmAnalytics(params: {
       }
     }
 
+    // Fallback to imported historical "Previously Billed" when no live pay apps exist
+    if (billedApps.length === 0 && histBilled !== 0) {
+      if (inDateRange(historicalDateIso, start, end)) {
+        pmStats.billedAmount += histBilled;
+        totalBilled += histBilled;
+        if (completed) {
+          totalCollected += histBilled;
+        }
+      }
+      if (historicalDateIso) {
+        const mKey = String(historicalDateIso).slice(0, 7);
+        const mb = monthlyMap.get(mKey);
+        if (mb) mb.billedAmount = round2(mb.billedAmount + histBilled);
+      }
+    }
+
     if (completed && !completedDateIso) {
-      completedDateIso = job.updated_at || job.won_confirmed_at || job.created_at || null;
+      // Historical jobs MUST use listed created_at (NOT import updated_at!)
+      completedDateIso = isHistorical
+        ? job.created_at || job.won_confirmed_at || job.updated_at || null
+        : job.updated_at || job.won_confirmed_at || job.created_at || null;
     }
 
     // Active vs Completed counts & whether this job is evaluated in the profitability row
@@ -723,12 +797,10 @@ export function computePmAnalytics(params: {
       if (jobExpectedCost !== null) {
         pmStats.expectedCoverageJobs += 1;
         totalExpectedCoverageJobs += 1;
-        pmStats.expectedBaseContract += baseQuote;
-        totalExpectedBaseContract += baseQuote;
         pmStats.expectedCost += jobExpectedCost;
         totalExpectedCost += jobExpectedCost;
-        pmStats.expectedMatchedActualProfit += jobActualProfit;
-        totalExpectedMatchedActualProfit += jobActualProfit;
+        pmStats.expectedMatchedActualCost += jobTotalCost;
+        totalExpectedMatchedActualCost += jobTotalCost;
       }
     }
 
@@ -808,9 +880,9 @@ export function computePmAnalytics(params: {
         reasons.push(`Low margin (${jobGrossMargin.toFixed(1)}%)`);
         score += jobGrossMargin < 0 ? 5 : 3;
       }
-      if (jobProfitVariance !== null && jobProfitVariance < -500) {
-        reasons.push(`Below exp. profit ($${Math.abs(Math.round(jobProfitVariance)).toLocaleString('en-US')})`);
-        score += jobProfitVariance < -2500 ? 4 : 2;
+      if (jobCostVariance !== null && jobCostVariance > 500) {
+        reasons.push(`Over est. cost ($${Math.round(jobCostVariance).toLocaleString('en-US')})`);
+        score += jobCostVariance > 2500 ? 4 : 2;
       }
       if (jobPmActionCount > 0) {
         reasons.push(`${jobPmActionCount} PM Action field report(s)`);
@@ -838,9 +910,9 @@ export function computePmAnalytics(params: {
           revisedContractAmount: revisedContract,
           totalCost: jobTotalCost,
           grossMarginPercent: jobGrossMargin,
-          expectedProfit: jobExpectedProfit,
+          expectedCost: jobExpectedCost,
           actualProfit: jobActualProfit,
-          profitVariance: jobProfitVariance,
+          costVariance: jobCostVariance,
           reasons,
           riskScore: score,
         });
@@ -853,17 +925,17 @@ export function computePmAnalytics(params: {
   const totalGrossMarginPercent =
     totalRevisedContract > 0 ? round1((totalGrossProfit / totalRevisedContract) * 100) : null;
 
-  const totalExpectedProfit =
-    totalExpectedCoverageJobs > 0
-      ? round2(totalExpectedBaseContract - totalExpectedCost)
+  const totalExpectedCostOut =
+    totalExpectedCoverageJobs > 0 ? round2(totalExpectedCost) : null;
+  const totalExpectedMatchedActualCostOut =
+    totalExpectedCoverageJobs > 0 ? round2(totalExpectedMatchedActualCost) : null;
+  const totalCostVariance =
+    totalExpectedCostOut !== null && totalExpectedMatchedActualCostOut !== null
+      ? round2(totalExpectedMatchedActualCostOut - totalExpectedCostOut)
       : null;
-  const totalExpectedMarginPercent =
-    totalExpectedProfit !== null && totalExpectedBaseContract > 0
-      ? round1((totalExpectedProfit / totalExpectedBaseContract) * 100)
-      : null;
-  const totalProfitVariance =
-    totalExpectedProfit !== null
-      ? round2(totalExpectedMatchedActualProfit - totalExpectedProfit)
+  const totalCostVariancePercent =
+    totalCostVariance !== null && totalExpectedCostOut !== null && totalExpectedCostOut > 0
+      ? round1((totalCostVariance / totalExpectedCostOut) * 100)
       : null;
 
   const pms: PmRowStats[] = Array.from(pmMap.entries())
@@ -873,15 +945,16 @@ export function computePmAnalytics(params: {
       const cost = round2(poSpend + ccSpend);
       const contract = round2(s.revisedContractAmount);
       const profit = round2(contract - cost);
-      const expectedProfit =
-        s.expectedCoverageJobs > 0 ? round2(s.expectedBaseContract - s.expectedCost) : null;
-      const expectedMarginPercent =
-        expectedProfit !== null && s.expectedBaseContract > 0
-          ? round1((expectedProfit / s.expectedBaseContract) * 100)
+      const expectedCost = s.expectedCoverageJobs > 0 ? round2(s.expectedCost) : null;
+      const expectedMatchedActualCost =
+        s.expectedCoverageJobs > 0 ? round2(s.expectedMatchedActualCost) : null;
+      const costVariance =
+        expectedCost !== null && expectedMatchedActualCost !== null
+          ? round2(expectedMatchedActualCost - expectedCost)
           : null;
-      const profitVariance =
-        expectedProfit !== null
-          ? round2(s.expectedMatchedActualProfit - expectedProfit)
+      const costVariancePercent =
+        costVariance !== null && expectedCost !== null && expectedCost > 0
+          ? round1((costVariance / expectedCost) * 100)
           : null;
 
       return {
@@ -898,13 +971,10 @@ export function computePmAnalytics(params: {
         grossProfit: profit,
         grossMarginPercent: contract > 0 ? round1((profit / contract) * 100) : null,
         expectedCoverageJobs: s.expectedCoverageJobs,
-        expectedBaseContract: round2(s.expectedBaseContract),
-        expectedCost: round2(s.expectedCost),
-        expectedProfit,
-        expectedMarginPercent,
-        expectedMatchedActualProfit:
-          s.expectedCoverageJobs > 0 ? round2(s.expectedMatchedActualProfit) : null,
-        profitVariance,
+        expectedCost,
+        expectedMatchedActualCost,
+        costVariance,
+        costVariancePercent,
         netChangeOrders: round2(s.netChangeOrders),
         pendingCoCount: s.pendingCoCount,
         billedAmount: round2(s.billedAmount),
@@ -980,13 +1050,10 @@ export function computePmAnalytics(params: {
       grossProfit: totalGrossProfit,
       grossMarginPercent: totalGrossMarginPercent,
       expectedCoverageJobs: totalExpectedCoverageJobs,
-      expectedBaseContract: round2(totalExpectedBaseContract),
-      expectedCost: round2(totalExpectedCost),
-      expectedProfit: totalExpectedProfit,
-      expectedMarginPercent: totalExpectedMarginPercent,
-      expectedMatchedActualProfit:
-        totalExpectedCoverageJobs > 0 ? round2(totalExpectedMatchedActualProfit) : null,
-      profitVariance: totalProfitVariance,
+      expectedCost: totalExpectedCostOut,
+      expectedMatchedActualCost: totalExpectedMatchedActualCostOut,
+      costVariance: totalCostVariance,
+      costVariancePercent: totalCostVariancePercent,
       netChangeOrders: round2(totalNetCos),
       pendingCoCount: totalPendingCoCount,
       pendingCoAmount: round2(totalPendingCoAmount),
