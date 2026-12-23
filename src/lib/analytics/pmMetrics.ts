@@ -2,21 +2,32 @@ import {
   AnalyticsDateRange,
   resolveDateBounds,
 } from '@/lib/analytics/estimatorMetrics';
+import { groupItemsBySection } from '@/lib/pricing/quote-sections';
 
 export interface PmRowStats {
   pm: string;
   activeJobs: number;
   completedJobs: number;
+  evaluatedJobs: number;
   revisedContractAmount: number;
-  poSpend: number;
-  ccSpend: number;
-  totalCost: number;
-  grossProfit: number;
+  poSpend: number; // all non-cancelled POs on evaluated jobs (reconciles with revisedContractAmount - grossProfit)
+  ccSpend: number; // all linked CC receipts on evaluated jobs
+  totalCost: number; // poSpend + ccSpend (COs are never added as separate cost)
+  periodPoSpend: number;
+  periodCcSpend: number;
+  grossProfit: number; // revisedContractAmount - totalCost
   grossMarginPercent: number | null;
+  expectedCoverageJobs: number; // evaluated jobs with estimator cost baseline
+  expectedBaseContract: number; // sum of base quote on jobs with expectedCost
+  expectedCost: number; // sum of estimator expected cost on jobs with expectedCost
+  expectedProfit: number | null; // expectedBaseContract - expectedCost (null if no coverage)
+  expectedMarginPercent: number | null;
+  expectedMatchedActualProfit: number | null; // actual profit on the same subset with expectedCost
+  profitVariance: number | null; // actualProfit - expectedProfit on matched subset
   netChangeOrders: number;
   pendingCoCount: number;
   billedAmount: number; // submitted/paid in range
-  unbilledBacklog: number; // live revised contract - total_completed_and_stored
+  unbilledBacklog: number; // live active revised contract - total_completed_and_stored
   retainageHeld: number; // live retainage held on unreleased active jobs
   avgDaysToFirstPo: number | null;
   avgDaysToComplete: number | null;
@@ -39,6 +50,9 @@ export interface AtRiskJobRow {
   revisedContractAmount: number;
   totalCost: number;
   grossMarginPercent: number | null;
+  expectedProfit: number | null;
+  actualProfit: number;
+  profitVariance: number | null;
   reasons: string[];
   riskScore: number;
 }
@@ -58,6 +72,23 @@ export interface PmMonthlyTrendPoint {
   completedJobs: number;
 }
 
+export interface PmReconciliationStats {
+  totalJobsFetched: number;
+  historicalExcludedCount: number;
+  cancelledExcludedCount: number;
+  unassignedExcludedCount: number;
+  pmFilteredOutCount: number;
+  completedOutsideRange: number;
+  activeJobs: number;
+  completedInRange: number;
+  evaluatedJobs: number;
+  expectedCoverageJobs: number;
+  totalPosFetched: number;
+  cancelledPosCount: number;
+  matchedPosCount: number;
+  unmatchedPosCount: number;
+}
+
 export interface PmAnalyticsResult {
   range: {
     key: AnalyticsDateRange;
@@ -67,12 +98,23 @@ export interface PmAnalyticsResult {
   kpis: {
     activeJobs: number;
     completedJobs: number;
+    evaluatedJobs: number;
     revisedContractAmount: number;
-    poSpend: number;
-    ccSpend: number;
-    totalCost: number;
-    grossProfit: number;
+    activeContractAmount: number;
+    poSpend: number; // evaluated jobs total PO cost (reconciles with grossProfit)
+    ccSpend: number; // evaluated jobs total linked CC cost
+    totalCost: number; // poSpend + ccSpend
+    periodPoSpend: number;
+    periodCcSpend: number;
+    grossProfit: number; // revisedContractAmount - totalCost
     grossMarginPercent: number | null;
+    expectedCoverageJobs: number;
+    expectedBaseContract: number;
+    expectedCost: number;
+    expectedProfit: number | null;
+    expectedMarginPercent: number | null;
+    expectedMatchedActualProfit: number | null;
+    profitVariance: number | null;
     netChangeOrders: number;
     pendingCoCount: number;
     pendingCoAmount: number;
@@ -86,6 +128,7 @@ export interface PmAnalyticsResult {
     openSubmittalsCount: number;
     unpaidDepositTickets: number;
   };
+  reconciliation: PmReconciliationStats;
   phasePipeline: Array<{
     status: string;
     label: string;
@@ -98,6 +141,7 @@ export interface PmAnalyticsResult {
   atRiskJobs: AtRiskJobRow[];
   topSuppliers: SupplierSpendRow[];
   availablePms: string[];
+  truncatedTables?: string[];
 }
 
 function round1(n: number): number {
@@ -132,8 +176,88 @@ function countOpenSubmittals(submittals: any): number {
 }
 
 function isJobCompletedStatus(status: string | null | undefined): boolean {
-  const s = String(status || '').toLowerCase();
-  return s === 'completed' || s === 'paid' || s === 'closed';
+  const s = String(status || '').trim().toLowerCase();
+  return (
+    s === 'completed' ||
+    s === 'complete' ||
+    s === 'paid' ||
+    s === 'closed' ||
+    s === 'submitted/paid' ||
+    s === 'submitted_paid' ||
+    s === 'billed_final'
+  );
+}
+
+function getCartTimestamp(cart: any): number {
+  const raw = cart?.updated_at || cart?.created_at;
+  if (!raw) return 0;
+  const t = new Date(raw).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
+function computeQuoteCartExpectedCost(cart: any): number | null {
+  if (!cart || !Array.isArray(cart.items) || cart.items.length === 0) return null;
+  const sections = Array.isArray(cart.sections) ? cart.sections : [];
+  const fallbackMarkup = Number(cart.markup_percent) || 0;
+
+  let totalCost = 0;
+  if (sections.length === 0) {
+    totalCost = cart.items.reduce(
+      (sum: number, it: any) =>
+        sum + Math.max(0, Number(it?.unitCost) || 0) * Math.max(0, Number(it?.quantity) || 0),
+      0
+    );
+  } else {
+    const grouped = groupItemsBySection(cart.items, sections, fallbackMarkup);
+    for (const g of grouped) {
+      totalCost += (Number(g.totals.materialCost) || 0) + (Number(g.totals.freight) || 0);
+    }
+  }
+
+  const rounded = round2(totalCost);
+  return rounded > 0 ? rounded : null;
+}
+
+function extractExpectedCostForJob(
+  job: any,
+  cartByContractId: Map<string, any>,
+  cartByBidId: Map<string, any>
+): number | null {
+  // Priority 1: latest linked quote cart via contract_id or bid_request_id
+  const cartByContract = job.contract_id ? cartByContractId.get(job.contract_id) : null;
+  const cartByBid = job.bid_request_id ? cartByBidId.get(job.bid_request_id) : null;
+
+  const contractCost = cartByContract ? computeQuoteCartExpectedCost(cartByContract) : null;
+  const bidCost = cartByBid ? computeQuoteCartExpectedCost(cartByBid) : null;
+
+  if (contractCost !== null && bidCost !== null) {
+    return getCartTimestamp(cartByContract) >= getCartTimestamp(cartByBid)
+      ? contractCost
+      : bidCost;
+  }
+  if (contractCost !== null) return contractCost;
+  if (bidCost !== null) return bidCost;
+
+  // Priority 2: jobs.line_items with explicit unitCost > 0
+  // (Never fall back to unitPrice here, or sell-only items would falsely show $0 expected profit.)
+  const lineItems = Array.isArray(job?.line_items) ? job.line_items : [];
+  let lineCost = 0;
+  let hasAnyCost = false;
+  for (const li of lineItems) {
+    if (li?.isAddon && li?.addonStatus !== 'approved') continue;
+    const unitCost = Number(li?.unitCost) || 0;
+    if (unitCost > 0) {
+      const qty = Math.max(1, Number(li?.quantity) || 1);
+      lineCost += qty * unitCost;
+      hasAnyCost = true;
+    }
+  }
+  if (hasAnyCost && lineCost > 0) {
+    return round2(lineCost);
+  }
+
+  // Historical / uncosted jobs return null (never fake 100% expected margin)
+  return null;
 }
 
 export function computePmAnalytics(params: {
@@ -143,6 +267,7 @@ export function computePmAnalytics(params: {
   payApplications: any[];
   installTickets: any[];
   fieldSubmissions: any[];
+  quoteCarts?: any[];
   activePms?: string[];
   range?: AnalyticsDateRange;
   customStart?: string | null;
@@ -162,13 +287,31 @@ export function computePmAnalytics(params: {
   const filterPm = String(params.pmFilter || 'ALL').trim();
   const includeHistorical = Boolean(params.includeHistorical);
 
+  // Track exact job reconciliation counts so totals transparently match unified jobs count
+  const allJobs = params.jobs || [];
+  let historicalExcludedCount = 0;
+  let cancelledExcludedCount = 0;
+  let unassignedExcludedCount = 0;
+  let pmFilteredOutCount = 0;
+
   // Per user rule #4: exclude unassigned jobs (project_manager blank/null)
-  const assignedJobs = (params.jobs || []).filter((j) => {
-    if (!includeHistorical && j.is_historical_import) return false;
-    if (String(j.status || '').toLowerCase() === 'cancelled') return false;
+  const assignedJobs: any[] = [];
+  for (const j of allJobs) {
+    if (!includeHistorical && j.is_historical_import) {
+      historicalExcludedCount += 1;
+      continue;
+    }
+    if (String(j.status || '').toLowerCase() === 'cancelled') {
+      cancelledExcludedCount += 1;
+      continue;
+    }
     const pm = String(j.project_manager || '').trim();
-    return Boolean(pm);
-  });
+    if (!pm) {
+      unassignedExcludedCount += 1;
+      continue;
+    }
+    assignedJobs.push(j);
+  }
 
   const pmNameSet = new Set<string>(params.activePms || []);
   for (const j of assignedJobs) {
@@ -177,19 +320,54 @@ export function computePmAnalytics(params: {
 
   const scopedJobs =
     filterPm && filterPm !== 'ALL'
-      ? assignedJobs.filter(
-          (j) => String(j.project_manager || '').trim().toLowerCase() === filterPm.toLowerCase()
-        )
+      ? assignedJobs.filter((j) => {
+          const match =
+            String(j.project_manager || '').trim().toLowerCase() === filterPm.toLowerCase();
+          if (!match) pmFilteredOutCount += 1;
+          return match;
+        })
       : assignedJobs;
 
   const jobById = new Map<string, any>();
   for (const j of scopedJobs) jobById.set(j.id, j);
 
+  // Index latest quote cart with items by contract_id & bid_request_id
+  const cartByContractId = new Map<string, any>();
+  const cartByBidId = new Map<string, any>();
+  for (const c of params.quoteCarts || []) {
+    if (!c || !Array.isArray(c.items) || c.items.length === 0) continue;
+    const ts = getCartTimestamp(c);
+    if (c.contract_id) {
+      const prev = cartByContractId.get(c.contract_id);
+      if (!prev || ts >= getCartTimestamp(prev)) {
+        cartByContractId.set(c.contract_id, c);
+      }
+    }
+    if (c.bid_request_id) {
+      const prev = cartByBidId.get(c.bid_request_id);
+      if (!prev || ts >= getCartTimestamp(prev)) {
+        cartByBidId.set(c.bid_request_id, c);
+      }
+    }
+  }
+
   // Group child records by job_id
+  const allPos = params.purchaseOrders || [];
+  let cancelledPosCount = 0;
+  let matchedPosCount = 0;
+  let unmatchedPosCount = 0;
+
   const posByJob = new Map<string, any[]>();
-  for (const po of params.purchaseOrders || []) {
-    if (!jobById.has(po.job_id)) continue;
-    if (String(po.status || '').toLowerCase() === 'cancelled') continue;
+  for (const po of allPos) {
+    if (String(po.status || '').toLowerCase() === 'cancelled') {
+      cancelledPosCount += 1;
+      continue;
+    }
+    if (!jobById.has(po.job_id)) {
+      unmatchedPosCount += 1;
+      continue;
+    }
+    matchedPosCount += 1;
     const list = posByJob.get(po.job_id) || [];
     list.push(po);
     posByJob.set(po.job_id, list);
@@ -244,9 +422,14 @@ export function computePmAnalytics(params: {
       activeJobs: number;
       completedJobs: number;
       revisedContractAmount: number;
-      activeCostAllTime: number;
       poSpend: number;
       ccSpend: number;
+      periodPoSpend: number;
+      periodCcSpend: number;
+      expectedCoverageJobs: number;
+      expectedBaseContract: number;
+      expectedCost: number;
+      expectedMatchedActualProfit: number;
       netChangeOrders: number;
       pendingCoCount: number;
       billedAmount: number;
@@ -266,9 +449,14 @@ export function computePmAnalytics(params: {
         activeJobs: 0,
         completedJobs: 0,
         revisedContractAmount: 0,
-        activeCostAllTime: 0,
         poSpend: 0,
         ccSpend: 0,
+        periodPoSpend: 0,
+        periodCcSpend: 0,
+        expectedCoverageJobs: 0,
+        expectedBaseContract: 0,
+        expectedCost: 0,
+        expectedMatchedActualProfit: 0,
         netChangeOrders: 0,
         pendingCoCount: 0,
         billedAmount: 0,
@@ -293,10 +481,17 @@ export function computePmAnalytics(params: {
   // Aggregate across jobs
   let totalActiveJobs = 0;
   let totalCompletedJobs = 0;
+  let completedOutsideRange = 0;
   let totalRevisedContract = 0;
-  let totalActiveCostAllTime = 0;
+  let totalActiveContract = 0;
   let totalPoSpend = 0;
   let totalCcSpend = 0;
+  let totalPeriodPoSpend = 0;
+  let totalPeriodCcSpend = 0;
+  let totalExpectedCoverageJobs = 0;
+  let totalExpectedBaseContract = 0;
+  let totalExpectedCost = 0;
+  let totalExpectedMatchedActualProfit = 0;
   let totalNetCos = 0;
   let totalPendingCoCount = 0;
   let totalPendingCoAmount = 0;
@@ -329,7 +524,8 @@ export function computePmAnalytics(params: {
     const jobTickets = ticketsByJob.get(job.id) || [];
     const jobSubs = subsByJob.get(job.id) || [];
 
-    // Approved/billed change orders (live for revised contract value)
+    // Approved/billed change orders adjust CONTRACT REVENUE ONLY.
+    // Per business rule: COs are NEVER added as separate costs (costs come strictly from POs + CC receipts).
     let jobNetCoAllTime = 0;
     let jobPendingCoCount = 0;
     let jobPendingCoAmount = 0;
@@ -349,10 +545,10 @@ export function computePmAnalytics(params: {
       }
     }
 
-    const baseQuote = Number(job.quote_amount) || 0;
+    const baseQuote = round2(Number(job.quote_amount) || 0);
     const revisedContract = round2(baseQuote + jobNetCoAllTime);
 
-    // Live PO & CC costs for job margin & at-risk check
+    // Live PO & CC costs for this job
     let jobPoCostAllTime = 0;
     let jobCcCostAllTime = 0;
     let jobDamagedPoCount = 0;
@@ -363,8 +559,8 @@ export function computePmAnalytics(params: {
       jobPoCostAllTime += cost;
       const poDate = po.created_at || null;
       if (inDateRange(poDate, start, end)) {
-        pmStats.poSpend += cost;
-        totalPoSpend += cost;
+        pmStats.periodPoSpend += cost;
+        totalPeriodPoSpend += cost;
       }
       if (po.has_damage_or_shortage) {
         jobDamagedPoCount += 1;
@@ -412,15 +608,23 @@ export function computePmAnalytics(params: {
         const total = Number(s.data?.receiptTotal) || 0;
         jobCcCostAllTime += total;
         if (inDateRange(s.submission_date || s.created_at, start, end)) {
-          pmStats.ccSpend += total;
-          totalCcSpend += total;
+          pmStats.periodCcSpend += total;
+          totalPeriodCcSpend += total;
         }
       }
     }
 
     const jobTotalCost = round2(jobPoCostAllTime + jobCcCostAllTime);
+    const jobActualProfit = round2(revisedContract - jobTotalCost);
     const jobGrossMargin =
-      revisedContract > 0 ? round1(((revisedContract - jobTotalCost) / revisedContract) * 100) : null;
+      revisedContract > 0 ? round1((jobActualProfit / revisedContract) * 100) : null;
+
+    // Expected Cost / Profit / Variance (null if job has no quote cart or line_items unitCost)
+    const jobExpectedCost = extractExpectedCostForJob(job, cartByContractId, cartByBidId);
+    const jobExpectedProfit =
+      jobExpectedCost !== null ? round2(baseQuote - jobExpectedCost) : null;
+    const jobProfitVariance =
+      jobExpectedProfit !== null ? round2(jobActualProfit - jobExpectedProfit) : null;
 
     // Billing / Retainage / Unbilled backlog
     const sortedApps = [...jobApps].sort(
@@ -472,11 +676,13 @@ export function computePmAnalytics(params: {
       completedDateIso = job.updated_at || job.won_confirmed_at || job.created_at || null;
     }
 
-    // Active vs Completed counts
+    // Active vs Completed counts & whether this job is evaluated in the profitability row
+    let isEvaluated = false;
     if (completed) {
       if (inDateRange(completedDateIso, start, end)) {
         pmStats.completedJobs += 1;
         totalCompletedJobs += 1;
+        isEvaluated = true;
         const assignTs = job.pm_assigned_at || job.won_confirmed_at || job.created_at;
         if (assignTs && completedDateIso) {
           const days =
@@ -486,6 +692,8 @@ export function computePmAnalytics(params: {
             pmStats.daysToComplete.push(days);
           }
         }
+      } else {
+        completedOutsideRange += 1;
       }
       if (completedDateIso) {
         const ck = String(completedDateIso).slice(0, 7);
@@ -495,14 +703,33 @@ export function computePmAnalytics(params: {
     } else {
       pmStats.activeJobs += 1;
       totalActiveJobs += 1;
-      pmStats.revisedContractAmount += revisedContract;
-      totalRevisedContract += revisedContract;
-      pmStats.activeCostAllTime += jobTotalCost;
-      totalActiveCostAllTime += jobTotalCost;
+      isEvaluated = true;
+      totalActiveContract += revisedContract;
       pmStats.unbilledBacklog += jobUnbilledBacklog;
       totalUnbilledBacklog += jobUnbilledBacklog;
       pmStats.retainageHeld += jobRetainageHeld;
       totalRetainageHeld += jobRetainageHeld;
+    }
+
+    // Evaluated jobs (active + completed in selected range) drive consistent Contract / PO+CC / Profit math
+    if (isEvaluated) {
+      pmStats.revisedContractAmount += revisedContract;
+      totalRevisedContract += revisedContract;
+      pmStats.poSpend += jobPoCostAllTime;
+      totalPoSpend += jobPoCostAllTime;
+      pmStats.ccSpend += jobCcCostAllTime;
+      totalCcSpend += jobCcCostAllTime;
+
+      if (jobExpectedCost !== null) {
+        pmStats.expectedCoverageJobs += 1;
+        totalExpectedCoverageJobs += 1;
+        pmStats.expectedBaseContract += baseQuote;
+        totalExpectedBaseContract += baseQuote;
+        pmStats.expectedCost += jobExpectedCost;
+        totalExpectedCost += jobExpectedCost;
+        pmStats.expectedMatchedActualProfit += jobActualProfit;
+        totalExpectedMatchedActualProfit += jobActualProfit;
+      }
     }
 
     // Purchasing speed: PM assigned -> first PO
@@ -581,6 +808,10 @@ export function computePmAnalytics(params: {
         reasons.push(`Low margin (${jobGrossMargin.toFixed(1)}%)`);
         score += jobGrossMargin < 0 ? 5 : 3;
       }
+      if (jobProfitVariance !== null && jobProfitVariance < -500) {
+        reasons.push(`Below exp. profit ($${Math.abs(Math.round(jobProfitVariance)).toLocaleString('en-US')})`);
+        score += jobProfitVariance < -2500 ? 4 : 2;
+      }
       if (jobPmActionCount > 0) {
         reasons.push(`${jobPmActionCount} PM Action field report(s)`);
         score += jobPmActionCount * 3;
@@ -607,6 +838,9 @@ export function computePmAnalytics(params: {
           revisedContractAmount: revisedContract,
           totalCost: jobTotalCost,
           grossMarginPercent: jobGrossMargin,
+          expectedProfit: jobExpectedProfit,
+          actualProfit: jobActualProfit,
+          profitVariance: jobProfitVariance,
           reasons,
           riskScore: score,
         });
@@ -615,25 +849,62 @@ export function computePmAnalytics(params: {
   }
 
   const totalCost = round2(totalPoSpend + totalCcSpend);
-  const totalGrossProfit = round2(totalRevisedContract - totalActiveCostAllTime);
+  const totalGrossProfit = round2(totalRevisedContract - totalCost);
   const totalGrossMarginPercent =
     totalRevisedContract > 0 ? round1((totalGrossProfit / totalRevisedContract) * 100) : null;
 
+  const totalExpectedProfit =
+    totalExpectedCoverageJobs > 0
+      ? round2(totalExpectedBaseContract - totalExpectedCost)
+      : null;
+  const totalExpectedMarginPercent =
+    totalExpectedProfit !== null && totalExpectedBaseContract > 0
+      ? round1((totalExpectedProfit / totalExpectedBaseContract) * 100)
+      : null;
+  const totalProfitVariance =
+    totalExpectedProfit !== null
+      ? round2(totalExpectedMatchedActualProfit - totalExpectedProfit)
+      : null;
+
   const pms: PmRowStats[] = Array.from(pmMap.entries())
     .map(([pm, s]) => {
-      const cost = round2(s.poSpend + s.ccSpend);
-      const profit = round2(s.revisedContractAmount - s.activeCostAllTime);
+      const poSpend = round2(s.poSpend);
+      const ccSpend = round2(s.ccSpend);
+      const cost = round2(poSpend + ccSpend);
+      const contract = round2(s.revisedContractAmount);
+      const profit = round2(contract - cost);
+      const expectedProfit =
+        s.expectedCoverageJobs > 0 ? round2(s.expectedBaseContract - s.expectedCost) : null;
+      const expectedMarginPercent =
+        expectedProfit !== null && s.expectedBaseContract > 0
+          ? round1((expectedProfit / s.expectedBaseContract) * 100)
+          : null;
+      const profitVariance =
+        expectedProfit !== null
+          ? round2(s.expectedMatchedActualProfit - expectedProfit)
+          : null;
+
       return {
         pm,
         activeJobs: s.activeJobs,
         completedJobs: s.completedJobs,
-        revisedContractAmount: round2(s.revisedContractAmount),
-        poSpend: round2(s.poSpend),
-        ccSpend: round2(s.ccSpend),
+        evaluatedJobs: s.activeJobs + s.completedJobs,
+        revisedContractAmount: contract,
+        poSpend,
+        ccSpend,
         totalCost: cost,
+        periodPoSpend: round2(s.periodPoSpend),
+        periodCcSpend: round2(s.periodCcSpend),
         grossProfit: profit,
-        grossMarginPercent:
-          s.revisedContractAmount > 0 ? round1((profit / s.revisedContractAmount) * 100) : null,
+        grossMarginPercent: contract > 0 ? round1((profit / contract) * 100) : null,
+        expectedCoverageJobs: s.expectedCoverageJobs,
+        expectedBaseContract: round2(s.expectedBaseContract),
+        expectedCost: round2(s.expectedCost),
+        expectedProfit,
+        expectedMarginPercent,
+        expectedMatchedActualProfit:
+          s.expectedCoverageJobs > 0 ? round2(s.expectedMatchedActualProfit) : null,
+        profitVariance,
         netChangeOrders: round2(s.netChangeOrders),
         pendingCoCount: s.pendingCoCount,
         billedAmount: round2(s.billedAmount),
@@ -657,7 +928,7 @@ export function computePmAnalytics(params: {
     .sort(
       (a, b) =>
         b.revisedContractAmount - a.revisedContractAmount ||
-        b.activeJobs - a.activeJobs ||
+        b.evaluatedJobs - a.evaluatedJobs ||
         a.pm.localeCompare(b.pm)
     );
 
@@ -691,17 +962,31 @@ export function computePmAnalytics(params: {
 
   atRiskJobs.sort((a, b) => b.riskScore - a.riskScore || b.revisedContractAmount - a.revisedContractAmount);
 
+  const evaluatedJobs = totalActiveJobs + totalCompletedJobs;
+
   return {
     range: { key: rangeKey, startDate, endDate },
     kpis: {
       activeJobs: totalActiveJobs,
       completedJobs: totalCompletedJobs,
+      evaluatedJobs,
       revisedContractAmount: round2(totalRevisedContract),
+      activeContractAmount: round2(totalActiveContract),
       poSpend: round2(totalPoSpend),
       ccSpend: round2(totalCcSpend),
       totalCost,
+      periodPoSpend: round2(totalPeriodPoSpend),
+      periodCcSpend: round2(totalPeriodCcSpend),
       grossProfit: totalGrossProfit,
       grossMarginPercent: totalGrossMarginPercent,
+      expectedCoverageJobs: totalExpectedCoverageJobs,
+      expectedBaseContract: round2(totalExpectedBaseContract),
+      expectedCost: round2(totalExpectedCost),
+      expectedProfit: totalExpectedProfit,
+      expectedMarginPercent: totalExpectedMarginPercent,
+      expectedMatchedActualProfit:
+        totalExpectedCoverageJobs > 0 ? round2(totalExpectedMatchedActualProfit) : null,
+      profitVariance: totalProfitVariance,
       netChangeOrders: round2(totalNetCos),
       pendingCoCount: totalPendingCoCount,
       pendingCoAmount: round2(totalPendingCoAmount),
@@ -715,6 +1000,22 @@ export function computePmAnalytics(params: {
       damagedPoCount: totalDamagedPos,
       openSubmittalsCount: totalOpenSubmittals,
       unpaidDepositTickets: totalUnpaidDeposits,
+    },
+    reconciliation: {
+      totalJobsFetched: allJobs.length,
+      historicalExcludedCount,
+      cancelledExcludedCount,
+      unassignedExcludedCount,
+      pmFilteredOutCount,
+      completedOutsideRange,
+      activeJobs: totalActiveJobs,
+      completedInRange: totalCompletedJobs,
+      evaluatedJobs,
+      expectedCoverageJobs: totalExpectedCoverageJobs,
+      totalPosFetched: allPos.length,
+      cancelledPosCount,
+      matchedPosCount,
+      unmatchedPosCount,
     },
     phasePipeline,
     monthlyTrend: Array.from(monthlyMap.values()),

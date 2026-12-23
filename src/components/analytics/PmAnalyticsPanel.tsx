@@ -29,11 +29,21 @@ const RANGE_OPTIONS: Array<{ value: AnalyticsDateRange; label: string }> = [
   { value: 'custom', label: 'Custom' },
 ];
 
-function fmtCurrency(n: number): string {
-  return `$${(Number(n) || 0).toLocaleString('en-US', {
+function fmtCurrency(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(Number(n))) return '—';
+  const val = Number(n);
+  const abs = Math.abs(val).toLocaleString('en-US', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
-  })}`;
+  });
+  return val < 0 ? `-$${abs}` : `$${abs}`;
+}
+
+function fmtSignedCurrency(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(Number(n))) return '—';
+  const val = Number(n);
+  if (val > 0) return `+${fmtCurrency(val)}`;
+  return fmtCurrency(val);
 }
 
 function fmtPct(n: number | null): string {
@@ -54,7 +64,9 @@ type SortKey = keyof Pick<
   | 'completedJobs'
   | 'revisedContractAmount'
   | 'totalCost'
+  | 'expectedProfit'
   | 'grossProfit'
+  | 'profitVariance'
   | 'grossMarginPercent'
   | 'netChangeOrders'
   | 'billedAmount'
@@ -144,10 +156,15 @@ export default function PmAnalyticsPanel() {
         'Active Jobs',
         'Completed (Period)',
         'Revised Contract $',
-        'Period PO Spend $',
-        'Period CC Spend $',
-        'Gross Profit $ (Live Active)',
-        'Gross Margin % (Live Active)',
+        'PO Cost $',
+        'CC Cost $',
+        'Total Cost $ (PO+CC)',
+        'Expected Profit $',
+        'Expected Margin %',
+        'Actual Profit $',
+        'Actual Margin %',
+        'Profit Variance $ (Act-Exp)',
+        'Est. Cost Coverage Jobs',
         'Net COs (Period)',
         'Pending COs',
         'Billed (Period)',
@@ -170,8 +187,13 @@ export default function PmAnalyticsPanel() {
           r.revisedContractAmount,
           r.poSpend,
           r.ccSpend,
+          r.totalCost,
+          r.expectedProfit ?? '',
+          r.expectedMarginPercent ?? '',
           r.grossProfit,
           r.grossMarginPercent ?? '',
+          r.profitVariance ?? '',
+          r.expectedCoverageJobs,
           r.netChangeOrders,
           r.pendingCoCount,
           r.billedAmount,
@@ -188,9 +210,60 @@ export default function PmAnalyticsPanel() {
     }
 
     lines.push('');
+    lines.push('DATA RECONCILIATION');
+    lines.push(
+      [
+        'Total Jobs Fetched',
+        'Active Shown',
+        'Completed In Range',
+        'Completed Outside Range',
+        'Historical Excluded',
+        'Unassigned Excluded',
+        'Cancelled Excluded',
+        'PM Filtered Out',
+        'Total POs Fetched',
+        'POs Matched',
+        'POs Unmatched',
+        'POs Cancelled',
+      ]
+        .map(csvCell)
+        .join(',')
+    );
+    lines.push(
+      [
+        data.reconciliation.totalJobsFetched,
+        data.reconciliation.activeJobs,
+        data.reconciliation.completedInRange,
+        data.reconciliation.completedOutsideRange,
+        data.reconciliation.historicalExcludedCount,
+        data.reconciliation.unassignedExcludedCount,
+        data.reconciliation.cancelledExcludedCount,
+        data.reconciliation.pmFilteredOutCount,
+        data.reconciliation.totalPosFetched,
+        data.reconciliation.matchedPosCount,
+        data.reconciliation.unmatchedPosCount,
+        data.reconciliation.cancelledPosCount,
+      ]
+        .map(csvCell)
+        .join(',')
+    );
+
+    lines.push('');
     lines.push('AT-RISK / NEEDS ATTENTION JOBS');
     lines.push(
-      ['Job #', 'Project Name', 'PM', 'Status', 'Revised Contract $', 'Actual Cost $', 'Margin %', 'Risk Reasons']
+      [
+        'Job #',
+        'Project Name',
+        'PM',
+        'Status',
+        'Revised Contract $',
+        'Actual Cost $ (PO+CC)',
+        'Expected Profit $',
+        'Actual Profit $',
+        'Profit Variance $',
+        'Margin %',
+        'Risk Reasons',
+      ]
         .map(csvCell)
         .join(',')
     );
@@ -203,6 +276,9 @@ export default function PmAnalyticsPanel() {
           j.status,
           j.revisedContractAmount,
           j.totalCost,
+          j.expectedProfit ?? '',
+          j.actualProfit,
+          j.profitVariance ?? '',
           j.grossMarginPercent ?? '',
           j.reasons.join('; '),
         ]
@@ -337,34 +413,125 @@ export default function PmAnalyticsPanel() {
         </div>
       ) : data ? (
         <>
+          {/* Truncation Warning */}
+          {data.truncatedTables && data.truncatedTables.length > 0 && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                Safety cap reached for: {data.truncatedTables.join(', ')}. Results may be incomplete.
+              </span>
+            </div>
+          )}
+
+          {/* Data Reconciliation Strip */}
+          <div className="px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>
+                <strong className="text-slate-900">
+                  {data.reconciliation.evaluatedJobs.toLocaleString()}
+                </strong>{' '}
+                of{' '}
+                <strong className="text-slate-900">
+                  {data.reconciliation.totalJobsFetched.toLocaleString()}
+                </strong>{' '}
+                jobs shown ({data.reconciliation.activeJobs.toLocaleString()} active +{' '}
+                {data.reconciliation.completedInRange.toLocaleString()} done)
+              </span>
+              {data.reconciliation.completedOutsideRange > 0 && (
+                <span>
+                  • {data.reconciliation.completedOutsideRange.toLocaleString()} done outside range
+                </span>
+              )}
+              {data.reconciliation.historicalExcludedCount > 0 && (
+                <span>
+                  • {data.reconciliation.historicalExcludedCount.toLocaleString()} historical hidden
+                </span>
+              )}
+              {data.reconciliation.unassignedExcludedCount > 0 && (
+                <span>
+                  • {data.reconciliation.unassignedExcludedCount.toLocaleString()} unassigned excluded
+                </span>
+              )}
+              {data.reconciliation.cancelledExcludedCount > 0 && (
+                <span>
+                  • {data.reconciliation.cancelledExcludedCount.toLocaleString()} cancelled excluded
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-500">
+              <span>
+                <strong className="text-slate-800">
+                  {data.reconciliation.matchedPosCount.toLocaleString()}
+                </strong>{' '}
+                POs matched ({data.reconciliation.totalPosFetched.toLocaleString()} fetched)
+              </span>
+              <span>
+                • Est. cost baseline:{' '}
+                <strong className="text-slate-800">
+                  {data.reconciliation.expectedCoverageJobs.toLocaleString()}
+                </strong>
+                /{data.reconciliation.evaluatedJobs.toLocaleString()} jobs
+              </span>
+            </div>
+          </div>
+
           {/* KPI Summary Grid */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
             <div className="bg-white rounded-2xl border border-teal-200 p-4 shadow-sm">
               <div className="text-[10px] font-bold uppercase text-teal-700 flex items-center gap-1">
-                <Briefcase className="w-3.5 h-3.5" /> Active Jobs
+                <Briefcase className="w-3.5 h-3.5" /> Jobs Shown
               </div>
-              <div className="text-2xl font-black text-slate-900 mt-1">{data.kpis.activeJobs}</div>
+              <div className="text-2xl font-black text-slate-900 mt-1">
+                {data.kpis.activeJobs.toLocaleString()}
+                <span className="text-xs font-bold text-slate-400 ml-1">active</span>
+              </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
-                {fmtCurrency(data.kpis.revisedContractAmount)} revised •{' '}
-                <strong>{data.kpis.completedJobs}</strong> completed
+                <strong>{data.kpis.completedJobs.toLocaleString()}</strong> done •{' '}
+                {fmtCurrency(data.kpis.revisedContractAmount)} total
               </div>
             </div>
 
             <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm">
               <div className="text-[10px] font-bold uppercase text-emerald-700 flex items-center gap-1">
-                <Percent className="w-3.5 h-3.5" /> Active Gross Margin
+                <Percent className="w-3.5 h-3.5" /> Actual Profit
               </div>
-              <div className="text-2xl font-black text-emerald-800 mt-1">
-                {fmtPct(data.kpis.grossMarginPercent)}
+              <div
+                className={`text-2xl font-black mt-1 ${
+                  data.kpis.grossProfit < 0 ? 'text-rose-700' : 'text-emerald-800'
+                }`}
+              >
+                {fmtCurrency(data.kpis.grossProfit)}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
-                Profit: <strong>{fmtCurrency(data.kpis.grossProfit)}</strong> (PO+CC)
+                Margin: <strong>{fmtPct(data.kpis.grossMarginPercent)}</strong> (Contract − PO/CC)
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+              <div className="text-[10px] font-bold uppercase text-slate-600 flex items-center gap-1">
+                <TrendingUp className="w-3.5 h-3.5" /> Expected vs Actual
+              </div>
+              <div
+                className={`text-2xl font-black mt-1 ${
+                  data.kpis.profitVariance === null
+                    ? 'text-slate-400'
+                    : data.kpis.profitVariance < 0
+                    ? 'text-rose-700'
+                    : 'text-emerald-700'
+                }`}
+              >
+                {fmtSignedCurrency(data.kpis.profitVariance)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                Exp: <strong>{fmtCurrency(data.kpis.expectedProfit)}</strong> (
+                {fmtPct(data.kpis.expectedMarginPercent)}) •{' '}
+                {data.kpis.expectedCoverageJobs} jobs
               </div>
             </div>
 
             <div className="bg-white rounded-2xl border border-blue-200 p-4 shadow-sm">
               <div className="text-[10px] font-bold uppercase text-blue-700 flex items-center gap-1">
-                <DollarSign className="w-3.5 h-3.5" /> Period Spend &amp; COs
+                <DollarSign className="w-3.5 h-3.5" /> Actual Cost (PO+CC)
               </div>
               <div className="text-2xl font-black text-blue-800 mt-1">
                 {fmtCurrency(data.kpis.totalCost)}
@@ -485,7 +652,7 @@ export default function PmAnalyticsPanel() {
             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-black text-slate-900">PM Performance Leaderboard</h2>
               <span className="text-[11px] text-slate-500">
-                Click column headers to sort • Actual Cost = PO Total + Linked CC Receipts
+                COs adjust Contract $ only • Actual Profit = Contract $ − (PO + CC) • Variance = Actual − Expected (jobs w/ est. cost)
               </span>
             </div>
             <div className="overflow-x-auto">
@@ -498,8 +665,10 @@ export default function PmAnalyticsPanel() {
                         ['activeJobs', 'Active', 'text-right'],
                         ['completedJobs', 'Done', 'text-right'],
                         ['revisedContractAmount', 'Contract $', 'text-right'],
-                        ['totalCost', 'PO+CC (Per)', 'text-right'],
-                        ['grossProfit', 'Profit $', 'text-right'],
+                        ['totalCost', 'PO + CC $', 'text-right'],
+                        ['expectedProfit', 'Exp. Profit', 'text-right'],
+                        ['grossProfit', 'Act. Profit', 'text-right'],
+                        ['profitVariance', 'Variance', 'text-right'],
                         ['grossMarginPercent', 'Margin %', 'text-right'],
                         ['netChangeOrders', 'Net CO $', 'text-right'],
                         ['billedAmount', 'Billed $', 'text-right'],
@@ -526,7 +695,7 @@ export default function PmAnalyticsPanel() {
                 <tbody className="divide-y divide-slate-100">
                   {sortedPms.length === 0 ? (
                     <tr>
-                      <td colSpan={14} className="p-8 text-center text-slate-400">
+                      <td colSpan={16} className="p-8 text-center text-slate-400">
                         No PM job data found for this period.
                       </td>
                     </tr>
@@ -543,11 +712,39 @@ export default function PmAnalyticsPanel() {
                         <td className="px-2.5 py-2.5 text-right font-bold whitespace-nowrap">
                           {fmtCurrency(r.revisedContractAmount)}
                         </td>
-                        <td className="px-2.5 py-2.5 text-right text-slate-700 whitespace-nowrap">
+                        <td
+                          className="px-2.5 py-2.5 text-right text-slate-700 whitespace-nowrap"
+                          title={`PO: ${fmtCurrency(r.poSpend)} • CC: ${fmtCurrency(r.ccSpend)}`}
+                        >
                           {fmtCurrency(r.totalCost)}
                         </td>
-                        <td className="px-2.5 py-2.5 text-right font-semibold whitespace-nowrap">
+                        <td
+                          className="px-2.5 py-2.5 text-right text-slate-600 whitespace-nowrap"
+                          title={
+                            r.expectedCoverageJobs > 0
+                              ? `${r.expectedCoverageJobs}/${r.evaluatedJobs} jobs with estimator cost (${fmtPct(r.expectedMarginPercent)} exp. margin)`
+                              : 'No estimator cost data for these jobs'
+                          }
+                        >
+                          {fmtCurrency(r.expectedProfit)}
+                        </td>
+                        <td
+                          className={`px-2.5 py-2.5 text-right font-semibold whitespace-nowrap ${
+                            r.grossProfit < 0 ? 'text-rose-700' : 'text-slate-900'
+                          }`}
+                        >
                           {fmtCurrency(r.grossProfit)}
+                        </td>
+                        <td
+                          className={`px-2.5 py-2.5 text-right font-black whitespace-nowrap ${
+                            r.profitVariance === null
+                              ? 'text-slate-400'
+                              : r.profitVariance < 0
+                              ? 'text-rose-700'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          {fmtSignedCurrency(r.profitVariance)}
                         </td>
                         <td
                           className={`px-2.5 py-2.5 text-right font-black ${
@@ -633,6 +830,19 @@ export default function PmAnalyticsPanel() {
                           >
                             {fmtPct(j.grossMarginPercent)}
                           </strong>
+                          {j.profitVariance !== null && (
+                            <>
+                              {' '}
+                              • Var:{' '}
+                              <strong
+                                className={
+                                  j.profitVariance < 0 ? 'text-rose-700' : 'text-emerald-700'
+                                }
+                              >
+                                {fmtSignedCurrency(j.profitVariance)}
+                              </strong>
+                            </>
+                          )}
                         </div>
                         <div className="flex flex-wrap gap-1">
                           {j.reasons.map((rs, idx) => (

@@ -25,6 +25,7 @@ import { getPmInitials } from '../src/lib/jobs/createJobFromBid';
 import { getSearchCapabilities } from '../src/lib/search/capabilities';
 import { computeEstimatorAnalytics } from '../src/lib/analytics/estimatorMetrics';
 import { computePmAnalytics } from '../src/lib/analytics/pmMetrics';
+import { fetchAllRows } from '../src/lib/supabase/fetchAll';
 
 let passed = 0;
 function check(name: string, fn: () => void) {
@@ -484,6 +485,152 @@ check('PM analytics excludes unassigned jobs and rolls up margin (PO+CC), COs, b
   assert.equal(res.pms[0].avgDaysToFirstPo, 2);
   assert.equal(res.pms[0].onTimeInstallPercent, 100);
   assert.equal(res.topSuppliers[0].onTimeDeliveryRate, 100);
+  // No quote cart or line_items unitCost -> expectedProfit/variance stay null (never fake 100%)
+  assert.equal(res.kpis.expectedCoverageJobs, 0);
+  assert.equal(res.kpis.expectedProfit, null);
+  assert.equal(res.kpis.profitVariance, null);
+  assert.equal(res.reconciliation.totalJobsFetched, 2);
+  assert.equal(res.reconciliation.unassignedExcludedCount, 1);
+  assert.equal(res.reconciliation.matchedPosCount, 1);
+  assert.equal(res.reconciliation.cancelledPosCount, 1);
 });
 
-console.log(`\n🎉 ALL ${passed} CORE REGRESSION TESTS PASSED!`);
+check('PM analytics computes Expected vs Actual Profit & Variance cleanly across active + completed jobs and COs', () => {
+  const res = computePmAnalytics({
+    now: new Date('2026-12-22T12:00:00Z'),
+    range: 'all_time',
+    includeHistorical: true,
+    activePms: ['Steven'],
+    jobs: [
+      // j1: active, linked quote cart (material 5500 + freight 500 = 6000 expected cost)
+      // Base Quote 10000 + CO +1000 - CO 500 = 10500 revised contract
+      // Actual POs: 6000 + 600 = 6600 (COs NOT added as separate cost!)
+      // Expected Profit = 10000 - 6000 = 4000 (40.0%)
+      // Actual Profit = 10500 - 6600 = 3900 (37.1%)
+      // Variance = 3900 - 4000 = -100
+      {
+        id: 'j1',
+        contract_id: 'c1',
+        job_number: '26-2001ST',
+        project_name: 'Cart Job',
+        project_manager: 'Steven',
+        status: 'ordered',
+        quote_amount: 10000,
+        created_at: '2026-12-01T00:00:00Z',
+        is_historical_import: false,
+      },
+      // j2: completed historical job with line_items unitCost fallback (qty 2 * 1500 = 3000)
+      // Base Quote 5000, Actual PO 2500 -> Expected Profit = 2000, Actual Profit = 2500, Variance = +500
+      {
+        id: 'j2',
+        job_number: '23-0500ST',
+        project_name: 'Historical Completed With Costs',
+        project_manager: 'Steven',
+        status: 'completed',
+        quote_amount: 5000,
+        line_items: [{ quantity: 2, unitCost: 1500, unitPrice: 2500 }],
+        created_at: '2023-05-01T00:00:00Z',
+        updated_at: '2023-06-01T00:00:00Z',
+        is_historical_import: true,
+      },
+      // j3: completed historical job with NO cost baseline (sell-only unitPrice must NOT fake cost)
+      // Base Quote 8000, Actual PO 6000 -> Actual Profit = 2000, excluded from Expected/Variance comparison
+      {
+        id: 'j3',
+        job_number: '22-0400ST',
+        project_name: 'Historical Completed No Costs',
+        project_manager: 'Steven',
+        status: 'closed',
+        quote_amount: 8000,
+        line_items: [{ quantity: 1, unitPrice: 8000 }],
+        created_at: '2022-04-01T00:00:00Z',
+        updated_at: '2022-05-01T00:00:00Z',
+        is_historical_import: true,
+      },
+    ],
+    quoteCarts: [
+      {
+        id: 'qc1',
+        contract_id: 'c1',
+        markup_percent: 20,
+        sections: [{ id: 's1', name: 'Accessories', pricingMode: 'furnish_and_install', markupPercent: 20, freight: 500, taxPercent: 0, installCost: 0 }],
+        items: [{ priceItemId: 'p1', manufacturer: 'Bobrick', sku: 'B1', description: 'Disp', quantity: 5, unitCost: 1100, section: 'Accessories' }],
+        updated_at: '2026-12-01T12:00:00Z',
+      },
+    ],
+    purchaseOrders: [
+      { id: 'po1', job_id: 'j1', vendor: 'Bobrick', status: 'ordered', total_cost: 6000, created_at: '2026-12-02T00:00:00Z' },
+      { id: 'po2', job_id: 'j1', vendor: 'Scranton', status: 'ordered', total_cost: 600, created_at: '2026-12-04T00:00:00Z' },
+      { id: 'po3', job_id: 'j2', vendor: 'ASI', status: 'received', total_cost: 2500, created_at: '2023-05-10T00:00:00Z' },
+      { id: 'po4', job_id: 'j3', vendor: 'ASI', status: 'received', total_cost: 6000, created_at: '2022-04-10T00:00:00Z' },
+    ],
+    changeOrders: [
+      // +$1000 addition (changes contract only) & -$500 deduction (changes contract only)
+      { id: 'co1', job_id: 'j1', type: 'addition', amount: 1000, status: 'approved', approved_at: '2026-12-03T00:00:00Z' },
+      { id: 'co2', job_id: 'j1', type: 'deduction', amount: 500, status: 'billed', approved_at: '2026-12-05T00:00:00Z' },
+    ],
+    payApplications: [],
+    installTickets: [],
+    fieldSubmissions: [],
+  });
+
+  // All 3 jobs (1 active + 2 completed) reconcile cleanly
+  assert.equal(res.kpis.activeJobs, 1);
+  assert.equal(res.kpis.completedJobs, 2);
+  assert.equal(res.kpis.evaluatedJobs, 3);
+  assert.equal(res.reconciliation.historicalExcludedCount, 0);
+  // Total Contract = 10500 + 5000 + 8000 = 23500
+  assert.equal(res.kpis.revisedContractAmount, 23500);
+  // Total PO+CC Cost = 6600 + 2500 + 6000 = 15100 (COs NOT added as cost!)
+  assert.equal(res.kpis.totalCost, 15100);
+  // Actual Profit = 23500 - 15100 = 8400
+  assert.equal(res.kpis.grossProfit, 8400);
+  assert.equal(res.kpis.grossMarginPercent, 35.7);
+  // Expected Profit baseline only covers j1 + j2 (2 jobs, NOT j3)
+  assert.equal(res.kpis.expectedCoverageJobs, 2);
+  assert.equal(res.kpis.expectedBaseContract, 15000);
+  assert.equal(res.kpis.expectedCost, 9000);
+  assert.equal(res.kpis.expectedProfit, 6000);
+  assert.equal(res.kpis.expectedMarginPercent, 40);
+  // Matched Actual Profit on j1 + j2 = 3900 + 2500 = 6400 -> Variance = +400
+  assert.equal(res.kpis.expectedMatchedActualProfit, 6400);
+  assert.equal(res.kpis.profitVariance, 400);
+  assert.equal(res.pms[0].profitVariance, 400);
+  assert.equal(res.reconciliation.matchedPosCount, 4);
+});
+
+async function runAsyncChecks() {
+  // Verify fetchAllRows paginates past PostgREST's 1,000-row cap
+  const fakeRows = Array.from({ length: 2500 }, (_, i) => ({ id: i + 1 }));
+  let callCount = 0;
+  const res = await fetchAllRows(
+    async (from, to) => {
+      callCount += 1;
+      return { data: fakeRows.slice(from, to + 1), error: null };
+    },
+    { pageSize: 1000, maxRows: 10000 }
+  );
+  assert.equal(res.error, null);
+  assert.equal(res.truncated, false);
+  assert.equal(res.data.length, 2500);
+  assert.equal(callCount, 3);
+  console.log('✓ fetchAllRows paginates cleanly past 1,000-row cap');
+  passed += 1;
+
+  // Verify truncation flag fires when maxRows is reached on a full page
+  const truncRes = await fetchAllRows(
+    async (from, to) => ({ data: fakeRows.slice(from, to + 1), error: null }),
+    { pageSize: 1000, maxRows: 2000 }
+  );
+  assert.equal(truncRes.data.length, 2000);
+  assert.equal(truncRes.truncated, true);
+  console.log('✓ fetchAllRows flags truncation when maxRows cap is hit');
+  passed += 1;
+
+  console.log(`\n🎉 ALL ${passed} CORE REGRESSION TESTS PASSED!`);
+}
+
+runAsyncChecks().catch((err) => {
+  console.error('Async test failed:', err);
+  process.exit(1);
+});
