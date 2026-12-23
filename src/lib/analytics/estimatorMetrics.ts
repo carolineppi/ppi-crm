@@ -343,10 +343,12 @@ export function computeEstimatorAnalytics(params: {
       bids.map((b) => jobByBid.get(b.id)).find(Boolean) ||
       null;
 
-    // Resolve estimator name
+    // Resolve estimator name (supports projected JSON aliases and full objects)
     const estName = String(
       contract?.assigned_estimator_name ||
         job?.estimator_name ||
+        bids.find((b) => b.raw_estimator || b.raw_payload?.assigned_estimator_name)
+          ?.raw_estimator ||
         bids.find((b) => b.raw_payload?.assigned_estimator_name)?.raw_payload
           ?.assigned_estimator_name ||
         'Unassigned'
@@ -355,9 +357,11 @@ export function computeEstimatorAnalytics(params: {
       estimatorNameSet.add(estName);
     }
 
-    // Resolve platform
+    // Resolve platform (supports projected JSON aliases and full objects)
     const platformRaw =
+      bids.find((b) => b.raw_platform || b.raw_payload?.platform)?.raw_platform ||
       bids.find((b) => b.raw_payload?.platform)?.raw_payload?.platform ||
+      bids.find((b) => b.ai_platform || b.ai_analysis?.platform)?.ai_platform ||
       bids.find((b) => b.ai_analysis?.platform)?.ai_analysis?.platform ||
       null;
     const platform = normalizePlatform(platformRaw);

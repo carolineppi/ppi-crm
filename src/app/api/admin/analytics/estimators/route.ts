@@ -37,33 +37,39 @@ export async function GET(request: NextRequest) {
         supabase
           .from('contracts')
           .select(
-            'id, contract_number, project_name, status, assigned_estimator_name, bid_due_date, quote_amount, winning_bid_id, job_id, created_at, updated_at'
+            'id, status, assigned_estimator_name, bid_due_date, quote_amount, created_at, updated_at'
           )
           .order('id', { ascending: true })
           .range(from, to)
       ),
+      // Project only the 3 tiny JSON fields needed instead of pulling full raw_payload/ai_analysis blobs
       fetchAllRows((from, to) =>
         supabase
           .from('bid_requests')
           .select(
-            'id, contract_id, bid_number, project_name, client_company, bid_due_date, email_received_at, created_at, updated_at, triage_status, estimator_status, raw_payload, ai_analysis'
+            'id, contract_id, client_company, bid_due_date, email_received_at, created_at, triage_status, estimator_status, raw_platform:raw_payload->>platform, raw_estimator:raw_payload->>assigned_estimator_name, ai_platform:ai_analysis->>platform'
           )
           .order('id', { ascending: true })
           .range(from, to)
       ),
-      fetchAllRows((from, to) =>
-        supabase
+      // Skip loading thousands of historical jobs when includeHistorical is off
+      fetchAllRows((from, to) => {
+        let q = supabase
           .from('jobs')
           .select(
-            'id, bid_request_id, contract_id, job_number, project_name, client_company, estimator_name, project_manager, quote_amount, status, won_confirmed_at, created_at, is_historical_import'
+            'id, bid_request_id, contract_id, estimator_name, quote_amount, status, won_confirmed_at, created_at, is_historical_import'
           )
-          .order('id', { ascending: true })
-          .range(from, to)
-      ),
+          .neq('status', 'cancelled')
+          .order('id', { ascending: true });
+        if (!includeHistorical) {
+          q = q.eq('is_historical_import', false);
+        }
+        return q.range(from, to);
+      }),
       fetchAllRows((from, to) =>
         supabase
           .from('job_quote_carts')
-          .select('id, bid_request_id, contract_id, status, markup_percent, items, sections, updated_at, created_at')
+          .select('id, bid_request_id, contract_id, markup_percent, items, sections, updated_at, created_at')
           .order('id', { ascending: true })
           .range(from, to)
       ),
