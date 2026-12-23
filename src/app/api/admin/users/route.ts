@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireApiAuth } from '@/lib/auth/rbac';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { syncUserProfileToHrWorker } from '@/lib/hr/syncWorkerProfile';
 
 export async function GET() {
   const { ctx, errorResponse } = await requireApiAuth(['admin']);
@@ -8,7 +9,7 @@ export async function GET() {
 
   const [usersRes, installersRes] = await Promise.all([
     ctx.ssr.from('user_profiles').select('*').order('full_name', { ascending: true }),
-    ctx.ssr.from('installers').select('id, name, crew_name').order('name', { ascending: true }),
+    ctx.ssr.from('installers').select('id, name, company_name').order('name', { ascending: true }),
   ]);
 
   if (usersRes.error) {
@@ -73,6 +74,8 @@ export async function POST(request: NextRequest) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
+
+  await syncUserProfileToHrWorker(createServerSupabaseClient(), data);
 
   return NextResponse.json({ user: data });
 }
@@ -176,6 +179,14 @@ export async function PATCH(request: NextRequest) {
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  if (
+    body.fullName !== undefined ||
+    body.isActive !== undefined ||
+    body.installerId !== undefined
+  ) {
+    await syncUserProfileToHrWorker(createServerSupabaseClient(), data);
   }
 
   return NextResponse.json({ user: data });

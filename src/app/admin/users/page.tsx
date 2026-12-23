@@ -250,7 +250,7 @@ export default function AdminUsersPage() {
                           <option value="">None</option>
                           {installers.map((inst) => (
                             <option key={inst.id} value={inst.id}>
-                              {inst.name} {inst.crew_name ? `(${inst.crew_name})` : ''}
+                              {inst.name} {inst.company_name ? `(${inst.company_name})` : ''}
                             </option>
                           ))}
                         </select>

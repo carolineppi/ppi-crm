@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -7,7 +7,7 @@ import SettingsView from '@/components/hr/SettingsView';
 import TSheetsSyncView from '@/components/hr/TSheetsSyncView';
 import SavedPayrollRoundsView from '@/components/hr/SavedPayrollRoundsView';
 import EmployeePayrollDashboard from '@/components/hr/EmployeePayrollDashboard';
-import { AppUser, DEFAULT_USERS, AppToolId, UserRole } from '@/lib/hr/auth';
+import { AppUser, AppToolId, mapCrmProfileToHrUser } from '@/lib/hr/auth';
 import { EmployeeJoinedData } from '@/types/payroll';
 import ContractIntakeView from '@/components/hr/ContractIntakeView';
 import InvoiceReviewView from '@/components/hr/InvoiceReviewView';
@@ -160,34 +160,16 @@ export type WorkspaceTool = 'dashboard' | 'invoices' | 'job_cp_reports' | 'contr
 
 export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { initialTool?: WorkspaceTool }) {
   const router = useRouter();
-  const [currentUser, setCurrentUser] = useState<AppUser>(DEFAULT_USERS[0]);
+  const [currentUser, setCurrentUser] = useState<AppUser>(() =>
+    mapCrmProfileToHrUser({ id: 'loading', full_name: 'Loading...', roles: ['hr'] })
+  );
 
   useEffect(() => {
     fetch('/api/me', { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        const p = data?.profile;
-        if (!p) return;
-        const roles: string[] = Array.isArray(p.roles) ? p.roles : [];
-        const mappedRole: UserRole = roles.includes('admin')
-          ? 'admin'
-          : roles.includes('accounting')
-            ? 'accounting'
-            : roles.includes('installer')
-              ? 'installer'
-              : 'hr';
-        setCurrentUser({
-          id: p.id || 'crm-user',
-          name: p.full_name || p.email || 'CRM User',
-          email: p.email || '',
-          role: mappedRole,
-          roleTitle: roles.join(', ').toUpperCase() || mappedRole.toUpperCase(),
-          avatarColor: mappedRole === 'admin' ? 'bg-[#142543] text-white' : 'bg-[#b84d94] text-white',
-          avatarIcon: mappedRole === 'admin' ? 'ðŸ›¡ï¸' : 'ðŸ‘©â€ðŸ’¼',
-          description: '',
-          canManageUsers: mappedRole === 'admin',
-          allowedTools: DEFAULT_USERS[0].allowedTools,
-        });
+        if (!data?.profile) return;
+        setCurrentUser(mapCrmProfileToHrUser(data.profile));
       })
       .catch(() => {});
   }, []);
@@ -199,11 +181,15 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
   // Helper to check tool permission for the current active user
   const canAccessTool = (toolId: AppToolId): boolean => {
     if (!currentUser) return false;
-    if (currentUser.id === 'caroline' || currentUser.role === 'admin') return true;
-    if (toolId === 'job_cp_reports' && (currentUser.id === 'jacki' || currentUser.role === 'hr' || currentUser.role === 'accounting')) return true;
+    if (currentUser.role === 'admin' || currentUser.roles?.includes('admin')) return true;
+    if (
+      toolId === 'job_cp_reports' &&
+      (currentUser.role === 'hr' || currentUser.role === 'accounting')
+    ) {
+      return true;
+    }
     return currentUser.allowedTools ? currentUser.allowedTools.includes(toolId) : true;
   };
-
   const [masterJobs, setMasterJobs] = useState<MasterJob[]>([]);
   const [isLoadingJobs, setIsLoadingJobs] = useState(true);
 

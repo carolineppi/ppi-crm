@@ -43,18 +43,32 @@ export async function GET(req: NextRequest) {
   const jobs = await fetchAllMasterJobs(supabase, {
     certifiedOnly,
     activeOnly,
-    limit: limitParam > 0 ? limitParam : 8000,
+    limit: limitParam > 0 ? limitParam : 50000,
   });
 
-  // Attach compliance profiles & wage schedules counts for certified/active jobs
-  const jobIds = jobs.slice(0, 500).map((j) => j.id);
-  let complianceMap = new Map<string, any>();
-  if (jobIds.length > 0 && (certifiedOnly || activeOnly)) {
-    const { data: profiles } = await supabase
-      .from('hr_job_compliance_profiles')
-      .select('job_id, wage_determination_number, required_form, jurisdiction, reporting_method, reporting_portal')
-      .in('job_id', jobIds);
-    complianceMap = new Map((profiles || []).map((p: any) => [p.job_id, p]));
+  // Attach compliance profiles in chunked batches (no 500-job cap)
+  const complianceMap = new Map<string, any>();
+  if (jobs.length > 0 && (certifiedOnly || activeOnly)) {
+    const chunkSize = 400;
+    const chunks: string[][] = [];
+    for (let i = 0; i < jobs.length; i += chunkSize) {
+      chunks.push(jobs.slice(i, i + chunkSize).map((j) => j.id));
+    }
+    const results = await Promise.all(
+      chunks.map((ids) =>
+        supabase
+          .from('hr_job_compliance_profiles')
+          .select(
+            'job_id, wage_determination_number, required_form, jurisdiction, reporting_method, reporting_portal'
+          )
+          .in('job_id', ids)
+      )
+    );
+    for (const r of results) {
+      for (const p of r.data || []) {
+        complianceMap.set(p.job_id, p);
+      }
+    }
   }
 
   const enriched = jobs.map((j) => ({

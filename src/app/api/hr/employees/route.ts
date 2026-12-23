@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
   // Also fetch CRM user_profiles and installers so HR can see linked status
   const [{ data: userProfiles }, { data: installers }] = await Promise.all([
     supabase.from('user_profiles').select('id, email, full_name, primary_role, roles, is_active'),
-    supabase.from('installers').select('id, company_name, contact_name, email, phone, is_active'),
+    supabase.from('installers').select('id, name, company_name, email, phone, is_active'),
   ]);
 
   const upMap = new Map((userProfiles || []).map((u: any) => [u.id, u]));

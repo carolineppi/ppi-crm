@@ -9,7 +9,7 @@ export async function POST() {
 
   const [{ data: crmUsers }, { data: crmInstallers }, { data: existingWorkers }] = await Promise.all([
     supabase.from('user_profiles').select('id, email, full_name, primary_role, roles, is_active'),
-    supabase.from('installers').select('id, company_name, contact_name, email, phone, is_active'),
+    supabase.from('installers').select('id, name, company_name, email, phone, is_active'),
     supabase.from('hr_worker_profiles').select('id, user_profile_id, installer_id, first_name, last_name, email'),
   ]);
 
@@ -83,7 +83,7 @@ export async function POST() {
     if (byInstallerId.has(inst.id)) continue;
 
     const emailKey = inst.email ? String(inst.email).toLowerCase() : '';
-    const nameKey = (inst.contact_name || inst.company_name || '').trim().toLowerCase();
+    const nameKey = (inst.name || inst.company_name || '').trim().toLowerCase();
     const matchId = (emailKey && byEmail.get(emailKey)) || (nameKey && byName.get(nameKey));
 
     if (matchId) {
@@ -97,7 +97,7 @@ export async function POST() {
         .eq('id', matchId);
       linkedInstallers++;
     } else {
-      const displayName = (inst.contact_name || inst.company_name || 'Subcontractor').trim();
+      const displayName = (inst.name || inst.company_name || 'Subcontractor').trim();
       const parts = displayName.split(/\s+/);
       const firstName = parts[0] || displayName;
       const lastName = parts.slice(1).join(' ');

@@ -1,6 +1,6 @@
-import { supabase } from '@/lib/hr/supabase';
+import type { UserRole as CrmUserRole } from '@/lib/auth/roles';
 
-export type UserRole = 'admin' | 'hr' | 'accounting' | 'installer';
+export type UserRole = CrmUserRole;
 
 export type AppToolId =
   | 'invoices'
@@ -13,7 +13,6 @@ export type AppToolId =
   | 'employee_payroll'
   | 'accounting_queue'
   | 'settings';
-
 
 export interface ToolDefinition {
   id: AppToolId;
@@ -28,72 +27,75 @@ export const ALL_TOOLS: ToolDefinition[] = [
     id: 'invoices',
     name: 'Invoice Processing & Job Matcher',
     category: 'Billing & Invoicing',
-    icon: 'ðŸ“‘',
+    icon: '🧾',
     description: 'Auto-detect project codes, resolve handwriting, link contractor piece-rate invoices.',
   },
   {
     id: 'job_cp_reports',
     name: 'Job Certified Payroll Forms & Invoices',
     category: 'Certified Payroll & Compliance',
-    icon: 'ðŸ“‹',
+    icon: '📋',
     description: 'Group approved invoices by job, verify calculated prevailing wages, and fill out WH-347, PA LLC-25, and VA DOLI forms.',
   },
   {
     id: 'contract_intake',
     name: 'Contract & Project Intake Assistant',
     category: 'Contracts & Compliance',
-    icon: 'ðŸ“‹',
+    icon: '📄',
     description: 'AI Prevailing wage scanner, Davis-Bacon clause extraction, DOL wage schedules.',
   },
   {
     id: 'tsheets_sync',
     name: 'TSheets Timecard Sync & ConnectPay Batch',
     category: 'Payroll & Timecards',
-    icon: 'â±ï¸',
+    icon: '⏱️',
     description: 'Timecard shifts, certified job splitting, overtime, and ConnectPay batch export.',
   },
   {
     id: 'saved_rounds',
     name: 'Saved Payroll Rounds & Batches Archive',
     category: 'Audit & Records',
-    icon: 'ðŸ“',
+    icon: '🗂️',
     description: 'Multi-year historical payroll archive, closeout boxes, and past round line items.',
   },
   {
     id: 'audit_vault',
     name: 'Compliance Audit Vault & WH-347',
     category: 'Audit & Records',
-    icon: 'ðŸ—„ï¸',
+    icon: '🗄️',
     description: 'Permanent compliance ledger, DOL WH-347 reports, and paper folder tracking.',
   },
   {
     id: 'master_directory',
     name: 'Master Jobs & Wage Schedules Directory',
     category: 'Operations',
-    icon: 'ðŸ¢',
+    icon: '🏗️',
     description: 'Full jobs database, certified vs commercial status, project site addresses.',
   },
   {
     id: 'employee_payroll',
     name: 'Employee Payroll Personnel & Benefits',
     category: 'Personnel & HR',
-    icon: 'ðŸ‘¥',
+    icon: '👥',
     description: 'Trackable base rates, vacation, holiday, profit-sharing, 401(k), and health insurance.',
   },
   {
     id: 'settings',
     name: 'HR & Database Settings Manager',
     category: 'Administration',
-    icon: 'âš™ï¸',
+    icon: '⚙️',
     description: 'Company workers registry, master jobs CRUD, labor trades, and prevailing wage setups.',
   },
 ];
+
+export const ALL_TOOL_IDS: AppToolId[] = ALL_TOOLS.map((t) => t.id);
 
 export interface AppUser {
   id: string;
   name: string;
   email: string;
   role: UserRole;
+  roles?: UserRole[];
   roleTitle: string;
   avatarColor: string;
   avatarIcon: string;
@@ -103,268 +105,82 @@ export interface AppUser {
   accessToken?: string;
 }
 
-export const DEFAULT_USERS: AppUser[] = [
-  {
-    id: 'caroline',
-    name: 'Caroline',
-    email: 'caroline@cfas.internal',
-    role: 'admin',
-    roleTitle: 'System Administrator',
-    avatarColor: 'bg-purple-600 border-purple-400 text-purple-100',
-    avatarIcon: 'ðŸ‘‘',
-    description: 'Full administrative access to all tools, user management, and company payroll systems.',
-    canManageUsers: true,
-    allowedTools: [
-      'invoices',
-      'job_cp_reports',
-      'contract_intake',
-      'tsheets_sync',
-      'saved_rounds',
-      'audit_vault',
-      'master_directory',
-      'employee_payroll',
-      'settings',
-    ],
-  },
-  {
-    id: 'jacki',
-    name: 'Jacki',
-    email: 'jacki@cfas.internal',
-    role: 'hr',
-    roleTitle: 'HR & Prevailing Wage Compliance',
-    avatarColor: 'bg-blue-600 border-blue-400 text-blue-100',
-    avatarIcon: 'ðŸ“‹',
-    description: 'Manages employee records, TSheets timecard reconciliation, fringe deductions, and certified payroll reporting.',
-    allowedTools: [
-      'invoices',
-      'job_cp_reports',
-      'contract_intake',
-      'tsheets_sync',
-      'saved_rounds',
-      'employee_payroll',
-      'audit_vault',
-      'master_directory',
-      'settings',
-    ],
-  },
-  {
-    id: 'meredith',
-    name: 'Meredith',
-    email: 'meredith@cfas.internal',
-    role: 'accounting',
-    roleTitle: 'Accounting & Payroll Officer',
-    avatarColor: 'bg-emerald-600 border-emerald-400 text-emerald-100',
-    avatarIcon: 'ðŸ’¼',
-    description: 'Reconciles piece rates, verifies payroll rounds, processes subcontractor checks, and exports to ConnectPay.',
-    allowedTools: [
-      'invoices',
-      'job_cp_reports',
-      'tsheets_sync',
-      'saved_rounds',
-      'employee_payroll',
-      'audit_vault',
-    ],
-  },
-  {
-    id: 'jared',
-    name: 'Jared',
-    email: 'jared@cfas.internal',
-    role: 'installer',
-    roleTitle: 'Installation Lead / Field Supervisor',
-    avatarColor: 'bg-amber-600 border-amber-400 text-amber-100',
-    avatarIcon: 'ðŸ”¨',
-    description: 'Approves subcontractor invoices, reviews timesheets, and coordinates field installation project codes.',
-    allowedTools: [
-      'invoices',
-      'tsheets_sync',
-      'master_directory',
-    ],
-  },
-  {
-    id: 'scott',
-    name: 'Scott',
-    email: 'scott@cfas.internal',
-    role: 'installer',
-    roleTitle: 'Installation Lead / Field Supervisor',
-    avatarColor: 'bg-orange-600 border-orange-400 text-orange-100',
-    avatarIcon: 'ðŸ“',
-    description: 'Approves subcontractor invoices, inspects project wage scale classifications, and verifies field hours.',
-    allowedTools: [
-      'invoices',
-      'tsheets_sync',
-      'master_directory',
-    ],
-  },
-];
-
-const AUTH_STORAGE_KEY = 'cfas_payroll_current_user_v2';
-const USERS_REGISTRY_KEY = 'cfas_payroll_users_registry_v2';
-
-export function getAllUsers(): AppUser[] {
-  if (typeof window === 'undefined') return DEFAULT_USERS;
-  try {
-    const raw = localStorage.getItem(USERS_REGISTRY_KEY);
-    if (!raw) {
-      localStorage.setItem(USERS_REGISTRY_KEY, JSON.stringify(DEFAULT_USERS));
-      return DEFAULT_USERS;
-    }
-    const parsed: AppUser[] = JSON.parse(raw);
-    const merged = DEFAULT_USERS.map((defUser) => {
-      const stored = parsed.find((u) => u.id === defUser.id);
-      if (!stored) return defUser;
-      // Always ensure default tools are included so newly introduced tools appear for stored users
-      const mergedAllowedTools = Array.from(
-        new Set([...(stored.allowedTools || []), ...(defUser.allowedTools || [])])
-      );
-      return {
-        ...defUser,
-        ...stored,
-        allowedTools: mergedAllowedTools,
-        email: defUser.email || stored.email || `${defUser.id}@cfas.internal`,
-        role: defUser.id === 'caroline' ? ('admin' as UserRole) : (stored.role || defUser.role),
-        canManageUsers: defUser.id === 'caroline' ? true : stored.canManageUsers,
-      };
-    });
-    // Persist healed merged registry back to localStorage
-    localStorage.setItem(USERS_REGISTRY_KEY, JSON.stringify(merged));
-    return merged;
-  } catch (e) {
-    console.error('Error reading users registry:', e);
-    return DEFAULT_USERS;
+/**
+ * Derives HR workspace tool access directly from unified CRM user_profiles.roles.
+ */
+export function getDefaultToolsForRoles(roles: string[]): AppToolId[] {
+  if (roles.includes('admin') || roles.includes('hr')) {
+    return [...ALL_TOOL_IDS];
   }
-}
-
-export function saveAllUsers(users: AppUser[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(USERS_REGISTRY_KEY, JSON.stringify(users));
-  } catch (e) {
-    console.error('Error saving users registry:', e);
+  const tools = new Set<AppToolId>();
+  if (roles.includes('accounting')) {
+    tools.add('invoices');
+    tools.add('job_cp_reports');
+    tools.add('tsheets_sync');
+    tools.add('saved_rounds');
+    tools.add('employee_payroll');
+    tools.add('audit_vault');
+    tools.add('accounting_queue');
   }
-}
-
-export function getStoredUser(): AppUser | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    const users = getAllUsers();
-    const found = users.find((u) => u.id === parsed.id);
-    if (!found) return null;
-    return {
-      ...found,
-      accessToken: parsed.accessToken,
-    };
-  } catch (e) {
-    console.error('Error loading stored user:', e);
-    return null;
+  if (roles.includes('pm')) {
+    tools.add('invoices');
+    tools.add('job_cp_reports');
+    tools.add('contract_intake');
+    tools.add('master_directory');
   }
-}
-
-export function saveStoredUser(user: AppUser | null): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (user) {
-      localStorage.setItem(
-        AUTH_STORAGE_KEY,
-        JSON.stringify({
-          id: user.id,
-          accessToken: user.accessToken,
-          loggedInAt: new Date().toISOString(),
-        })
-      );
-    } else {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-    }
-  } catch (e) {
-    console.error('Error saving user session:', e);
+  if (roles.includes('install_coordinator') || roles.includes('installer')) {
+    tools.add('invoices');
+    tools.add('tsheets_sync');
+    tools.add('master_directory');
   }
+  if (tools.size === 0) {
+    tools.add('master_directory');
+  }
+  return Array.from(tools);
 }
 
 /**
- * Authenticates against Supabase Auth using email and password,
- * returning the typed AppUser with real cryptographic session JWT.
+ * Maps a CRM user_profiles row (from /api/me or Supabase) into the HR view model.
  */
-export async function signInWithSupabase(
-  email: string,
-  password: string = 'Password123!'
-): Promise<{ user: AppUser; accessToken: string }> {
-  const cleanEmail = (email || '').trim().toLowerCase();
-  if (!cleanEmail) {
-    throw new Error('Email address is required to sign in.');
-  }
+export function mapCrmProfileToHrUser(profile: {
+  id?: string | null;
+  full_name?: string | null;
+  email?: string | null;
+  primary_role?: string | null;
+  roles?: string[] | null;
+}): AppUser {
+  const roles = (
+    Array.isArray(profile.roles) && profile.roles.length > 0
+      ? profile.roles
+      : profile.primary_role
+        ? [profile.primary_role]
+        : ['installer']
+  ) as UserRole[];
 
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: cleanEmail,
-    password: password || 'Password123!',
-  });
-  if (error || !data.user || !data.session) {
-    throw new Error(error?.message || 'Supabase authentication failed');
-  }
+  const primaryRole: UserRole = roles.includes('admin')
+    ? 'admin'
+    : roles.includes('hr')
+      ? 'hr'
+      : roles.includes('accounting')
+        ? 'accounting'
+        : roles.includes('pm')
+          ? 'pm'
+          : roles.includes('install_coordinator')
+            ? 'install_coordinator'
+            : (roles[0] || 'installer');
 
-  const appUserId = data.user.user_metadata?.app_user_id || email.split('@')[0];
-  const allUsers = getAllUsers();
-  const matched = allUsers.find((u) => u.id === appUserId || u.email === email) || {
-    id: appUserId,
-    email: data.user.email || email,
-    name: data.user.user_metadata?.name || 'Staff User',
-    role: (data.user.user_metadata?.role as UserRole) || 'installer',
-    roleTitle: 'Authorized Staff',
-    avatarColor: 'bg-slate-700 text-slate-200',
-    avatarIcon: 'ðŸ‘¤',
-    description: 'Authenticated employee',
-    allowedTools: ['master_directory' as AppToolId],
+  const isAdmin = roles.includes('admin');
+  return {
+    id: profile.id || 'crm-user',
+    name: profile.full_name || profile.email || 'CRM User',
+    email: profile.email || '',
+    role: primaryRole,
+    roles,
+    roleTitle: roles.join(', ').toUpperCase(),
+    avatarColor: isAdmin ? 'bg-[#142543] text-white' : 'bg-[#b84d94] text-white',
+    avatarIcon: isAdmin ? '🛡️' : '👤',
+    description: '',
+    canManageUsers: isAdmin,
+    allowedTools: getDefaultToolsForRoles(roles),
   };
-
-  const authenticatedUser: AppUser = {
-    ...matched,
-    email: data.user.email || email,
-    accessToken: data.session.access_token,
-  };
-
-  saveStoredUser(authenticatedUser);
-  return { user: authenticatedUser, accessToken: data.session.access_token };
-}
-
-/**
- * Signs out from Supabase Auth and removes local tokens.
- */
-export async function signOutSupabase(): Promise<void> {
-  try {
-    await supabase.auth.signOut();
-  } catch (err) {
-    console.warn('Sign out warning:', err);
-  } finally {
-    saveStoredUser(null);
-  }
-}
-
-/**
- * Validates active Supabase session on client load.
- */
-export async function getActiveSupabaseSession(): Promise<AppUser | null> {
-  try {
-    const { data: { session }, error } = await supabase.auth.getSession();
-    if (error || !session || !session.user) {
-      return null;
-    }
-
-    const email = session.user.email || '';
-    const appUserId = session.user.user_metadata?.app_user_id || email.split('@')[0];
-    const allUsers = getAllUsers();
-    const matched = allUsers.find((u) => u.id === appUserId || u.email === email);
-    if (!matched) return null;
-
-    const user: AppUser = {
-      ...matched,
-      email,
-      accessToken: session.access_token,
-    };
-    saveStoredUser(user);
-    return user;
-  } catch (err) {
-    console.warn('Error reading active Supabase session:', err);
-    return null;
-  }
 }

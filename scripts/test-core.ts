@@ -26,6 +26,7 @@ import { getSearchCapabilities } from '../src/lib/search/capabilities';
 import { computeEstimatorAnalytics } from '../src/lib/analytics/estimatorMetrics';
 import { computePmAnalytics } from '../src/lib/analytics/pmMetrics';
 import { fetchAllRows, fetchAllRowsParallel } from '../src/lib/supabase/fetchAll';
+import { rankSearchItems } from '../src/lib/search/ranking';
 
 let passed = 0;
 function check(name: string, fn: () => void) {
@@ -659,6 +660,61 @@ check('Historical jobs use created_at (not upload updated_at) and fall back to i
   assert.equal(allTime.kpis.expectedCost, 7000);
   assert.equal(allTime.kpis.expectedMatchedActualCost, 7707.45);
   assert.equal(allTime.kpis.costVariance, 707.45);
+});
+
+check('Global search ranking floats exact customer/job matches above loose subtitle matches', () => {
+  const rankedCustomer = rankSearchItems('Partition Plus', [
+    {
+      id: 'b1',
+      type: 'bid',
+      title: '[BID-26-100] Elementary School Restrooms',
+      subtitle: 'Partition Plus • Steven Gross',
+      href: '/estimator',
+      matchKeys: ['BID-26-100', 'Elementary School Restrooms', 'Acme GC'],
+    },
+    {
+      id: 'j1',
+      type: 'job',
+      title: '[26-1200ST] Partition Plus Warehouse Annex Phase 2',
+      subtitle: 'Acme GC • PM: Steven',
+      href: '/jobs/j1',
+      matchKeys: ['26-1200ST', 'Partition Plus Warehouse Annex Phase 2', 'Acme GC'],
+    },
+    {
+      id: 'c1',
+      type: 'customer',
+      title: 'Partition Plus',
+      subtitle: '410-879-6200',
+      href: '/customers?search=Partition+Plus',
+      matchKeys: ['Partition Plus'],
+    },
+  ]);
+
+  assert.equal(rankedCustomer[0].type, 'customer');
+  assert.equal(rankedCustomer[0].id, 'c1');
+  assert.equal(rankedCustomer[1].type, 'job');
+  assert.equal(rankedCustomer[2].type, 'bid');
+
+  const rankedJob = rankSearchItems('26-1090SG', [
+    {
+      id: 'pa1',
+      type: 'bill',
+      title: '[26-1090SG] TEST Caroline — SOV #1',
+      subtitle: 'Draft',
+      href: '/accounting',
+      matchKeys: ['SOV #1', '26-1090SG', 'TEST Caroline'],
+    },
+    {
+      id: 'j2',
+      type: 'job',
+      title: '[26-1090SG] TEST Caroline',
+      subtitle: 'PM: Steven Gross',
+      href: '/jobs/j2',
+      matchKeys: ['26-1090SG', 'TEST Caroline'],
+    },
+  ]);
+  assert.equal(rankedJob[0].type, 'job');
+  assert.equal(rankedJob[0].id, 'j2');
 });
 
 async function runAsyncChecks() {

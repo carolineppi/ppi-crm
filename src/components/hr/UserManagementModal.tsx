@@ -18,19 +18,19 @@ export default function UserManagementModal({
 }: UserManagementModalProps) {
   const [users, setUsers] = useState<AppUser[]>(allUsers);
   const [selectedUserId, setSelectedUserId] = useState<string>(
-    allUsers.find((u) => u.id !== 'caroline')?.id || 'jacki'
+    allUsers[0]?.id || ''
   );
   const [hasSaved, setHasSaved] = useState(false);
 
-  // Security Gate: Caroline only
-  if (!currentUser.canManageUsers && currentUser.id !== 'caroline') {
+  // Security Gate: Admin only (backed by unified CRM /admin/users)
+  if (!currentUser.canManageUsers && currentUser.role !== 'admin') {
     return (
       <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
         <div className="bg-slate-900 border border-rose-600 rounded-2xl p-6 text-center max-w-md text-white">
-          <div className="text-3xl mb-2">ðŸš«</div>
+          <div className="text-3xl mb-2">🚫</div>
           <h3 className="text-lg font-bold text-rose-400">Access Denied</h3>
           <p className="text-xs text-slate-300 mt-2">
-            Only Administrator (Caroline) has permission to manage users, edit roles, and assign tool permissions.
+            Only CRM Administrators have permission to manage users, edit roles, and assign tool permissions.
           </p>
           <button
             onClick={onClose}

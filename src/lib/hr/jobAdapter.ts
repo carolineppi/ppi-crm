@@ -1,4 +1,5 @@
 import { SupabaseClient } from '@supabase/supabase-js';
+import { fetchAllRowsParallel } from '@/lib/supabase/fetchAll';
 
 export interface HrMasterJob {
   id: string;
@@ -72,40 +73,46 @@ export function mapCrmJobToMasterJob(j: any): HrMasterJob {
 export const LIGHTWEIGHT_HR_JOB_COLUMNS =
   'id, job_number, project_name, client_company, client_name, client_email, client_phone, address_street, address_city, address_county, address_state, address_zip, is_certified, cp_status, is_active, is_historical_import, estimator_name, project_manager, status, contract_url, google_drive_folder_url, determination_notes';
 
+/**
+ * Fetches master jobs from the shared `public.jobs` table using parallel
+ * keyset-safe pagination (no 1,000-row or 8,000-row silent truncation).
+ */
 export async function fetchAllMasterJobs(
   supabase: SupabaseClient,
   opts?: { certifiedOnly?: boolean; activeOnly?: boolean; limit?: number }
 ): Promise<HrMasterJob[]> {
-  const limit = opts?.limit ?? 8000;
-  const pageSize = 1000;
-  const rows: any[] = [];
-  let start = 0;
+  const maxRows = opts?.limit && opts.limit > 0 ? opts.limit : 50000;
 
-  while (rows.length < limit) {
-    let q = supabase
-      .from('jobs')
-      .select(LIGHTWEIGHT_HR_JOB_COLUMNS)
-      .order('is_historical_import', { ascending: true })
-      .order('job_number', { ascending: false })
-      .range(start, start + pageSize - 1);
+  const res = await fetchAllRowsParallel(
+    (from, to, withCount) => {
+      let q = supabase
+        .from('jobs')
+        .select(LIGHTWEIGHT_HR_JOB_COLUMNS, withCount ? { count: 'exact' } : undefined)
+        .order('id', { ascending: true });
 
-    if (opts?.certifiedOnly) {
-      q = q.eq('is_certified', true);
-    }
-    if (opts?.activeOnly) {
-      q = q.eq('is_historical_import', false);
-    }
+      if (opts?.certifiedOnly) {
+        q = q.eq('is_certified', true);
+      }
+      if (opts?.activeOnly) {
+        q = q.eq('is_historical_import', false);
+      }
 
-    const { data, error } = await q;
-    if (error) {
-      console.error('fetchAllMasterJobs error:', error.message);
-      break;
-    }
-    const batch = data || [];
-    rows.push(...batch);
-    if (batch.length < pageSize) break;
-    start += pageSize;
+      return q.range(from, to);
+    },
+    { pageSize: 1000, maxRows }
+  );
+
+  if (res.error) {
+    console.error('fetchAllMasterJobs error:', res.error.message);
+    return [];
   }
 
-  return rows.map(mapCrmJobToMasterJob);
+  return res.data
+    .map(mapCrmJobToMasterJob)
+    .sort((a, b) => {
+      const ha = a.is_historical_import ? 1 : 0;
+      const hb = b.is_historical_import ? 1 : 0;
+      if (ha !== hb) return ha - hb;
+      return (b.job_number || '').localeCompare(a.job_number || '');
+    });
 }

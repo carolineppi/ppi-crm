@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { syncInstallerToHrWorker } from '@/lib/hr/syncWorkerProfile';
 
 export async function PATCH(
   request: NextRequest,
@@ -78,6 +79,8 @@ export async function PATCH(
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
+
+    await syncInstallerToHrWorker(supabase, installer);
 
     return NextResponse.json({ installer });
   } catch (err: any) {

@@ -2,7 +2,6 @@
 
 import React, { useState, useRef } from 'react';
 import { EmployeeJoinedData } from '@/types/payroll';
-import { getStoredUser } from '@/lib/hr/auth';
 
 interface CsvUploadModalProps {
   isOpen: boolean;
@@ -54,15 +53,9 @@ export default function CsvUploadModal({
     formData.append('file', file);
 
     try {
-      const user = getStoredUser();
-      const headers: Record<string, string> = {};
-      if (user?.accessToken) {
-        headers['Authorization'] = `Bearer ${user.accessToken}`;
-      }
-
       const res = await fetch('/api/hr/employees/upload-csv', {
         method: 'POST',
-        headers,
+        credentials: 'same-origin',
         body: formData,
       });
 

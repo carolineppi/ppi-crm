@@ -14,7 +14,11 @@ export async function GET() {
       .order('sort_order', { ascending: true });
 
     if (mErr) {
-      return NextResponse.json({ status: 'success', milestones: [] });
+      return NextResponse.json({
+        status: 'success',
+        milestones: [],
+        notice: 'Legacy app_milestones table is not part of the unified CRM schema.',
+      });
     }
 
     const { data: tasks } = await supabase

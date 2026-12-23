@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { DEFAULT_WEEKLY_AVAILABILITY } from '@/lib/installers/availability';
+import { syncInstallerToHrWorker } from '@/lib/hr/syncWorkerProfile';
 
 export async function GET() {
   const { requireApiAuth } = await import('@/lib/auth/rbac');
@@ -135,6 +136,8 @@ export async function POST(request: NextRequest) {
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
+
+    await syncInstallerToHrWorker(supabase, installer);
 
     return NextResponse.json({ installer });
   } catch (err: any) {

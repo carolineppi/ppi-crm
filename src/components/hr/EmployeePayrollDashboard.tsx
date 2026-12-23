@@ -5,7 +5,6 @@ import EmployeePayrollTable from '@/components/hr/EmployeePayrollTable';
 import CsvUploadModal from '@/components/hr/CsvUploadModal';
 import EmployeeDetailModal from '@/components/hr/EmployeeDetailModal';
 import { EmployeeJoinedData, EmployeeDetailsSummary } from '@/types/payroll';
-import { getStoredUser } from '@/lib/hr/auth';
 
 interface EmployeePayrollDashboardProps {
   initialEmployees: EmployeeJoinedData[];
@@ -129,20 +128,10 @@ export default function EmployeePayrollDashboard({
     if (!selectedEmpSummary) return;
     const empId = selectedEmpSummary.employee.employee_id;
 
-    const user = getStoredUser();
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (user) {
-      headers['x-user-id'] = user.id;
-      headers['x-user-role'] = user.role;
-      headers['x-user-name'] = user.name;
-    }
-    if (user?.accessToken) {
-      headers['Authorization'] = `Bearer ${user.accessToken}`;
-    }
-
     const res = await fetch(`/api/hr/employees/${empId}/update`, {
       method: 'PUT',
-      headers,
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updatedData),
     });
 
@@ -275,53 +264,33 @@ export default function EmployeePayrollDashboard({
         },
       };
 
-      // Attempt to save to Supabase via browser client if tables exist
-      try {
-        const { supabase } = await import('@/lib/hr/supabase');
-        // Insert into employees
-        const { error: empErr } = await (supabase as any).from('employees').insert({
-          employee_id: newEmployeeId,
+      // Save through unified HR API (writes hr_worker_profiles, hr_payroll_rates, hr_fringe_benefits, audit log)
+      const saveRes = await fetch('/api/hr/employees', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           first_name: formData.first_name.trim(),
           last_name: formData.last_name.trim(),
+          worker_type: 'in_house',
           date_of_hire: formData.date_of_hire || null,
           status: formData.status,
-        });
-
-        if (!empErr) {
-          // Insert into payroll_rates
-          await (supabase as any).from('payroll_rates').insert({
-            rate_id: newRateId,
-            employee_id: newEmployeeId,
-            base_hourly_rate: Number(formData.base_hourly_rate) || 0,
-            vacation_rate: Number(formData.vacation_rate) || 0,
-            holiday_rate: Number(formData.holiday_rate) || 0,
-            profit_sharing_rate: formData.profit_sharing_rate
-              ? Number(formData.profit_sharing_rate)
-              : null,
-          });
-
-          // Insert into fringe_benefits
-          await (supabase as any).from('fringe_benefits').insert({
-            benefit_id: newBenefitId,
-            employee_id: newEmployeeId,
-            has_401k: Boolean(formData.has_401k),
-            has_health_insurance: Boolean(formData.has_health_insurance),
-          });
-
-          // Insert into unified workers table
-          await (supabase as any).from('workers').insert({
-            id: newEmployeeId,
-            first_name: formData.first_name.trim(),
-            last_name: formData.last_name.trim(),
-            worker_type: 'in_house',
-            date_of_hire: formData.date_of_hire || null,
-            status: formData.status,
-            is_active: formData.status === 'Active',
-          });
-        }
-      } catch (saveErr) {
-        console.warn('Direct client Supabase insert failed; updated local view:', saveErr);
+          is_active: formData.status === 'Active',
+          base_hourly_rate: Number(formData.base_hourly_rate) || 0,
+          vacation_rate: Number(formData.vacation_rate) || 0,
+          holiday_rate: Number(formData.holiday_rate) || 0,
+          profit_sharing_rate: formData.profit_sharing_rate
+            ? Number(formData.profit_sharing_rate)
+            : 0,
+          has_401k: Boolean(formData.has_401k),
+          has_health_insurance: Boolean(formData.has_health_insurance),
+        }),
+      });
+      const saveData = await saveRes.json().catch(() => ({}));
+      if (!saveRes.ok || !saveData.employee) {
+        throw new Error(saveData.error || 'Failed to save employee to database.');
       }
+      newRecord.employee_id = saveData.employee.id;
 
       setEmployees((prev) => [newRecord, ...prev]);
       setShowAddModal(false);

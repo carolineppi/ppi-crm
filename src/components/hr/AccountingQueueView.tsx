@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { API_BASE_URL } from '@/lib/hr/api';
-import { AppUser, DEFAULT_USERS } from '@/lib/hr/auth';
+import { AppUser } from '@/lib/hr/auth';
 
 export interface AccountingPayrollRound {
   id: string;
@@ -35,7 +35,7 @@ interface AccountingQueueViewProps {
 }
 
 export default function AccountingQueueView({
-  currentUser = DEFAULT_USERS[0],
+  currentUser,
   onBackToDashboard = () => {},
   onOpenSavedRounds,
 }: AccountingQueueViewProps) {
@@ -110,7 +110,7 @@ export default function AccountingQueueView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workflow_stage: nextStage,
-          actor_name: currentUser.name,
+          actor_name: currentUser?.name || 'Accounting',
           connectpay_confirmation_number: confNumber || null,
           notes: notes || null,
         }),
