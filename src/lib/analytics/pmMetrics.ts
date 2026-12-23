@@ -138,6 +138,27 @@ export interface PmAnalyticsResult {
   topSuppliers: SupplierSpendRow[];
   availablePms: string[];
   truncatedTables?: string[];
+  timings?: {
+    jobsMs: number;
+    posMs: number;
+    cosMs: number;
+    appsMs: number;
+    ticketsMs: number;
+    subsMs: number;
+    cartsMs: number;
+    profilesMs: number;
+    computeMs: number;
+    totalMs: number;
+    counts: {
+      jobs: number;
+      pos: number;
+      cos: number;
+      apps: number;
+      tickets: number;
+      subs: number;
+      carts: number;
+    };
+  };
 }
 
 function round1(n: number): number {
@@ -636,7 +657,7 @@ export function computePmAnalytics(params: {
       }
       if (s.form_type === 'cc_purchase' || s.form_type === 'pm_cc_purchase') {
         jobCcRowCount += 1;
-        const total = Number(s.data?.receiptTotal) || 0;
+        const total = Number(s.receipt_total ?? s.data?.receiptTotal) || 0;
         jobCcCostAllTime += total;
         if (inDateRange(s.submission_date || s.created_at, start, end)) {
           pmStats.periodCcSpend += total;

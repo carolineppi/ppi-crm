@@ -400,6 +400,20 @@ export default function PmAnalyticsPanel() {
             <span>Include Historical Imports</span>
           </label>
         </div>
+
+        {data?.timings && (
+          <div className="pt-2 border-t border-slate-100 text-[10px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span>Loaded in {(data.timings.totalMs / 1000).toFixed(2)}s</span>
+            <span>• jobs {data.timings.jobsMs}ms ({data.timings.counts.jobs.toLocaleString()})</span>
+            <span>• pos {data.timings.posMs}ms ({data.timings.counts.pos.toLocaleString()})</span>
+            <span>• cos {data.timings.cosMs}ms ({data.timings.counts.cos.toLocaleString()})</span>
+            <span>• apps {data.timings.appsMs}ms ({data.timings.counts.apps.toLocaleString()})</span>
+            <span>• subs {data.timings.subsMs}ms ({data.timings.counts.subs.toLocaleString()})</span>
+            <span>• tickets {data.timings.ticketsMs}ms ({data.timings.counts.tickets.toLocaleString()})</span>
+            <span>• carts {data.timings.cartsMs}ms ({data.timings.counts.carts.toLocaleString()})</span>
+            <span>• compute {data.timings.computeMs}ms</span>
+          </div>
+        )}
       </div>
 
       {errorMsg && (
