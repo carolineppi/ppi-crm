@@ -252,6 +252,12 @@ function extractExpectedCostForJob(
     return round2(lineCost);
   }
 
+  // Priority 3: imported historical Estimated Cost from Airtable CSV
+  const histEstCost = Number(job?.historical_estimated_cost) || 0;
+  if (histEstCost > 0) {
+    return round2(histEstCost);
+  }
+
   // Historical / uncosted jobs return null (never fake 100% expected margin)
   return null;
 }

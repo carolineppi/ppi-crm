@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
         supabase
           .from('jobs')
           .select(
-            'id, bid_request_id, contract_id, job_number, project_name, project_manager, pm_assigned_at, status, quote_amount, line_items, won_confirmed_at, created_at, updated_at, submittals, warehouse_status, requested_install_date, confirmed_install_date, install_request_status, is_certified, cp_status, is_historical_import, pm_notes_log, contract_status, historical_contract_plus_cos, historical_billed_amount, historical_po_cost, historical_cc_cost, historical_po_cc_total, historical_net_co'
+            'id, bid_request_id, contract_id, job_number, project_name, project_manager, pm_assigned_at, status, quote_amount, line_items, won_confirmed_at, created_at, updated_at, submittals, warehouse_status, requested_install_date, confirmed_install_date, install_request_status, is_certified, cp_status, is_historical_import, pm_notes_log, contract_status, historical_contract_plus_cos, historical_billed_amount, historical_po_cost, historical_cc_cost, historical_po_cc_total, historical_net_co, historical_estimated_cost'
           )
           .order('id', { ascending: true })
           .range(from, to)

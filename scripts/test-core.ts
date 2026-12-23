@@ -616,6 +616,7 @@ check('Historical jobs use created_at (not upload updated_at) and fall back to i
     historical_cc_cost: 265,
     historical_po_cc_total: 7707.45,
     historical_net_co: 560,
+    historical_estimated_cost: 7000,
   };
 
   // On this_month (Dec 2026), job dated 2023-06-07 must NOT count as completed/billed this month
@@ -634,7 +635,7 @@ check('Historical jobs use created_at (not upload updated_at) and fall back to i
   assert.equal(thisMonth.kpis.billedAmount, 0);
   assert.equal(thisMonth.reconciliation.completedOutsideRange, 1);
 
-  // On all_time, imported CSV columns populate Contract, PO+CC, Profit, Net CO, and Billed without double-counting
+  // On all_time, imported CSV columns populate Contract, PO+CC, Profit, Net CO, Billed, and Est. Cost Variance without double-counting
   const allTime = computePmAnalytics({
     now: new Date('2026-12-23T12:00:00Z'),
     range: 'all_time',
@@ -654,6 +655,10 @@ check('Historical jobs use created_at (not upload updated_at) and fall back to i
   assert.equal(allTime.kpis.grossProfit, 1067.55);
   assert.equal(allTime.kpis.netChangeOrders, 560);
   assert.equal(allTime.kpis.billedAmount, 8775);
+  assert.equal(allTime.kpis.expectedCoverageJobs, 1);
+  assert.equal(allTime.kpis.expectedCost, 7000);
+  assert.equal(allTime.kpis.expectedMatchedActualCost, 7707.45);
+  assert.equal(allTime.kpis.costVariance, 707.45);
 });
 
 async function runAsyncChecks() {
