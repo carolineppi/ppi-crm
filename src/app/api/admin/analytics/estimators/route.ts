@@ -52,13 +52,13 @@ export async function GET(request: NextRequest) {
             .range(from, to)
         )
       ),
-      // Project only the 3 tiny JSON fields needed instead of pulling full raw_payload/ai_analysis blobs
+      // Read precomputed STORED generated columns instead of touching TOASTed raw_payload/ai_analysis JSON blobs
       timed(() =>
         fetchAllRowsParallel((from, to, withCount) =>
           supabase
             .from('bid_requests')
             .select(
-              'id, contract_id, client_company, bid_due_date, email_received_at, created_at, triage_status, estimator_status, raw_platform:raw_payload->>platform, raw_estimator:raw_payload->>assigned_estimator_name, ai_platform:ai_analysis->>platform',
+              'id, contract_id, client_company, bid_due_date, email_received_at, created_at, triage_status, estimator_status, raw_platform, raw_estimator:raw_estimator_name, ai_platform',
               withCount ? { count: 'exact' } : undefined
             )
             .order('id', { ascending: true })
