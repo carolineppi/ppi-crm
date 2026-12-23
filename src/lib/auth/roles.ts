@@ -7,7 +7,8 @@ export type UserRole =
   | 'warehouse'
   | 'install_coordinator'
   | 'installer'
-  | 'hr';
+  | 'hr'
+  | 'online';
 
 export interface RoleMeta {
   key: UserRole;
@@ -80,6 +81,13 @@ export const ROLE_DEFINITIONS: Record<UserRole, RoleMeta> = {
     scope: 'assigned',
     description: 'View assigned install tickets and submit field completion reports.',
     allowedRoutes: ['/dashboard', '/install', '/hr/installer-approvals'],
+  },
+  online: {
+    key: 'online',
+    label: 'Online Department',
+    scope: 'full',
+    description: 'Online department team members.',
+    allowedRoutes: ['/dashboard', '/settings', '/pm/cc-purchases'],
   },
 };
 

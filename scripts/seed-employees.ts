@@ -21,7 +21,6 @@ const IGNORED_DEPARTMENTS = new Set([
   'Leadership',
   'Local Sales',
   'Outside Sales',
-  'Online',
 ]);
 
 const FORCE_ADMIN_EMAILS = new Set([
@@ -106,6 +105,9 @@ function mapDepartmentsToRoles(rawDepartments: string, email: string): UserRole[
         break;
       case 'Installation':
         roles.add(hasPmOrWarehouse ? 'install_coordinator' : 'installer');
+        break;
+      case 'Online':
+        roles.add('online');
         break;
       default:
         break;
