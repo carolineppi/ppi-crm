@@ -81,15 +81,37 @@ export default function JobsPage() {
   const [page, setPage] = useState(1);
   const [totalJobs, setTotalJobs] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [summary, setSummary] = useState<{
+    totalJobs: number;
+    unassignedPmCount: number;
+    activeJobsCount: number;
+    totalQuoteValue: number;
+    pmCounts: Record<string, number>;
+    statusCounts: Record<string, number>;
+  }>({
+    totalJobs: 0,
+    unassignedPmCount: 0,
+    activeJobsCount: 0,
+    totalQuoteValue: 0,
+    pmCounts: {},
+    statusCounts: {},
+  });
   const PAGE_SIZE = 60;
 
-  const fetchJobs = async (opts?: { pageNum?: number; isLiveOnly?: boolean; search?: string; pm?: string }) => {
+  const fetchJobs = async (opts?: {
+    pageNum?: number;
+    isLiveOnly?: boolean;
+    search?: string;
+    pm?: string;
+    status?: 'ALL' | JobRecord['status'];
+  }) => {
     setIsLoading(true);
     try {
       const targetPage = opts?.pageNum ?? page;
       const targetLive = opts?.isLiveOnly ?? liveOnly;
       const targetSearch = opts?.search ?? searchQuery;
       const targetPm = opts?.pm ?? pmFilter;
+      const targetStatus = opts?.status ?? statusFilter;
       const qs = new URLSearchParams({
         page: String(targetPage),
         pageSize: String(PAGE_SIZE),
@@ -98,6 +120,7 @@ export default function JobsPage() {
       if (targetSearch.trim()) qs.set('search', targetSearch.trim());
       if (targetPm === 'UNASSIGNED') qs.set('pm', 'unassigned');
       else if (targetPm !== 'ALL') qs.set('pm', targetPm);
+      if (targetStatus !== 'ALL') qs.set('status', targetStatus);
 
       const res = await fetch(`/api/jobs?${qs.toString()}`);
       const data = await res.json();
@@ -105,6 +128,9 @@ export default function JobsPage() {
         setJobs(data.jobs);
         setTotalJobs(Number(data.total ?? data.jobs.length));
         setTotalPages(Number(data.totalPages ?? 1));
+        if (data.summary) {
+          setSummary(data.summary);
+        }
       }
     } catch (err) {
       console.error('Failed to load jobs:', err);
@@ -114,12 +140,24 @@ export default function JobsPage() {
   };
 
   useEffect(() => {
-    fetchJobs({ pageNum: page, isLiveOnly: liveOnly, search: searchQuery, pm: pmFilter });
-  }, [page, liveOnly, pmFilter]);
+    fetchJobs({
+      pageNum: page,
+      isLiveOnly: liveOnly,
+      search: searchQuery,
+      pm: pmFilter,
+      status: statusFilter,
+    });
+  }, [page, liveOnly, pmFilter, statusFilter]);
 
   useEffect(() => {
     const t = setTimeout(() => {
-      fetchJobs({ pageNum: 1, isLiveOnly: liveOnly, search: searchQuery, pm: pmFilter });
+      fetchJobs({
+        pageNum: 1,
+        isLiveOnly: liveOnly,
+        search: searchQuery,
+        pm: pmFilter,
+        status: statusFilter,
+      });
     }, 250);
     return () => clearTimeout(t);
   }, [searchQuery]);
@@ -135,11 +173,14 @@ export default function JobsPage() {
 
   const pmOptions = useMemo(() => {
     const set = new Set<string>(employeePms);
+    Object.keys(summary.pmCounts).forEach((pm) => {
+      if (pm) set.add(pm);
+    });
     jobs.forEach((j) => {
       if (j.project_manager) set.add(j.project_manager);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [jobs, employeePms]);
+  }, [jobs, employeePms, summary.pmCounts]);
 
   const handleStatusChange = async (jobId: string, newStatus: JobRecord['status']) => {
     try {
@@ -150,6 +191,7 @@ export default function JobsPage() {
       });
       if (res.ok) {
         setJobs((prev) => prev.map((j) => (j.id === jobId ? { ...j, status: newStatus } : j)));
+        fetchJobs();
       }
     } catch (err) {
       console.error('Failed to update job status:', err);
@@ -167,53 +209,17 @@ export default function JobsPage() {
       if (res.ok && data.job) {
         setJobs((prev) => prev.map((j) => (j.id === jobId ? data.job : j)));
         setShowCustomPmInput((prev) => ({ ...prev, [jobId]: false }));
+        fetchJobs();
       }
     } catch (err) {
       console.error('Failed to assign project manager:', err);
     }
   };
 
-  const unassignedPmCount = useMemo(
-    () => jobs.filter((j) => !j.project_manager).length,
-    [jobs]
-  );
-
-  const activeJobsCount = useMemo(
-    () => jobs.filter((j) => j.status === 'scheduled' || j.status === 'in_progress').length,
-    [jobs]
-  );
-
-  const totalQuoteValue = useMemo(
-    () => jobs.reduce((sum, j) => sum + (Number(j.quote_amount) || 0), 0),
-    [jobs]
-  );
-
-  const filteredJobs = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return jobs.filter((job) => {
-      if (statusFilter !== 'ALL' && job.status !== statusFilter) return false;
-      if (pmFilter === 'UNASSIGNED' && job.project_manager) return false;
-      if (pmFilter !== 'ALL' && pmFilter !== 'UNASSIGNED' && job.project_manager !== pmFilter) {
-        return false;
-      }
-      if (!q) return true;
-      const hay = [
-        job.job_number,
-        job.project_name,
-        job.client_company,
-        job.client_name,
-        job.address_street,
-        job.address_city,
-        job.address_state,
-        job.estimator_name,
-        job.project_manager,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  }, [jobs, statusFilter, pmFilter, searchQuery]);
+  const unassignedPmCount = summary.unassignedPmCount;
+  const activeJobsCount = summary.activeJobsCount;
+  const totalQuoteValue = summary.totalQuoteValue;
+  const filteredJobs = jobs;
 
   return (
     <div className="min-h-screen bg-slate-100/70 text-slate-800 p-3 sm:p-6 lg:p-8 space-y-6">
@@ -292,19 +298,25 @@ export default function JobsPage() {
           <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
             Total Jobs
           </span>
-          <span className="text-2xl font-black text-slate-900 mt-1 block">{jobs.length}</span>
+          <span className="text-2xl font-black text-slate-900 mt-1 block">
+            {summary.totalJobs.toLocaleString()}
+          </span>
         </div>
         <div className="bg-white p-4 rounded-xl border border-amber-200 shadow-2xs bg-amber-50/30">
           <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wider block">
             Needs PM Assignment
           </span>
-          <span className="text-2xl font-black text-amber-900 mt-1 block">{unassignedPmCount}</span>
+          <span className="text-2xl font-black text-amber-900 mt-1 block">
+            {unassignedPmCount.toLocaleString()}
+          </span>
         </div>
         <div className="bg-white p-4 rounded-xl border border-blue-200 shadow-2xs bg-blue-50/30">
           <span className="text-[11px] font-bold text-blue-800 uppercase tracking-wider block">
             Scheduled / In Progress
           </span>
-          <span className="text-2xl font-black text-blue-900 mt-1 block">{activeJobsCount}</span>
+          <span className="text-2xl font-black text-blue-900 mt-1 block">
+            {activeJobsCount.toLocaleString()}
+          </span>
         </div>
         <div className="bg-white p-4 rounded-xl border border-emerald-200 shadow-2xs bg-emerald-50/30">
           <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider block">
@@ -325,14 +337,19 @@ export default function JobsPage() {
                 <button
                   key={st}
                   type="button"
-                  onClick={() => setStatusFilter(st)}
+                  onClick={() => {
+                    setStatusFilter(st);
+                    setPage(1);
+                  }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
                     statusFilter === st
                       ? 'bg-slate-900 text-white'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
-                  {st === 'ALL' ? `All Statuses (${jobs.length})` : STATUS_LABELS[st]}
+                  {st === 'ALL'
+                    ? `All Statuses (${summary.totalJobs.toLocaleString()})`
+                    : `${STATUS_LABELS[st]} (${(summary.statusCounts[st] || 0).toLocaleString()})`}
                 </button>
               )
             )}
@@ -377,41 +394,50 @@ export default function JobsPage() {
           </span>
           <button
             type="button"
-            onClick={() => setPmFilter('ALL')}
+            onClick={() => {
+              setPmFilter('ALL');
+              setPage(1);
+            }}
             className={`px-2.5 py-1 rounded-lg font-bold transition ${
               pmFilter === 'ALL'
                 ? 'bg-emerald-700 text-white'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
-            All
+            All ({summary.totalJobs.toLocaleString()})
           </button>
           <button
             type="button"
-            onClick={() => setPmFilter('UNASSIGNED')}
+            onClick={() => {
+              setPmFilter('UNASSIGNED');
+              setPage(1);
+            }}
             className={`px-2.5 py-1 rounded-lg font-bold transition ${
               pmFilter === 'UNASSIGNED'
                 ? 'bg-amber-600 text-white'
                 : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
             }`}
           >
-            Unassigned PM ({unassignedPmCount})
+            Unassigned PM ({unassignedPmCount.toLocaleString()})
           </button>
           {pmOptions.map((pm) => {
-            const count = jobs.filter((j) => j.project_manager === pm).length;
+            const count = summary.pmCounts[pm] || 0;
             if (count === 0 && !employeePms.includes(pm)) return null;
             return (
               <button
                 key={pm}
                 type="button"
-                onClick={() => setPmFilter(pm)}
+                onClick={() => {
+                  setPmFilter(pm);
+                  setPage(1);
+                }}
                 className={`px-2.5 py-1 rounded-lg font-bold transition ${
                   pmFilter === pm
                     ? 'bg-blue-700 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
-                {pm} ({count})
+                {pm} ({count.toLocaleString()})
               </button>
             );
           })}

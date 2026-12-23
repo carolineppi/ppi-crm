@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { fetchAllRows } from '@/lib/supabase/fetchAll';
 import { createOrSyncJobFromBid } from '@/lib/jobs/createJobFromBid';
 import { getJobLineItemsOrderStatus } from '@/lib/jobs/lineItemOrderStatus';
 import { requireApiAuth } from '@/lib/auth/rbac';
@@ -34,6 +35,7 @@ export async function GET(request: NextRequest) {
     const includeHistoricalParam = request.nextUrl.searchParams.get('includeHistorical');
     const search = (request.nextUrl.searchParams.get('search') || '').trim();
     const pmFilter = (request.nextUrl.searchParams.get('pm') || '').trim();
+    const statusFilter = (request.nextUrl.searchParams.get('status') || '').trim();
     const page = Math.max(1, parseInt(request.nextUrl.searchParams.get('page') || '1', 10) || 1);
     const pageSize = Math.min(200, Math.max(1, parseInt(request.nextUrl.searchParams.get('pageSize') || '60', 10) || 60));
 
@@ -84,6 +86,10 @@ export async function GET(request: NextRequest) {
       jobsQuery = jobsQuery.eq('project_manager', pmFilter);
     }
 
+    if (statusFilter && statusFilter !== 'all' && statusFilter !== 'ALL') {
+      jobsQuery = jobsQuery.eq('status', statusFilter);
+    }
+
     if (search) {
       const escaped = search.replace(/[%_]/g, '');
       jobsQuery = jobsQuery.or(
@@ -95,10 +101,82 @@ export async function GET(request: NextRequest) {
     const to = from + pageSize - 1;
     jobsQuery = jobsQuery.range(from, to);
 
-    const { data, count, error } = await jobsQuery;
+    // Fetch global summary across ALL jobs in the current RBAC/scope/search
+    // (paginated past PostgREST's 1,000-row cap) so KPI cards & filter pill counts
+    // reflect overall totals, not just the 60 rows on the current page.
+    const summaryPromise = fetchAllRows<{
+      id: string;
+      project_manager: string | null;
+      status: string | null;
+      quote_amount: number | null;
+    }>((sFrom, sTo) => {
+      let sq = supabase
+        .from('jobs')
+        .select('id, project_manager, status, quote_amount')
+        .order('id', { ascending: true });
+
+      if (scope === 'live' || includeHistoricalParam === 'false') {
+        sq = sq.eq('is_historical_import', false);
+      } else if (scope === 'historical') {
+        sq = sq.eq('is_historical_import', true);
+      }
+
+      if (isPmScoped) {
+        sq = sq.eq('project_manager', userName);
+      } else if (isEstimatorScoped) {
+        sq = sq.eq('estimator_name', userName);
+      }
+
+      if (search) {
+        const escaped = search.replace(/[%_]/g, '');
+        sq = sq.or(
+          `job_number.ilike.%${escaped}%,project_name.ilike.%${escaped}%,client_company.ilike.%${escaped}%,client_name.ilike.%${escaped}%,address_street.ilike.%${escaped}%,address_city.ilike.%${escaped}%,address_county.ilike.%${escaped}%,project_manager.ilike.%${escaped}%`
+        );
+      }
+
+      return sq.range(sFrom, sTo);
+    });
+
+    const [{ data, count, error }, summaryRes] = await Promise.all([
+      jobsQuery,
+      summaryPromise,
+    ]);
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
+    if (summaryRes.error) {
+      return NextResponse.json({ error: summaryRes.error.message }, { status: 500 });
+    }
+
+    let unassignedPmCount = 0;
+    let activeJobsCount = 0;
+    let totalQuoteValue = 0;
+    const pmCounts: Record<string, number> = {};
+    const statusCounts: Record<string, number> = {};
+    for (const row of summaryRes.data) {
+      const pm = String(row.project_manager || '').trim();
+      if (!pm) {
+        unassignedPmCount += 1;
+      } else {
+        pmCounts[pm] = (pmCounts[pm] || 0) + 1;
+      }
+      const st = String(row.status || '').trim();
+      if (st) {
+        statusCounts[st] = (statusCounts[st] || 0) + 1;
+      }
+      if (st === 'scheduled' || st === 'in_progress') {
+        activeJobsCount += 1;
+      }
+      totalQuoteValue += Number(row.quote_amount) || 0;
+    }
+    const summary = {
+      totalJobs: summaryRes.data.length,
+      unassignedPmCount,
+      activeJobsCount,
+      totalQuoteValue: Math.round(totalQuoteValue * 100) / 100,
+      pmCounts,
+      statusCounts,
+    };
 
     const pageRows = data || [];
     const pageJobIds = pageRows.map((j: any) => j.id).filter(Boolean);
@@ -160,6 +238,7 @@ export async function GET(request: NextRequest) {
       page,
       pageSize,
       totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      summary,
     });
   } catch (err: any) {
     return NextResponse.json(
