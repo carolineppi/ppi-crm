@@ -25,7 +25,7 @@ import { getPmInitials } from '../src/lib/jobs/createJobFromBid';
 import { getSearchCapabilities } from '../src/lib/search/capabilities';
 import { computeEstimatorAnalytics } from '../src/lib/analytics/estimatorMetrics';
 import { computePmAnalytics } from '../src/lib/analytics/pmMetrics';
-import { fetchAllRows } from '../src/lib/supabase/fetchAll';
+import { fetchAllRows, fetchAllRowsParallel } from '../src/lib/supabase/fetchAll';
 
 let passed = 0;
 function check(name: string, fn: () => void) {
@@ -687,6 +687,22 @@ async function runAsyncChecks() {
   assert.equal(truncRes.data.length, 2000);
   assert.equal(truncRes.truncated, true);
   console.log('✓ fetchAllRows flags truncation when maxRows cap is hit');
+  passed += 1;
+
+  // Verify fetchAllRowsParallel batches remaining pages in parallel accurately
+  const parRes = await fetchAllRowsParallel(
+    async (from, to, withCount) => ({
+      data: fakeRows.slice(from, to + 1),
+      count: withCount ? fakeRows.length : null,
+      error: null,
+    }),
+    { pageSize: 1000, maxRows: 10000, concurrency: 4 }
+  );
+  assert.equal(parRes.error, null);
+  assert.equal(parRes.truncated, false);
+  assert.equal(parRes.data.length, 2500);
+  assert.equal(parRes.data[2499].id, 2500);
+  console.log('✓ fetchAllRowsParallel fetches all pages cleanly');
   passed += 1;
 
   console.log(`\n🎉 ALL ${passed} CORE REGRESSION TESTS PASSED!`);

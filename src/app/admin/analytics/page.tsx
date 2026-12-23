@@ -85,7 +85,26 @@ export default function AdminAnalyticsPage() {
   const [estimatorFilter, setEstimatorFilter] = useState('ALL');
   const [includeHistorical, setIncludeHistorical] = useState(false);
 
-  const [data, setData] = useState<EstimatorAnalyticsResult | null>(null);
+  const [data, setData] = useState<
+    | (EstimatorAnalyticsResult & {
+        timings?: {
+          contractsMs: number;
+          bidRequestsMs: number;
+          jobsMs: number;
+          quoteCartsMs: number;
+          profilesMs: number;
+          computeMs: number;
+          totalMs: number;
+          counts: {
+            contracts: number;
+            bidRequests: number;
+            jobs: number;
+            quoteCarts: number;
+          };
+        };
+      })
+    | null
+  >(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -376,6 +395,17 @@ export default function AdminAnalyticsPage() {
             <span>Include Historical Imports</span>
           </label>
         </div>
+
+        {data?.timings && (
+          <div className="pt-2 border-t border-slate-100 text-[10px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span>Loaded in {(data.timings.totalMs / 1000).toFixed(2)}s</span>
+            <span>• bids {data.timings.bidRequestsMs}ms ({data.timings.counts.bidRequests.toLocaleString()})</span>
+            <span>• contracts {data.timings.contractsMs}ms ({data.timings.counts.contracts.toLocaleString()})</span>
+            <span>• jobs {data.timings.jobsMs}ms ({data.timings.counts.jobs.toLocaleString()})</span>
+            <span>• carts {data.timings.quoteCartsMs}ms ({data.timings.counts.quoteCarts.toLocaleString()})</span>
+            <span>• compute {data.timings.computeMs}ms</span>
+          </div>
+        )}
       </div>
 
       {errorMsg && (
