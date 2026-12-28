@@ -14,7 +14,6 @@ import InvoiceReviewView from '@/components/hr/InvoiceReviewView';
 import ComplianceAuditVaultView from '@/components/hr/ComplianceAuditVaultView';
 import MasterJobsDirectoryView from '@/components/hr/MasterJobsDirectoryView';
 import DashboardView from '@/components/hr/DashboardView';
-import AdminProgressTrackerView from '@/components/hr/AdminProgressTrackerView';
 import Wh347Modal from '@/components/hr/Wh347Modal';
 import JobCpFormModal from '@/components/hr/JobCpFormModal';
 import PayrollCalculatorModal from '@/components/hr/PayrollCalculatorModal';
@@ -229,7 +228,6 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
 
   // Operations Hub - Active Tool Selector (URL-synced)
   const [activeTool, setActiveToolState] = useState<WorkspaceTool>(initialTool);
-  const [adminDashboardTab, setAdminDashboardTab] = useState<'tracker' | 'operations'>('tracker');
   const [reopenedRound, setReopenedRound] = useState<any | null>(null);
   const [activePayrollSchedule, setActivePayrollSchedule] = useState<PayrollScheduleComputed | null>(null);
 
@@ -448,8 +446,6 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
         canAccessTool={canAccessTool}
         currentUserRole={currentUser.role}
         isAdmin={currentUser.role === 'admin' || currentUser.id === 'caroline'}
-        adminDashboardTab={adminDashboardTab}
-        onAdminDashboardTabChange={setAdminDashboardTab}
         rounds={rounds}
         activeRound={activeRound}
         onSelectRound={handleSelectRound}
@@ -460,41 +456,19 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
       <div className="flex-1 flex flex-col min-w-0 bg-[#F1F4FD]">
         {/* Tool Viewport */}
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-          {/* TOOL 0: CENTRAL DASHBOARD / ADMIN ROADMAP TRACKER */}
+          {/* TOOL 0: CENTRAL DASHBOARD */}
           {activeTool === 'dashboard' && (
             currentUser.role === 'admin' || currentUser.id === 'caroline' ? (
-              adminDashboardTab === 'tracker' ? (
-                <AdminProgressTrackerView
-                  currentUser={currentUser}
-                  onSwitchToOperationsDashboard={() => setAdminDashboardTab('operations')}
-                  onLaunchTool={(toolId) => setActiveTool(toolId)}
-                />
-              ) : (
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  <div className="bg-slate-900 border-b border-slate-800 px-6 py-2.5 flex items-center justify-between shrink-0">
-                    <span className="text-xs text-slate-400">
-                      Viewing <strong className="text-white">Traditional Operations Dashboard</strong>
-                    </span>
-                    <button
-                      onClick={() => setAdminDashboardTab('tracker')}
-                      className="px-3 py-1 rounded-lg bg-purple-900/60 hover:bg-purple-800 text-purple-200 border border-purple-600/60 text-xs font-bold transition flex items-center gap-1.5"
-                    >
-                      <span>Ã°Å¸â€”ÂºÃ¯Â¸Â</span>
-                      <span>Back to Progress Tracker</span>
-                    </button>
-                  </div>
-                  <DashboardView
-                    currentUser={currentUser}
-                    canAccessTool={canAccessTool}
-                    setActiveTool={setActiveTool}
-                    masterJobs={masterJobs}
-                    auditRecords={auditRecords}
-                    onOpenAuditVault={() => { fetchAuditRecords(); setActiveTool('audit_vault'); }}
-                    onOpenEmployeePayroll={() => { fetchPayrollEmployees(); setActiveTool('employee_payroll'); }}
-                    onJobSelectedForPayment={(job) => setSelectedJobForPayment(job)}
-                  />
-                </div>
-              )
+              <DashboardView
+                currentUser={currentUser}
+                canAccessTool={canAccessTool}
+                setActiveTool={setActiveTool}
+                masterJobs={masterJobs}
+                auditRecords={auditRecords}
+                onOpenAuditVault={() => { fetchAuditRecords(); setActiveTool('audit_vault'); }}
+                onOpenEmployeePayroll={() => { fetchPayrollEmployees(); setActiveTool('employee_payroll'); }}
+                onJobSelectedForPayment={(job) => setSelectedJobForPayment(job)}
+              />
             ) : currentUser.role === 'installer' ? (
               <InstallerApprovalView
                 currentUser={currentUser}

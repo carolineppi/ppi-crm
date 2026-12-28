@@ -164,8 +164,6 @@ interface HrNavTabsProps {
   canAccessTool?: (toolId: AppToolId) => boolean;
   currentUserRole?: UserRole;
   isAdmin?: boolean;
-  adminDashboardTab?: 'tracker' | 'operations';
-  onAdminDashboardTabChange?: (tab: 'tracker' | 'operations') => void;
   rounds?: PayrollRoundSummary[];
   activeRound?: PayrollRoundSummary | null;
   onSelectRound?: (roundId: string) => void;
@@ -178,8 +176,6 @@ export default function HrNavTabs({
   canAccessTool,
   currentUserRole,
   isAdmin,
-  adminDashboardTab,
-  onAdminDashboardTabChange,
   rounds = [],
   activeRound = null,
   onSelectRound,
@@ -354,33 +350,6 @@ export default function HrNavTabs({
                   + New Round
                 </button>
               )}
-            </div>
-          )}
-
-          {overviewActive && isAdmin && onAdminDashboardTabChange && (
-            <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-              <button
-                type="button"
-                onClick={() => onAdminDashboardTabChange('tracker')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
-                  adminDashboardTab === 'tracker'
-                    ? 'bg-[#2563EB] text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Tracker
-              </button>
-              <button
-                type="button"
-                onClick={() => onAdminDashboardTabChange('operations')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
-                  adminDashboardTab === 'operations'
-                    ? 'bg-[#2563EB] text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Operations
-              </button>
             </div>
           )}
 
