@@ -34,6 +34,31 @@ export async function POST(
   } else if (action === 'mark_ready_for_export') {
     updates.workflow_stage = 'ready_for_export';
     updates.status = 'ready_for_export';
+  } else if (action === 'save_and_complete') {
+    const { data: roundInvoices, error: invErr } = await supabase
+      .from('hr_subcontractor_invoices')
+      .select('id, invoice_number, job_number, status')
+      .eq('payroll_round_id', id);
+
+    if (invErr) {
+      return NextResponse.json({ error: invErr.message }, { status: 500 });
+    }
+
+    const pendingInvoices = (roundInvoices || []).filter(
+      (inv: any) => !inv.status || inv.status === 'pending'
+    );
+    if (pendingInvoices.length > 0) {
+      return NextResponse.json(
+        {
+          error: `Cannot save & complete round: ${pendingInvoices.length} attached invoice(s) are still pending review.`,
+          pendingCount: pendingInvoices.length,
+        },
+        { status: 400 }
+      );
+    }
+
+    updates.workflow_stage = 'hr_reviewed';
+    updates.status = 'completed';
   } else if (action === 'freeze' || action === 'submit_to_accounting') {
     updates.is_frozen = true;
     updates.frozen_at = existing.frozen_at || now;

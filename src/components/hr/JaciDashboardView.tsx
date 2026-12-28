@@ -46,6 +46,7 @@ interface JaciDashboardViewProps {
   onUpdatePayrollRound?: (schedule: PayrollScheduleComputed) => void;
   activeRound?: PayrollRoundSummary | null;
   onOpenNewRoundModal?: () => void;
+  onRoundUpdated?: () => void;
 }
 
 export default function JaciDashboardView({
@@ -66,6 +67,7 @@ export default function JaciDashboardView({
   onUpdatePayrollRound,
   activeRound,
   onOpenNewRoundModal,
+  onRoundUpdated,
 }: JaciDashboardViewProps) {
   const [invoices, setInvoices] = useState<SubcontractorInvoice[]>([]);
   const [isLoadingInvoices, setIsLoadingInvoices] = useState(true);
@@ -86,6 +88,9 @@ export default function JaciDashboardView({
   const [isSavingSchedule, setIsSavingSchedule] = useState(false);
   const [scheduleSaveError, setScheduleSaveError] = useState<string | null>(null);
   const [scheduleSaveSuccess, setScheduleSaveSuccess] = useState<string | null>(null);
+  const [isSavingRound, setIsSavingRound] = useState(false);
+  const [roundSaveError, setRoundSaveError] = useState<string | null>(null);
+  const [roundSaveSuccess, setRoundSaveSuccess] = useState<string | null>(null);
 
   // 1. Dynamic Date Calculation for Header
   const todayFormatted = useMemo(() => {
@@ -294,13 +299,38 @@ export default function JaciDashboardView({
     fetchTSheetsCount();
   }, []);
 
-  // Dynamic Invoices Metrics
-  const totalInvoices = invoices.length > 0 ? invoices.length : 47;
-  const reviewedInvoices = invoices.length > 0
-    ? invoices.filter((i) => i.status === 'approved' || i.status === 'denied' || Boolean(i.reviewed_at) || Boolean(i.reviewed_by)).length
-    : 40;
+  // Dynamic Invoices Metrics (scoped to active open round)
+  const totalInvoices = invoices.length;
+  const reviewedInvoices = invoices.filter(
+    (i) => i.status === 'approved' || i.status === 'denied' || Boolean(i.reviewed_at) || Boolean(i.reviewed_by)
+  ).length;
   const pendingInvoices = Math.max(0, totalInvoices - reviewedInvoices);
   const certifiedJobsCount = masterJobs.filter((j) => j.is_certified).length;
+
+  const handleSaveAndCompleteRound = async () => {
+    if (!activeRound?.id || isSavingRound) return;
+    setRoundSaveError(null);
+    setRoundSaveSuccess(null);
+    setIsSavingRound(true);
+    try {
+      const res = await fetch(`/api/hr/rounds/${activeRound.id}/workflow`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'save_and_complete' }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setRoundSaveError(data.error || 'Cannot save round while items are incomplete.');
+        return;
+      }
+      setRoundSaveSuccess(`Saved & completed "${activeRound.round_name}".`);
+      onRoundUpdated?.();
+    } catch (err: any) {
+      setRoundSaveError(err?.message || 'Failed to save payroll round.');
+    } finally {
+      setIsSavingRound(false);
+    }
+  };
 
   const recommendedStep =
     pendingInvoices > 0
@@ -329,6 +359,28 @@ export default function JaciDashboardView({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {activeRound && (
+              <button
+                type="button"
+                disabled={isSavingRound || pendingInvoices > 0}
+                onClick={handleSaveAndCompleteRound}
+                title={
+                  pendingInvoices > 0
+                    ? `${pendingInvoices} attached invoice(s) still pending review before this round can be saved`
+                    : 'Save & complete this payroll round'
+                }
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-sm font-bold shadow-xs transition cursor-pointer disabled:cursor-not-allowed"
+              >
+                <i className={`fa-solid ${isSavingRound ? 'fa-spinner fa-spin' : 'fa-check-double'} text-xs`} />
+                <span>
+                  {isSavingRound
+                    ? 'Saving Round...'
+                    : pendingInvoices > 0
+                      ? `Save Round (${pendingInvoices} Pending)`
+                      : 'Save & Complete Round'}
+                </span>
+              </button>
+            )}
             {onOpenNewRoundModal && (
               <button
                 type="button"
@@ -349,6 +401,23 @@ export default function JaciDashboardView({
             </button>
           </div>
         </div>
+
+        {roundSaveError && (
+          <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl text-xs font-bold flex items-center justify-between">
+            <span>{roundSaveError}</span>
+            <button type="button" onClick={() => setRoundSaveError(null)} className="text-rose-600 hover:underline cursor-pointer">
+              Dismiss
+            </button>
+          </div>
+        )}
+        {roundSaveSuccess && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs font-bold flex items-center justify-between">
+            <span>{roundSaveSuccess}</span>
+            <button type="button" onClick={() => setRoundSaveSuccess(null)} className="text-emerald-600 hover:underline cursor-pointer">
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Dynamic Status / Metrics Banner Card */}
         <div className="bg-white rounded-xl border border-slate-200/90 shadow-[0_2px_10px_rgba(0,0,0,0.04)] py-5 px-6 sm:px-8">

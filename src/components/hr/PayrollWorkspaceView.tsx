@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import HrNavTabs, { HR_TOOL_ROUTES, PayrollRoundSummary } from '@/components/hr/HrNavTabs';
 import SettingsView from '@/components/hr/SettingsView';
@@ -338,8 +338,23 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
   const [newRoundName, setNewRoundName] = useState('');
   const [isCreatingRound, setIsCreatingRound] = useState(false);
   const [newRoundError, setNewRoundError] = useState<string | null>(null);
+  const [roundsLoaded, setRoundsLoaded] = useState(false);
+  const hasPromptedNewRoundRef = useRef(false);
 
-  const activeRound = rounds.find((r) => r.id === activeRoundId) || rounds[0] || null;
+  const isRoundOpen = (r: PayrollRoundSummary | null | undefined) => {
+    if (!r || r.is_frozen) return false;
+    const stage = String(r.workflow_stage || r.status || 'draft').toLowerCase();
+    return ![
+      'completed',
+      'hr_reviewed',
+      'frozen',
+      'submitted_to_accounting',
+      'connectpay_processed',
+    ].includes(stage);
+  };
+
+  const openRounds = rounds.filter(isRoundOpen);
+  const activeRound = openRounds.find((r) => r.id === activeRoundId) || openRounds[0] || null;
 
   const fetchRounds = async () => {
     try {
@@ -348,21 +363,42 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
       const data = await res.json();
       const list: PayrollRoundSummary[] = Array.isArray(data.rounds) ? data.rounds : [];
       setRounds(list);
-      if (list.length > 0) {
+      const openList = list.filter(isRoundOpen);
+      if (openList.length > 0) {
         const storedId =
           typeof window !== 'undefined'
             ? window.sessionStorage.getItem('ppi_hr_active_round_id')
             : null;
-        if (storedId && list.some((r) => r.id === storedId)) {
+        if (storedId && openList.some((r) => r.id === storedId)) {
           setActiveRoundId(storedId);
         } else {
-          setActiveRoundId((prev) => (prev && list.some((r) => r.id === prev) ? prev : list[0].id));
+          setActiveRoundId((prev) =>
+            prev && openList.some((r) => r.id === prev) ? prev : openList[0].id
+          );
         }
+      } else {
+        setActiveRoundId('');
       }
+      setRoundsLoaded(true);
     } catch (err) {
       console.error('Failed to load payroll rounds:', err);
+      setRoundsLoaded(true);
     }
   };
+
+  useEffect(() => {
+    if (
+      roundsLoaded &&
+      !hasPromptedNewRoundRef.current &&
+      currentUser.id !== 'loading' &&
+      (currentUser.role === 'hr' || currentUser.role === 'admin')
+    ) {
+      hasPromptedNewRoundRef.current = true;
+      if (openRounds.length === 0) {
+        handleOpenNewRoundModal();
+      }
+    }
+  }, [roundsLoaded, currentUser.id, currentUser.role, openRounds.length]);
 
   const handleSelectRound = (roundId: string) => {
     setActiveRoundId(roundId);
@@ -445,7 +481,7 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
         canAccessTool={canAccessTool}
         currentUserRole={currentUser.role}
         isAdmin={currentUser.role === 'admin' || currentUser.id === 'caroline'}
-        rounds={rounds}
+        rounds={openRounds}
         activeRound={activeRound}
         onSelectRound={handleSelectRound}
         onOpenNewRoundModal={handleOpenNewRoundModal}
@@ -487,6 +523,7 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
                 onUpdatePayrollRound={(sch) => setActivePayrollSchedule(sch)}
                 activeRound={activeRound}
                 onOpenNewRoundModal={handleOpenNewRoundModal}
+                onRoundUpdated={fetchRounds}
               />
             )
           )}
@@ -497,6 +534,7 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
           masterJobs={masterJobs}
           activeRound={activeRound}
           onRoundUpdated={fetchRounds}
+          onOpenNewRoundModal={handleOpenNewRoundModal}
           onOpenAuditVault={() => { fetchAuditRecords(); setShowAuditVaultModal(true); }}
           onJobSelectedForPayment={(job, invoice) => {
             setSelectedJobForPayment(job);

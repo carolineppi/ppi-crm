@@ -24,6 +24,7 @@ interface InvoiceReviewViewProps {
   masterJobs: MasterJob[];
   activeRound?: PayrollRoundSummary | null;
   onRoundUpdated?: () => void;
+  onOpenNewRoundModal?: () => void;
   onOpenAuditVault: () => void;
   onJobSelectedForPayment: (job: MasterJob, invoice?: any) => void;
   onOpenJobCpForm?: (job: MasterJob, initialPeriodEnd?: string) => void;
@@ -33,6 +34,7 @@ export default function InvoiceReviewView({
   masterJobs,
   activeRound = null,
   onRoundUpdated,
+  onOpenNewRoundModal,
   onOpenAuditVault,
   onJobSelectedForPayment,
   onOpenJobCpForm,
@@ -710,6 +712,29 @@ export default function InvoiceReviewView({
               </button>
             </div>
           </div>
+
+          {!activeRound ? (
+            <div className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-3 rounded-xl text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+              <span>
+                No open payroll round is active. Start a new payroll round so uploaded invoices are automatically attached.
+              </span>
+              {onOpenNewRoundModal && (
+                <button
+                  type="button"
+                  onClick={onOpenNewRoundModal}
+                  className="px-3 py-1.5 rounded-lg bg-[#142543] hover:bg-[#1e3660] text-white text-xs font-bold cursor-pointer"
+                >
+                  Start New Payroll Round
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="bg-blue-50 border border-blue-200 text-blue-900 px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2">
+              <span>
+                Auto-attaching uploaded invoices to open round: <strong>{activeRound.round_name}</strong> ({activeRound.period_start} &ndash; {activeRound.period_end})
+              </span>
+            </div>
+          )}
 
           {persistNotice && (
             <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs font-bold flex items-center justify-between">
