@@ -13,7 +13,6 @@ import ContractIntakeView from '@/components/hr/ContractIntakeView';
 import InvoiceReviewView from '@/components/hr/InvoiceReviewView';
 import ComplianceAuditVaultView from '@/components/hr/ComplianceAuditVaultView';
 import MasterJobsDirectoryView from '@/components/hr/MasterJobsDirectoryView';
-import DashboardView from '@/components/hr/DashboardView';
 import Wh347Modal from '@/components/hr/Wh347Modal';
 import JobCpFormModal from '@/components/hr/JobCpFormModal';
 import PayrollCalculatorModal from '@/components/hr/PayrollCalculatorModal';
@@ -458,23 +457,12 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           {/* TOOL 0: CENTRAL DASHBOARD */}
           {activeTool === 'dashboard' && (
-            currentUser.role === 'admin' || currentUser.id === 'caroline' ? (
-              <DashboardView
-                currentUser={currentUser}
-                canAccessTool={canAccessTool}
-                setActiveTool={setActiveTool}
-                masterJobs={masterJobs}
-                auditRecords={auditRecords}
-                onOpenAuditVault={() => { fetchAuditRecords(); setActiveTool('audit_vault'); }}
-                onOpenEmployeePayroll={() => { fetchPayrollEmployees(); setActiveTool('employee_payroll'); }}
-                onJobSelectedForPayment={(job) => setSelectedJobForPayment(job)}
-              />
-            ) : currentUser.role === 'installer' ? (
+            currentUser.role === 'installer' ? (
               <InstallerApprovalView
                 currentUser={currentUser}
                 onLogout={handleLogout}
               />
-            ) : currentUser.id === 'jacki' || currentUser.role === 'hr' ? (
+            ) : (
               <JaciDashboardView
                 currentUser={currentUser}
                 masterJobs={masterJobs}
@@ -499,17 +487,6 @@ export default function DocumentJobReviewer({ initialTool = 'dashboard' }: { ini
                 onUpdatePayrollRound={(sch) => setActivePayrollSchedule(sch)}
                 activeRound={activeRound}
                 onOpenNewRoundModal={handleOpenNewRoundModal}
-              />
-            ) : (
-              <DashboardView
-                currentUser={currentUser}
-                canAccessTool={canAccessTool}
-                setActiveTool={setActiveTool}
-                masterJobs={masterJobs}
-                auditRecords={auditRecords}
-                onOpenAuditVault={() => { fetchAuditRecords(); setActiveTool('audit_vault'); }}
-                onOpenEmployeePayroll={() => { fetchPayrollEmployees(); setActiveTool('employee_payroll'); }}
-                onJobSelectedForPayment={(job) => setSelectedJobForPayment(job)}
               />
             )
           )}
