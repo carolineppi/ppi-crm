@@ -126,6 +126,8 @@ export interface DocQueueItem {
   rankedChunks: RankedChunk[];
   docConfidence?: DocumentConfidence;
   file_seq?: number;
+  contractor_name?: string;
+  installer_id?: string | null;
 }
 
 export interface SessionJobSummary {

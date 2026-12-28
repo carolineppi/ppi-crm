@@ -80,6 +80,10 @@ export default function InvoiceReviewView({
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [localEngineActive, setLocalEngineActive] = useState<boolean | null>(null);
   const [lastFileSeq, setLastFileSeq] = useState<number>(0);
+  const [subcontractors, setSubcontractors] = useState<
+    Array<{ id: string; name: string; company_name?: string | null; is_active?: boolean }>
+  >([]);
+  const [isUpdatingSubcontractor, setIsUpdatingSubcontractor] = useState(false);
   const linkingChunkIdsRef = React.useRef<Set<string>>(new Set());
 
   React.useEffect(() => {
@@ -91,7 +95,65 @@ export default function InvoiceReviewView({
         }
       })
       .catch(() => {});
+
+    fetch('/api/installers')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.installers && Array.isArray(data.installers)) {
+          setSubcontractors(data.installers.filter((i: any) => i.is_active !== false));
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  const handleAssignSubcontractorToDoc = async (
+    docId: string,
+    installerId: string | null,
+    contractorName: string
+  ) => {
+    const cleanName = contractorName.trim() || 'Subcontractor Crew';
+    const targetDoc = queue.find((d) => d.id === docId);
+
+    setQueue((prev) =>
+      prev.map((d) =>
+        d.id === docId
+          ? { ...d, installer_id: installerId, contractor_name: cleanName }
+          : d
+      )
+    );
+
+    const savedIds = (targetDoc?.rankedChunks || [])
+      .map((c) => c.saved_invoice_id)
+      .filter((id): id is string => Boolean(id));
+
+    if (savedIds.length > 0) {
+      setIsUpdatingSubcontractor(true);
+      try {
+        await Promise.all(
+          savedIds.map((invoiceId) =>
+            fetch('/api/hr/invoices', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                id: invoiceId,
+                contractor_name: cleanName,
+                installer_id: installerId,
+              }),
+            })
+          )
+        );
+        setPersistNotice(
+          `Connected "${cleanName}" to ${savedIds.length} invoice(s) for this document.`
+        );
+        setTimeout(() => setPersistNotice(null), 4000);
+        onRoundUpdated?.();
+      } catch (err) {
+        console.warn('Failed to update invoice subcontractor:', err);
+      } finally {
+        setIsUpdatingSubcontractor(false);
+      }
+    }
+  };
 
   React.useEffect(() => {
     isLocalOcrEngineRunning().then(setLocalEngineActive);
@@ -146,7 +208,8 @@ export default function InvoiceReviewView({
           body: JSON.stringify({
             action: 'upload',
             payroll_round_id: activeRound?.id || null,
-            contractor_name: 'Subcontractor Crew',
+            installer_id: item.installer_id || null,
+            contractor_name: item.contractor_name || 'Subcontractor Crew',
             invoice_number: generatedInvoiceNumber,
             job_number: jobNum,
             job_name: jobName,
@@ -382,7 +445,8 @@ export default function InvoiceReviewView({
           body: JSON.stringify({
             action: 'upload',
             payroll_round_id: activeRound?.id || null,
-            contractor_name: 'Subcontractor Crew',
+            installer_id: currentDoc?.installer_id || null,
+            contractor_name: currentDoc?.contractor_name || 'Subcontractor Crew',
             invoice_number: manualInvoiceNumber,
             job_number: selectedJob.job_number,
             job_name: selectedJob.job_name,
@@ -892,6 +956,11 @@ export default function InvoiceReviewView({
                           <span className="text-[11px] text-slate-400">
                             {(item.file.size / 1024).toFixed(0)} KB
                           </span>
+                          {item.contractor_name && item.contractor_name !== 'Subcontractor Crew' && (
+                            <span className="text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
+                              Pay: {item.contractor_name}
+                            </span>
+                          )}
                         </div>
 
                         {linkedChunks.length > 0 && (
@@ -1188,6 +1257,53 @@ export default function InvoiceReviewView({
                   All jobs are verified. No HR action needed! Click <strong>Approve &amp; Advance</strong> below.
                 </span>
               </div>
+            </div>
+          )}
+
+          {currentDoc && (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
+                  Subcontractor to Pay
+                </label>
+                {isUpdatingSubcontractor ? (
+                  <span className="text-[10px] font-bold text-blue-600">Saving...</span>
+                ) : currentDoc.contractor_name &&
+                  currentDoc.contractor_name !== 'Subcontractor Crew' ? (
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                    Assigned: {currentDoc.contractor_name}
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-semibold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
+                    Select subcontractor
+                  </span>
+                )}
+              </div>
+              <select
+                value={currentDoc.installer_id || '__unassigned__'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '__unassigned__') {
+                    handleAssignSubcontractorToDoc(currentDoc.id, null, 'Subcontractor Crew');
+                    return;
+                  }
+                  const found = subcontractors.find((s) => s.id === val);
+                  if (found) {
+                    const display = found.company_name
+                      ? `${found.company_name} (${found.name})`
+                      : found.name;
+                    handleAssignSubcontractorToDoc(currentDoc.id, found.id, display);
+                  }
+                }}
+                className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="__unassigned__">-- Select Subcontractor / Installer --</option>
+                {subcontractors.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.company_name ? `${s.company_name} (${s.name})` : s.name}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 
