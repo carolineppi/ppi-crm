@@ -8,10 +8,11 @@ import {
   Save,
   Plus,
   Trash2,
-  ArrowUp,
-  ArrowDown,
+  GripVertical,
+  Star,
   CheckCircle2,
   Image as ImageIcon,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface JobLineItem {
@@ -26,6 +27,16 @@ interface JobLineItem {
   sell_price: number;
 }
 
+interface AttachedContact {
+  id: string;
+  name: string;
+  title: string;
+  email: string;
+  phone: string;
+  notes: string;
+  is_primary: boolean;
+}
+
 function normalizeLineItems(raw: any): JobLineItem[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((item: any, idx: number) => ({
@@ -38,6 +49,80 @@ function normalizeLineItems(raw: any): JobLineItem[] {
     tax_cost: Number(item.tax_cost ?? item.tax ?? 0) || 0,
     labor_cost: Number(item.labor_cost ?? item.labor ?? 0) || 0,
     sell_price: Number(item.sell_price ?? item.total_price ?? item.amount ?? 0) || 0,
+  }));
+}
+
+function extractScopeItemsFromQuoteCart(cart: any): JobLineItem[] {
+  if (!cart) return [];
+  const sections = Array.isArray(cart.sections) ? cart.sections : [];
+  const items = Array.isArray(cart.items) ? cart.items : [];
+  const markupPct = Number(cart.markup_percent ?? 0) || 0;
+
+  if (sections.length > 0) {
+    return sections.map((sec: any, idx: number) => {
+      const secName = String(sec.name || sec.title || sec.section || `Scope ${idx + 1}`);
+      const secItems = items.filter(
+        (it: any) =>
+          (it.sectionId && it.sectionId === sec.id) ||
+          (it.section && String(it.section).toLowerCase() === secName.toLowerCase())
+      );
+      const materialSum = secItems.reduce(
+        (s: number, it: any) => s + (Number(it.totalPrice ?? it.unitPrice ?? 0) || 0),
+        0
+      );
+      const sell =
+        Number(sec.sellPrice ?? sec.sell_price ?? 0) ||
+        Math.round(materialSum * (1 + markupPct / 100) * 100) / 100;
+      return {
+        id: `scope-${sec.id || idx}-${Date.now()}`,
+        scope_item: secName,
+        section: String(sec.category || sec.code || secName),
+        supplier: String(sec.supplier || secItems[0]?.supplier || ''),
+        material_cost: Math.round(materialSum * 100) / 100,
+        freight_cost: Number(sec.freight || 0) || 0,
+        tax_cost: Number(sec.tax || 0) || 0,
+        labor_cost: Number(sec.labor || 0) || 0,
+        sell_price: sell,
+      };
+    });
+  }
+
+  // Group cart items by section/category if no explicit sections array
+  const grouped = new Map<string, any[]>();
+  for (const it of items) {
+    const key = String(it.section || it.category || 'General Scope');
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key)!.push(it);
+  }
+  return Array.from(grouped.entries()).map(([scopeName, group], idx) => {
+    const mat = group.reduce(
+      (s: number, it: any) => s + (Number(it.totalPrice ?? it.unitPrice ?? 0) || 0),
+      0
+    );
+    return {
+      id: `scope-grp-${idx}-${Date.now()}`,
+      scope_item: scopeName,
+      section: scopeName,
+      supplier: String(group[0]?.supplier || ''),
+      material_cost: Math.round(mat * 100) / 100,
+      freight_cost: 0,
+      tax_cost: 0,
+      labor_cost: 0,
+      sell_price: Math.round(mat * (1 + markupPct / 100) * 100) / 100,
+    };
+  });
+}
+
+function normalizeContacts(raw: any): AttachedContact[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((c: any, idx: number) => ({
+    id: String(c.id || `cnt-${idx}-${Date.now()}`),
+    name: String(c.name ?? c.full_name ?? ''),
+    title: String(c.title ?? c.role ?? ''),
+    email: String(c.email ?? ''),
+    phone: String(c.phone ?? ''),
+    notes: String(c.notes ?? ''),
+    is_primary: Boolean(c.is_primary),
   }));
 }
 
@@ -60,6 +145,8 @@ export default function EstimatorInterfacePage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedJob, setSelectedJob] = useState<any | null>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<any | null>(null);
+  const [customerContacts, setCustomerContacts] = useState<any[]>([]);
+  const [quoteCarts, setQuoteCarts] = useState<any[]>([]);
   const [estimatorContact, setEstimatorContact] = useState<{
     email?: string | null;
     phone?: string | null;
@@ -68,8 +155,23 @@ export default function EstimatorInterfacePage() {
 
   const [form, setForm] = useState<Record<string, any>>({});
   const [lineItems, setLineItems] = useState<JobLineItem[]>([]);
+  const [attachedContacts, setAttachedContacts] = useState<AttachedContact[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  // Add Contact row state
+  const [newContactName, setNewContactName] = useState('');
+  const [newContactTitle, setNewContactTitle] = useState('');
+  const [newContactEmail, setNewContactEmail] = useState('');
+  const [newContactPhone, setNewContactPhone] = useState('');
+  const [newContactNotes, setNewContactNotes] = useState('');
+
+  // Drag-and-drop state for Scope Line Items
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+
+  // Delete Scope Item confirmation modal state
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<JobLineItem | null>(null);
 
   const fetchJobs = useCallback(async () => {
     setIsLoadingList(true);
@@ -106,6 +208,8 @@ export default function EstimatorInterfacePage() {
       if (res.ok && data.job) {
         setSelectedJob(data.job);
         setSelectedCustomer(data.customer || null);
+        setCustomerContacts(Array.isArray(data.customerContacts) ? data.customerContacts : []);
+        setQuoteCarts(Array.isArray(data.quoteCarts) ? data.quoteCarts : []);
         setEstimatorContact(data.estimatorContact || null);
         setForm({
           ...data.job,
@@ -113,7 +217,15 @@ export default function EstimatorInterfacePage() {
             ? String(data.job.date_created_override).slice(0, 10)
             : '',
         });
-        setLineItems(normalizeLineItems(data.job.line_items));
+        const existingItems = normalizeLineItems(data.job.line_items);
+        if (existingItems.length > 0) {
+          setLineItems(existingItems);
+        } else if (Array.isArray(data.quoteCarts) && data.quoteCarts.length > 0) {
+          setLineItems(extractScopeItemsFromQuoteCart(data.quoteCarts[0]));
+        } else {
+          setLineItems([]);
+        }
+        setAttachedContacts(normalizeContacts(data.job.contacts));
       }
     } finally {
       setIsLoadingDetail(false);
@@ -134,7 +246,7 @@ export default function EstimatorInterfacePage() {
     try {
       const totalsSell = lineItems.reduce((s, li) => s + (Number(li.sell_price) || 0), 0);
       const payload = {
-        jobNameOverride: form.job_name_override || null,
+        projectName: form.project_name || null,
         contractStatus: form.contract_status || null,
         jobDetailSheetUrl: form.job_detail_sheet_url || null,
         jobDetailSheetFilename: form.job_detail_sheet_filename || null,
@@ -144,12 +256,7 @@ export default function EstimatorInterfacePage() {
         addressZip: form.address_zip || null,
         estimatorNotes: form.estimator_notes || null,
         dateCreatedOverride: form.date_created_override || null,
-        pocFirstName: form.poc_first_name || null,
-        pocLastName: form.poc_last_name || null,
-        clientEmail: form.client_email || null,
-        pocTitle: form.poc_title || null,
-        clientPhone: form.client_phone || null,
-        pocMailingAddress: form.poc_mailing_address || null,
+        contacts: attachedContacts,
         lineItemsComplete: Boolean(form.line_items_complete),
         lineItems,
         quoteAmount: lineItems.length > 0 ? totalsSell : form.quote_amount ?? null,
@@ -186,6 +293,7 @@ export default function EstimatorInterfacePage() {
             : '',
         });
         setLineItems(normalizeLineItems(data.job.line_items));
+        setAttachedContacts(normalizeContacts(data.job.contacts));
         setSaveNotice('Saved job contract details.');
         setTimeout(() => setSaveNotice(null), 4000);
         fetchJobs();
@@ -213,7 +321,7 @@ export default function EstimatorInterfacePage() {
     reader.readAsDataURL(file);
   };
 
-  const handleAddLineItem = () => {
+  const handleAddScopeItem = () => {
     setLineItems((prev) => [
       ...prev,
       {
@@ -230,24 +338,107 @@ export default function EstimatorInterfacePage() {
     ]);
   };
 
+  const handleImportQuoteScope = () => {
+    if (quoteCarts.length === 0) return;
+    const extracted = extractScopeItemsFromQuoteCart(quoteCarts[0]);
+    if (extracted.length > 0) {
+      setLineItems((prev) => [...prev, ...extracted]);
+    }
+  };
+
   const updateLineItem = (id: string, field: keyof JobLineItem, value: any) => {
     setLineItems((prev) =>
       prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
     );
   };
 
-  const moveLineItem = (idx: number, dir: -1 | 1) => {
+  const handleDropRow = (dropIdx: number) => {
+    if (dragIndex === null || dragIndex === dropIdx) {
+      setDragIndex(null);
+      setDragOverIndex(null);
+      return;
+    }
     setLineItems((prev) => {
-      const target = idx + dir;
-      if (target < 0 || target >= prev.length) return prev;
       const next = [...prev];
-      [next[idx], next[target]] = [next[target], next[idx]];
+      const [moved] = next.splice(dragIndex, 1);
+      next.splice(dropIdx, 0, moved);
       return next;
     });
+    setDragIndex(null);
+    setDragOverIndex(null);
   };
 
-  const deleteLineItem = (id: string) => {
-    setLineItems((prev) => prev.filter((item) => item.id !== id));
+  const confirmDeleteScopeItem = () => {
+    if (!pendingDeleteItem) return;
+    setLineItems((prev) => prev.filter((item) => item.id !== pendingDeleteItem.id));
+    setPendingDeleteItem(null);
+  };
+
+  const handleAddAttachedContact = () => {
+    if (!newContactName.trim() && !newContactEmail.trim() && !newContactPhone.trim()) return;
+    setAttachedContacts((prev) => [
+      ...prev,
+      {
+        id: `cnt-${Date.now()}`,
+        name: newContactName.trim(),
+        title: newContactTitle.trim(),
+        email: newContactEmail.trim(),
+        phone: newContactPhone.trim(),
+        notes: newContactNotes.trim(),
+        is_primary: prev.length === 0,
+      },
+    ]);
+    setNewContactName('');
+    setNewContactTitle('');
+    setNewContactEmail('');
+    setNewContactPhone('');
+    setNewContactNotes('');
+  };
+
+  const handleAttachFromCustomer = (ccId: string) => {
+    const cc = customerContacts.find((c) => c.id === ccId);
+    if (!cc) return;
+    const name = cc.full_name || [cc.first_name, cc.last_name].filter(Boolean).join(' ') || '';
+    if (
+      attachedContacts.some(
+        (ac) =>
+          (cc.email && ac.email.toLowerCase() === cc.email.toLowerCase()) ||
+          (name && ac.name.toLowerCase() === name.toLowerCase())
+      )
+    ) {
+      return;
+    }
+    setAttachedContacts((prev) => [
+      ...prev,
+      {
+        id: `cnt-${Date.now()}`,
+        name,
+        title: cc.role || '',
+        email: cc.email || '',
+        phone: cc.phone || '',
+        notes: cc.notes || '',
+        is_primary: prev.length === 0 || Boolean(cc.is_primary),
+      },
+    ]);
+  };
+
+  const updateAttachedContact = (
+    id: string,
+    field: keyof AttachedContact,
+    value: any
+  ) => {
+    setAttachedContacts((prev) =>
+      prev.map((c) => {
+        if (field === 'is_primary' && value === true) {
+          return { ...c, is_primary: c.id === id };
+        }
+        return c.id === id ? { ...c, [field]: value } : c;
+      })
+    );
+  };
+
+  const removeAttachedContact = (id: string) => {
+    setAttachedContacts((prev) => prev.filter((c) => c.id !== id));
   };
 
   const sums = useMemo(() => {
@@ -271,7 +462,7 @@ export default function EstimatorInterfacePage() {
 
   const buildJobTitle = (j: any) => {
     if (!j) return '';
-    const namePart = j.job_name_override || j.project_name || 'Untitled Job';
+    const namePart = j.project_name || 'Untitled Job';
     const cityState = [j.address_city, j.address_state].filter(Boolean).join(', ');
     return [j.job_number, namePart, j.client_company, cityState].filter(Boolean).join(' - ');
   };
@@ -417,18 +608,17 @@ export default function EstimatorInterfacePage() {
             </div>
 
             <div className="p-6 max-w-6xl space-y-6 text-xs">
-              {/* 1. Blue Card: Job Name Override & Contract Status */}
+              {/* 1. Blue Card: Job Name & Contract Status */}
               <div className="rounded-xl bg-[#e6f3ff] p-5">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="sm:col-span-2">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
-                      Job Name Override
+                      Job Name
                     </label>
                     <input
                       type="text"
-                      value={form.job_name_override || ''}
-                      onChange={(e) => setForm({ ...form, job_name_override: e.target.value })}
-                      placeholder={form.project_name || ''}
+                      value={form.project_name || ''}
+                      onChange={(e) => setForm({ ...form, project_name: e.target.value })}
                       className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
@@ -455,7 +645,6 @@ export default function EstimatorInterfacePage() {
               {/* 2. Gray Card: Estimator, Customer, Job Detail Sheet + Address */}
               <div className="rounded-xl bg-[#f3f5f8] p-5 space-y-4">
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-                  {/* Estimator Card */}
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
                       Estimator
@@ -481,7 +670,6 @@ export default function EstimatorInterfacePage() {
                     </div>
                   </div>
 
-                  {/* Customer Card */}
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
                       Customer
@@ -507,7 +695,6 @@ export default function EstimatorInterfacePage() {
                     </div>
                   </div>
 
-                  {/* Job Detail Sheet */}
                   <div className="space-y-2">
                     <label className="block text-[11px] font-semibold text-slate-700">
                       Job Detail Sheet
@@ -630,97 +817,204 @@ export default function EstimatorInterfacePage() {
                 </div>
               </div>
 
-              {/* 4. Contact Information */}
+              {/* 4. Attached Contacts Table */}
               <div className="border-t border-slate-200 pt-5 space-y-3">
-                <h3 className="text-xl font-bold text-slate-900">Contact Information</h3>
-                <div className="rounded-xl bg-[#f3f5f8] p-5">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Job POC First Name
-                      </label>
-                      <input
-                        type="text"
-                        value={form.poc_first_name || ''}
-                        onChange={(e) => setForm({ ...form, poc_first_name: e.target.value })}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Job POC Last Name
-                      </label>
-                      <input
-                        type="text"
-                        value={form.poc_last_name || ''}
-                        onChange={(e) => setForm({ ...form, poc_last_name: e.target.value })}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Job POC Email
-                      </label>
-                      <input
-                        type="email"
-                        value={form.client_email || ''}
-                        onChange={(e) => setForm({ ...form, client_email: e.target.value })}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-blue-600"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Job POC Title
-                      </label>
-                      <input
-                        type="text"
-                        value={form.poc_title || ''}
-                        onChange={(e) => setForm({ ...form, poc_title: e.target.value })}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Job POC Phone
-                      </label>
-                      <input
-                        type="text"
-                        value={form.client_phone || ''}
-                        onChange={(e) => setForm({ ...form, client_phone: e.target.value })}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Job POC Mailing Address
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={form.poc_mailing_address || ''}
-                        onChange={(e) => setForm({ ...form, poc_mailing_address: e.target.value })}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs"
-                      />
-                    </div>
-                  </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xl font-bold text-slate-900">
+                    Attached Contacts ({attachedContacts.length})
+                  </h3>
+                  {customerContacts.length > 0 && (
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value) handleAttachFromCustomer(e.target.value);
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                    >
+                      <option value="">+ Attach from Customer Contacts...</option>
+                      {customerContacts.map((cc) => {
+                        const label =
+                          cc.full_name ||
+                          [cc.first_name, cc.last_name].filter(Boolean).join(' ') ||
+                          cc.email;
+                        return (
+                          <option key={cc.id} value={cc.id}>
+                            {label} {cc.role ? `(${cc.role})` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  )}
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase text-slate-500">
+                        <th className="px-3 py-2">Name</th>
+                        <th className="px-3 py-2">Title / Role</th>
+                        <th className="px-3 py-2">Email</th>
+                        <th className="px-3 py-2">Phone</th>
+                        <th className="px-3 py-2">Notes</th>
+                        <th className="px-3 py-2 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {attachedContacts.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="px-3 py-4 text-center text-slate-400">
+                            No contacts attached to this job yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        attachedContacts.map((c) => (
+                          <tr key={c.id} className="hover:bg-slate-50/70">
+                            <td className="px-2 py-1.5">
+                              <input
+                                type="text"
+                                value={c.name}
+                                onChange={(e) => updateAttachedContact(c.id, 'name', e.target.value)}
+                                className="w-full px-2 py-1 rounded border border-slate-200 bg-white text-xs font-semibold"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5">
+                              <input
+                                type="text"
+                                value={c.title}
+                                onChange={(e) => updateAttachedContact(c.id, 'title', e.target.value)}
+                                className="w-full px-2 py-1 rounded border border-slate-200 bg-white text-xs"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5">
+                              <input
+                                type="email"
+                                value={c.email}
+                                onChange={(e) => updateAttachedContact(c.id, 'email', e.target.value)}
+                                className="w-full px-2 py-1 rounded border border-slate-200 bg-white text-xs text-blue-600"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5">
+                              <input
+                                type="text"
+                                value={c.phone}
+                                onChange={(e) => updateAttachedContact(c.id, 'phone', e.target.value)}
+                                className="w-full px-2 py-1 rounded border border-slate-200 bg-white text-xs"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5">
+                              <input
+                                type="text"
+                                value={c.notes}
+                                onChange={(e) => updateAttachedContact(c.id, 'notes', e.target.value)}
+                                placeholder="e.g. Billing, Site Super..."
+                                className="w-full px-2 py-1 rounded border border-slate-200 bg-white text-xs"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => updateAttachedContact(c.id, 'is_primary', !c.is_primary)}
+                                className={`px-2 py-1 rounded text-[10px] font-bold mr-1 cursor-pointer ${
+                                  c.is_primary
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : 'bg-slate-100 text-slate-500 hover:text-slate-800'
+                                }`}
+                                title="Set Primary Contact"
+                              >
+                                <Star className="w-3 h-3 inline mr-0.5" />
+                                {c.is_primary ? 'Primary' : 'Set Primary'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeAttachedContact(c.id)}
+                                className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                title="Remove contact"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 inline" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Inline Add Contact Row */}
+                <div className="rounded-lg bg-[#f3f5f8] p-3 grid grid-cols-1 sm:grid-cols-6 gap-2 items-center">
+                  <input
+                    type="text"
+                    value={newContactName}
+                    onChange={(e) => setNewContactName(e.target.value)}
+                    placeholder="Contact Name"
+                    className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={newContactTitle}
+                    onChange={(e) => setNewContactTitle(e.target.value)}
+                    placeholder="Title / Role"
+                    className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs"
+                  />
+                  <input
+                    type="email"
+                    value={newContactEmail}
+                    onChange={(e) => setNewContactEmail(e.target.value)}
+                    placeholder="Email"
+                    className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={newContactPhone}
+                    onChange={(e) => setNewContactPhone(e.target.value)}
+                    placeholder="Phone"
+                    className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={newContactNotes}
+                    onChange={(e) => setNewContactNotes(e.target.value)}
+                    placeholder="Notes"
+                    className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddAttachedContact}
+                    className="px-3 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                  >
+                    + Add Contact
+                  </button>
                 </div>
               </div>
 
-              {/* 5. Add Line Item Blue Banner + Line Items Table */}
+              {/* 5. Scope Line Items (Quote Scope) with Drag & Drop + Delete Confirmation */}
               <div className="border-t border-slate-200 pt-5 space-y-4">
                 <div className="rounded-xl bg-[#e6f3ff] p-5 grid grid-cols-1 lg:grid-cols-2 gap-4 items-center">
                   <div className="space-y-2.5">
-                    <h3 className="text-xl font-bold text-slate-900">Add Line Item</h3>
-                    <button
-                      type="button"
-                      onClick={handleAddLineItem}
-                      className="w-full sm:w-72 px-4 py-2.5 rounded-lg bg-[#1b73e8] hover:bg-[#155ec0] text-white text-xs font-bold cursor-pointer"
-                    >
-                      Add a Line Item
-                    </button>
+                    <h3 className="text-xl font-bold text-slate-900">Scope Line Items</h3>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAddScopeItem}
+                        className="px-4 py-2.5 rounded-lg bg-[#1b73e8] hover:bg-[#155ec0] text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Scope Item</span>
+                      </button>
+                      {quoteCarts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleImportQuoteScope}
+                          className="px-3.5 py-2.5 rounded-lg bg-white hover:bg-slate-50 text-[#1b73e8] border border-blue-200 text-xs font-bold cursor-pointer"
+                        >
+                          Import Scope from Quote
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="space-y-3">
                     <p className="text-[11px] text-slate-700 leading-relaxed">
-                      Click on the &ldquo;Add Line Item&rdquo; button to add line items below, inputting the same information you would put on the green sheet.
+                      Original quote scopes (e.g. Toilet Partitions, Accessories, Fire Extinguishers). Drag rows by the grip handle to reorder.
                     </p>
                     <label className="flex items-center gap-3 cursor-pointer select-none">
                       <span className="text-sm font-bold text-slate-900">
@@ -738,14 +1032,13 @@ export default function EstimatorInterfacePage() {
                   </div>
                 </div>
 
-                {/* Line Items Table */}
                 <div className="overflow-x-auto rounded-lg border border-slate-200">
                   <table className="w-full text-left text-[11px] border-collapse">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                        <th className="px-2 py-2 w-8">#</th>
+                        <th className="px-2 py-2 w-8"></th>
                         <th className="px-2 py-2 min-w-[90px]">Job #</th>
-                        <th className="px-2 py-2 min-w-[140px]">Scope Item</th>
+                        <th className="px-2 py-2 min-w-[150px]">Scope Item</th>
                         <th className="px-2 py-2 min-w-[110px]">Section</th>
                         <th className="px-2 py-2 min-w-[120px]">Supplier</th>
                         <th className="px-2 py-2 w-24">Material $</th>
@@ -755,13 +1048,14 @@ export default function EstimatorInterfacePage() {
                         <th className="px-2 py-2 w-24 text-right">Total Costs</th>
                         <th className="px-2 py-2 w-24">Sell Price $</th>
                         <th className="px-2 py-2 w-24 text-right">Profit $</th>
+                        <th className="px-2 py-2 w-10 text-center"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {lineItems.length === 0 ? (
                         <tr>
-                          <td colSpan={12} className="px-3 py-5 text-center text-slate-400">
-                            No line items yet. Click &ldquo;Add a Line Item&rdquo; above to add one.
+                          <td colSpan={13} className="px-3 py-5 text-center text-slate-400">
+                            No scope items yet. Click &ldquo;Add Scope Item&rdquo; above to add one.
                           </td>
                         </tr>
                       ) : (
@@ -772,9 +1066,33 @@ export default function EstimatorInterfacePage() {
                             (Number(li.tax_cost) || 0) +
                             (Number(li.labor_cost) || 0);
                           const rowProfit = (Number(li.sell_price) || 0) - rowCost;
+                          const isDragTarget = dragOverIndex === idx && dragIndex !== idx;
                           return (
-                            <tr key={li.id} className="hover:bg-slate-50/70">
-                              <td className="px-2 py-1.5 text-slate-400">{idx + 1}</td>
+                            <tr
+                              key={li.id}
+                              draggable
+                              onDragStart={() => setDragIndex(idx)}
+                              onDragOver={(e) => {
+                                e.preventDefault();
+                                setDragOverIndex(idx);
+                              }}
+                              onDrop={() => handleDropRow(idx)}
+                              onDragEnd={() => {
+                                setDragIndex(null);
+                                setDragOverIndex(null);
+                              }}
+                              className={`transition-colors ${
+                                isDragTarget
+                                  ? 'bg-blue-50 border-t-2 border-t-blue-500'
+                                  : 'hover:bg-slate-50/70'
+                              }`}
+                            >
+                              <td
+                                className="px-2 py-1.5 text-slate-400 cursor-grab active:cursor-grabbing"
+                                title="Drag to reorder"
+                              >
+                                <GripVertical className="w-4 h-4" />
+                              </td>
                               <td className="px-2 py-1.5 font-mono text-slate-700">
                                 {form.job_number || '—'}
                               </td>
@@ -782,6 +1100,7 @@ export default function EstimatorInterfacePage() {
                                 <input
                                   type="text"
                                   value={li.scope_item}
+                                  placeholder="e.g. Toilet Partitions"
                                   onChange={(e) =>
                                     updateLineItem(li.id, 'scope_item', e.target.value)
                                   }
@@ -792,6 +1111,7 @@ export default function EstimatorInterfacePage() {
                                 <input
                                   type="text"
                                   value={li.section}
+                                  placeholder="e.g. Div 10"
                                   onChange={(e) =>
                                     updateLineItem(li.id, 'section', e.target.value)
                                   }
@@ -869,6 +1189,16 @@ export default function EstimatorInterfacePage() {
                               <td className="px-2 py-1.5 text-right font-mono font-semibold text-slate-800">
                                 {fmtMoney(rowProfit)}
                               </td>
+                              <td className="px-2 py-1.5 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingDeleteItem(li)}
+                                  className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="Delete scope item"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
                             </tr>
                           );
                         })
@@ -877,7 +1207,7 @@ export default function EstimatorInterfacePage() {
                     <tfoot>
                       <tr className="bg-slate-50 border-t border-slate-200 text-[11px] font-semibold text-slate-600">
                         <td colSpan={5} className="px-2 py-2">
-                          {lineItems.length} item{lineItems.length === 1 ? '' : 's'}
+                          {lineItems.length} scope item{lineItems.length === 1 ? '' : 's'}
                         </td>
                         <td className="px-2 py-2 text-right font-mono">Sum {fmtMoney(sums.material)}</td>
                         <td className="px-2 py-2 text-right font-mono">Sum {fmtMoney(sums.freight)}</td>
@@ -886,6 +1216,7 @@ export default function EstimatorInterfacePage() {
                         <td className="px-2 py-2 text-right font-mono">Sum {fmtMoney(sums.totalCosts)}</td>
                         <td className="px-2 py-2 text-right font-mono">Sum {fmtMoney(sums.sell)}</td>
                         <td className="px-2 py-2 text-right font-mono">Sum {fmtMoney(sums.totalProfit)}</td>
+                        <td />
                       </tr>
                     </tfoot>
                   </table>
@@ -920,73 +1251,10 @@ export default function EstimatorInterfacePage() {
                 </div>
               </div>
 
-              {/* 6. Delete or Reorder Line Items Here */}
-              <div className="space-y-2.5">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Delete or Reorder Line Items Here
-                </h3>
-                <div className="text-[11px] font-semibold text-slate-500">Line Items</div>
-                <div className="space-y-2">
-                  {lineItems.map((li, idx) => (
-                    <div
-                      key={li.id}
-                      className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-bold text-xs text-slate-900">
-                          {form.job_number || 'Job'} - {li.scope_item || 'Untitled Scope Item'}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {li.section || 'No section'}
-                          {li.supplier ? ` • ${li.supplier}` : ''}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => moveLineItem(idx, -1)}
-                          className="p-1 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
-                          title="Move up"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === lineItems.length - 1}
-                          onClick={() => moveLineItem(idx, 1)}
-                          className="p-1 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
-                          title="Move down"
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteLineItem(li.id)}
-                          className="p-1 rounded border border-slate-200 hover:bg-rose-50 text-rose-600 cursor-pointer"
-                          title="Delete item"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAddLineItem}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add item</span>
-                </button>
-              </div>
-
-              {/* 7. Billing Details */}
+              {/* 6. Billing Details */}
               <div className="border-t border-slate-200 pt-5 space-y-4">
                 <h3 className="text-xl font-bold text-slate-900">Billing Details</h3>
 
-                {/* Checkboxes Row */}
                 <div className="rounded-xl bg-[#f3f5f8] p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <label className="flex flex-col gap-1.5 cursor-pointer select-none">
                     <span className="text-[11px] font-semibold text-slate-700">Bond</span>
@@ -1017,7 +1285,6 @@ export default function EstimatorInterfacePage() {
                   </label>
                 </div>
 
-                {/* CCIP/OCIP & Bill to Name */}
                 <div className="rounded-xl bg-[#f3f5f8] p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
@@ -1047,7 +1314,6 @@ export default function EstimatorInterfacePage() {
                   </div>
                 </div>
 
-                {/* Tax, Billing System, Rates, Customer Job Number */}
                 <div className="rounded-xl bg-[#f3f5f8] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
@@ -1128,6 +1394,42 @@ export default function EstimatorInterfacePage() {
           </form>
         )}
       </div>
+
+      {/* Delete Scope Item Confirmation Modal */}
+      {pendingDeleteItem && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4 text-xs">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-lg bg-rose-100 text-rose-600 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Delete Scope Item?</h3>
+                <p className="text-slate-600 mt-1">
+                  Are you sure you want to delete{' '}
+                  <strong>{pendingDeleteItem.scope_item || 'this scope item'}</strong>?
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteItem(null)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteScopeItem}
+                className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

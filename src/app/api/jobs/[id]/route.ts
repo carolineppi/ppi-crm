@@ -68,13 +68,22 @@ export async function GET(
     }
 
     let customer: any = null;
+    let customerContacts: any[] = [];
     if (jobRow.customer_id) {
-      const { data: custRow } = await supabase
-        .from('customers')
-        .select('id, name, customer_type, standing, bill_to_name, billing_email, billing_phone, billing_platform, billing_postal_address, address_street, address_city, address_state, address_zip')
-        .eq('id', jobRow.customer_id)
-        .maybeSingle();
+      const [{ data: custRow }, { data: ccRows }] = await Promise.all([
+        supabase
+          .from('customers')
+          .select('id, name, customer_type, standing, bill_to_name, billing_email, billing_phone, billing_platform, billing_postal_address, address_street, address_city, address_state, address_zip')
+          .eq('id', jobRow.customer_id)
+          .maybeSingle(),
+        supabase
+          .from('customer_contacts')
+          .select('id, full_name, first_name, last_name, email, phone, role, notes, is_primary')
+          .eq('customer_id', jobRow.customer_id)
+          .order('is_primary', { ascending: false }),
+      ]);
       customer = custRow || null;
+      customerContacts = ccRows || [];
     }
 
     let estimatorContact: { email?: string | null; phone?: string | null } | null = null;
@@ -99,6 +108,7 @@ export async function GET(
     return NextResponse.json({
       job: jobRes.data,
       customer,
+      customerContacts,
       estimatorContact,
       purchaseOrders: poRes.data || [],
       changeOrders: coRes.data || [],
