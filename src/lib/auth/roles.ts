@@ -233,6 +233,8 @@ export function canAccessPath(profile: UserProfile | null, pathname: string): bo
   if (
     pathname === '/dashboard' ||
     pathname.startsWith('/dashboard/') ||
+    pathname === '/resources' ||
+    pathname.startsWith('/resources/') ||
     pathname === '/settings' ||
     pathname.startsWith('/settings/')
   ) {
@@ -265,6 +267,7 @@ export function canAccessPath(profile: UserProfile | null, pathname: string): bo
 export function getAllowedNavLinks(profile: UserProfile | null) {
   const allLinks = [
     { href: '/dashboard', label: 'My Dashboard', key: 'dashboard' },
+    { href: '/resources', label: 'Resources', key: 'resources' },
     { href: '/', label: 'Bid Calendar', key: 'calendar' },
     { href: '/bid-calendar', label: 'Bid Email Ingestion', key: 'calendar_clean' },
     { href: '/estimator', label: 'Estimator', key: 'estimator' },
