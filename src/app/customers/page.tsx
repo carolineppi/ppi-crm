@@ -395,20 +395,12 @@ export default function CustomersPage() {
   });
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900">
-      <header className="bg-slate-900 text-white px-6 py-4 shadow-md">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Building2 className="w-6 h-6 text-emerald-400" />
-            <div>
-              <h1 className="text-lg font-extrabold tracking-tight">Customer Master Directory</h1>
-              <p className="text-xs text-slate-400">
-                GCs &amp; Clients • Multi-POC Support • Credit &amp; Standing
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+    <div className="-mx-4 -my-8 sm:-mx-6 lg:-mx-8 bg-white min-h-[calc(100vh-56px)] text-slate-900 flex flex-col lg:flex-row">
+      {/* Left Sidebar: Customers List */}
+      <aside className="w-full lg:w-72 xl:w-80 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col bg-white shrink-0 lg:max-h-[calc(100vh-56px)]">
+        <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+          <h1 className="text-sm font-bold text-slate-900">Customers</h1>
+          <div className="flex items-center gap-1.5 text-[11px]">
             <button
               type="button"
               onClick={() => {
@@ -418,40 +410,27 @@ export default function CustomersPage() {
                 loadMergePool();
                 setShowMergeModal(true);
               }}
-              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 font-bold flex items-center gap-1.5"
+              className="px-2 py-1 rounded-md border border-slate-200 hover:bg-slate-100 text-slate-700 font-semibold flex items-center gap-1 cursor-pointer"
+              title="Merge Customers"
             >
-              <GitMerge className="w-3.5 h-3.5" />
-              <span>Merge Customers</span>
+              <GitMerge className="w-3 h-3" />
+              <span>Merge</span>
             </button>
             <button
               type="button"
               onClick={() => setShowNewModal(true)}
-              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-bold flex items-center gap-1.5"
+              className="px-2 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-semibold flex items-center gap-1 cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New Customer</span>
+              <Plus className="w-3 h-3" />
+              <span>New</span>
             </button>
           </div>
         </div>
-      </header>
 
-      <main className="max-w-7xl mx-auto p-4 sm:p-6 space-y-4">
-        {statusMsg && (
-          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between">
-            <span className="flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              {statusMsg}
-            </span>
-            <button onClick={() => setStatusMsg(null)} className="text-emerald-700 hover:underline">
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* Filter Bar */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[240px]">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        {/* Search & Standing Filter */}
+        <div className="px-3 py-2.5 border-b border-slate-200 space-y-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
@@ -459,256 +438,245 @@ export default function CustomersPage() {
                 setSearchQuery(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search customer name, bill-to, POC name, email, phone, city..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="Search customers..."
+              className="w-full pl-8 pr-7 py-1.5 rounded-md border border-slate-200 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setPage(1);
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
-          <select
-            value={standingFilter}
-            onChange={(e) => {
-              setStandingFilter(e.target.value);
-              setPage(1);
-            }}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold bg-white"
-          >
-            <option value="ALL">All Standings</option>
-            <option value="Good Standing">Good Standing</option>
-            <option value="No History">No History</option>
-            <option value="Bad Pay">Bad Pay</option>
-          </select>
-          <label className="flex items-center gap-1.5 text-xs font-semibold text-rose-700 cursor-pointer select-none px-3 py-2 rounded-xl border border-rose-200 bg-rose-50">
-            <input
-              type="checkbox"
-              checked={badPayOnly}
+          <div className="flex items-center justify-between gap-2">
+            <select
+              value={standingFilter}
               onChange={(e) => {
-                setBadPayOnly(e.target.checked);
+                setStandingFilter(e.target.value);
+                setBadPayOnly(e.target.value === 'Bad Pay');
                 setPage(1);
               }}
-            />
-            <span>Bad Pay Flagged Only</span>
-          </label>
-          <div className="text-xs font-bold text-slate-500 ml-auto">
-            {totalCustomers.toLocaleString()} customers
+              className="flex-1 px-2 py-1 rounded-md border border-slate-200 text-[11px] font-medium bg-white text-slate-700"
+            >
+              <option value="ALL">All Standings ({totalCustomers.toLocaleString()})</option>
+              <option value="Good Standing">Good Standing</option>
+              <option value="No History">No History</option>
+              <option value="Bad Pay">Bad Pay</option>
+              <option value="COD">COD</option>
+            </select>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Customer List */}
-          <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col max-h-[75vh]">
-            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-              Directory
-            </div>
-            <div className="overflow-y-auto divide-y divide-slate-100 flex-1">
-              {isLoading ? (
-                <div className="p-6 text-center text-xs text-slate-400">Loading customers...</div>
-              ) : customers.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-400">No customers match.</div>
-              ) : (
-                customers.map((c) => {
-                  const isSelected = c.id === selectedId;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => loadCustomerDetail(c.id)}
-                      className={`w-full text-left px-4 py-3 transition flex items-start justify-between gap-2 ${
-                        isSelected ? 'bg-blue-50 border-l-4 border-l-blue-600' : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="font-bold text-xs text-slate-900 truncate flex items-center gap-1.5">
-                          <span>{c.name}</span>
-                          {c.standing === 'Bad Pay' && (
-                            <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[9px] font-extrabold uppercase">
-                              Bad Pay
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                          {c.standing || 'No History'}
-                          {c.address_city || c.address_state
-                            ? ` • ${[c.address_city, c.address_state].filter(Boolean).join(', ')}`
-                            : ''}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 flex-shrink-0 text-[10px] font-bold">
-                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                          {c.contacts?.length || 0} POC
-                        </span>
-                        {(c.job_count || 0) > 0 && (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                            {c.job_count} Jobs
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-            <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[11px] font-semibold text-slate-600">
-              <span>
-                {totalCustomers === 0
-                  ? '0 of 0'
-                  : `Showing ${(page - 1) * pageSize + 1}–${Math.min(
-                      page * pageSize,
-                      totalCustomers
-                    )} of ${totalCustomers.toLocaleString()}`}
-              </span>
-              <div className="flex items-center gap-1.5">
+        {/* Customer Rows */}
+        <div className="overflow-y-auto flex-1 divide-y divide-slate-100">
+          {isLoading ? (
+            <div className="p-6 text-center text-xs text-slate-400">Loading customers...</div>
+          ) : customers.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-400">No customers match.</div>
+          ) : (
+            customers.map((c) => {
+              const isSelected = c.id === selectedId;
+              return (
                 <button
+                  key={c.id}
                   type="button"
-                  disabled={page <= 1 || isLoading}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                  onClick={() => loadCustomerDetail(c.id)}
+                  className={`w-full text-left px-4 py-2.5 transition flex items-center justify-between gap-2 cursor-pointer ${
+                    isSelected ? 'bg-slate-100 font-semibold' : 'hover:bg-slate-50'
+                  }`}
                 >
-                  Prev
+                  <span className="text-xs text-slate-900 truncate">{c.name}</span>
+                  {c.standing === 'Bad Pay' && (
+                    <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" title="Bad Pay" />
+                  )}
                 </button>
-                <span className="px-1.5 font-bold text-slate-700">
-                  Page {page} / {totalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={page >= totalPages || isLoading}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Pagination Footer */}
+        <div className="px-3 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-600">
+          <span>
+            {totalCustomers === 0
+              ? '0 of 0'
+              : `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, totalCustomers)} of ${totalCustomers.toLocaleString()}`}
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={page <= 1 || isLoading}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            >
+              Prev
+            </button>
+            <span className="px-1 font-semibold">
+              {page}/{totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages || isLoading}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            >
+              Next
+            </button>
           </div>
+        </div>
+      </aside>
 
-          {/* Customer Detail & Multi-POC Panel */}
-          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-5">
-            {!selectedCustomer ? (
-              <div className="p-12 text-center text-slate-400 text-xs">
-                Select a customer on the left to view or edit details, manage multiple Points of Contact (POCs), or inspect linked jobs.
-              </div>
-            ) : (
-              <>
-                {selectedCustomer.standing === 'Bad Pay' && (
-                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex items-start gap-2.5">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+      {/* Right Detail Pane */}
+      <div className="flex-1 bg-white overflow-y-auto lg:max-h-[calc(100vh-56px)]">
+        {statusMsg && (
+          <div className="mx-6 mt-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between">
+            <span className="flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              {statusMsg}
+            </span>
+            <button onClick={() => setStatusMsg(null)} className="text-emerald-700 hover:underline cursor-pointer">
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {!selectedCustomer ? (
+          <div className="p-16 text-center text-slate-400 text-xs">
+            Select a customer on the left to view or edit details, manage Points of Contact (POCs), or inspect linked jobs.
+          </div>
+        ) : (
+          <div className="flex flex-col">
+            {/* Top Customer Name Bar */}
+            <div className="px-6 py-3.5 border-b border-slate-200 flex items-center justify-between gap-4 sticky top-0 bg-white z-10">
+              <h2 className="text-lg font-bold text-slate-900 truncate">
+                {selectedCustomer.name}
+              </h2>
+              <button
+                type="button"
+                onClick={handleSaveCustomer as any}
+                disabled={isSaving}
+                className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{isSaving ? 'Saving...' : 'Save Changes'}</span>
+              </button>
+            </div>
+
+            <div className="p-6 max-w-5xl space-y-5">
+              <form onSubmit={handleSaveCustomer} className="space-y-5 text-xs">
+                {/* 1. Primary Card (Soft Peach Tint) */}
+                <div className="rounded-xl bg-[#fdf1e8] p-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
-                      <div className="font-extrabold">Bad Pay Flagged</div>
-                      <div className="text-[11px] mt-0.5">
-                        {selectedCustomer.bad_pay_notes || 'Flagged in Customer Master.'}
-                        {selectedCustomer.bad_pay_year ? ` (${selectedCustomer.bad_pay_year})` : ''}
-                        {selectedCustomer.bad_pay_amount ? ` — ${selectedCustomer.bad_pay_amount}` : ''}
-                      </div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                        Name
+                      </label>
+                      <input
+                        type="text"
+                        value={editForm.name || ''}
+                        onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                        Type
+                      </label>
+                      <select
+                        value={editForm.customer_type || 'Contractor'}
+                        onChange={(e) => setEditForm({ ...editForm, customer_type: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="Contractor">Contractor</option>
+                        <option value="General Contractor">General Contractor</option>
+                        <option value="Subcontractor">Subcontractor</option>
+                        <option value="Owner / Direct">Owner / Direct</option>
+                        <option value="Supplier">Supplier</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                        Standing
+                      </label>
+                      <select
+                        value={editForm.standing || 'No History'}
+                        onChange={(e) =>
+                          setEditForm({
+                            ...editForm,
+                            standing: e.target.value,
+                            bad_pay: e.target.value === 'Bad Pay',
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="Good Standing">Good Standing</option>
+                        <option value="No History">No History</option>
+                        <option value="Bad Pay">Bad Pay</option>
+                        <option value="COD">COD</option>
+                      </select>
                     </div>
                   </div>
-                )}
+                </div>
 
-                {/* Customer Edit Form */}
-                <form onSubmit={handleSaveCustomer} className="space-y-4 text-xs">
-                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                    <h2 className="text-sm font-extrabold text-slate-900">
-                      {selectedCustomer.name}
-                    </h2>
-                    <button
-                      type="submit"
-                      disabled={isSaving}
-                      className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center gap-1.5 disabled:opacity-50"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>{isSaving ? 'Saving...' : 'Save Changes'}</span>
-                    </button>
-                  </div>
-
-                  {/* 1. Primary Section: Name, Type, Standing */}
-                  <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
-                    <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
-                      Primary Information
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
-                          Customer Name
-                        </label>
-                        <input
-                          type="text"
-                          value={editForm.name || ''}
-                          onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
-                          Type
-                        </label>
-                        <input
-                          type="text"
-                          value={editForm.customer_type || ''}
-                          onChange={(e) => setEditForm({ ...editForm, customer_type: e.target.value })}
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
-                          Standing
-                        </label>
-                        <select
-                          value={editForm.standing || 'No History'}
-                          onChange={(e) =>
-                            setEditForm({
-                              ...editForm,
-                              standing: e.target.value,
-                              bad_pay: e.target.value === 'Bad Pay',
-                            })
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
-                        >
-                          <option value="Good Standing">Good Standing</option>
-                          <option value="No History">No History</option>
-                          <option value="Bad Pay">Bad Pay</option>
-                          <option value="COD">COD</option>
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 2. Conditional Bad Pay Section (only shown when Standing is Bad Pay) */}
-                  {editForm.standing === 'Bad Pay' && (
-                    <div className="p-3.5 rounded-xl border border-rose-300 bg-rose-50/70 space-y-2.5">
-                      <div className="text-[10px] font-extrabold uppercase tracking-wide text-rose-700 flex items-center gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5" />
-                        <span>Bad Pay Details</span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {/* 2. Conditional Bad Pay Card (Cool Gray Tint — only shown when Standing is Bad Pay) */}
+                {editForm.standing === 'Bad Pay' && (
+                  <div className="rounded-xl bg-[#f3f5f8] p-5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-4">
                         <div>
-                          <label className="block text-[10px] font-bold uppercase text-rose-800 mb-0.5">
-                            Year
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                            Bad Pay Year
                           </label>
                           <input
                             type="text"
                             value={editForm.bad_pay_year || ''}
                             onChange={(e) => setEditForm({ ...editForm, bad_pay_year: e.target.value })}
                             placeholder="e.g. 2024"
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                           />
                         </div>
                         <div>
-                          <label className="block text-[10px] font-bold uppercase text-rose-800 mb-0.5">
-                            Amount
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                            Bad Pay Amount
                           </label>
                           <input
                             type="text"
                             value={editForm.bad_pay_amount || ''}
                             onChange={(e) => setEditForm({ ...editForm, bad_pay_amount: e.target.value })}
                             placeholder="e.g. $12,450"
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-4">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                            Bad Pay Notes
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={editForm.bad_pay_notes || ''}
+                            onChange={(e) => setEditForm({ ...editForm, bad_pay_notes: e.target.value })}
+                            placeholder="Bad pay notes / details..."
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                           />
                         </div>
                         <div>
-                          <label className="block text-[10px] font-bold uppercase text-rose-800 mb-0.5">
-                            Credit Use
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                            Credit
                           </label>
                           <select
                             value={editForm.credit || ''}
                             onChange={(e) => setEditForm({ ...editForm, credit: e.target.value })}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                           >
                             <option value="">Select...</option>
                             <option value="Yes">Yes</option>
@@ -717,320 +685,308 @@ export default function CustomersPage() {
                           </select>
                         </div>
                       </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. Billing Card (Cool Gray Tint) */}
+                <div className="rounded-xl bg-[#f3f5f8] p-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-4">
                       <div>
-                        <label className="block text-[10px] font-bold uppercase text-rose-800 mb-0.5">
-                          Bad Pay Notes
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                          Main Phone
+                        </label>
+                        <input
+                          type="text"
+                          value={editForm.main_phone || ''}
+                          onChange={(e) => setEditForm({ ...editForm, main_phone: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                          Billing Postal Address
                         </label>
                         <textarea
-                          rows={2}
-                          value={editForm.bad_pay_notes || ''}
-                          onChange={(e) => setEditForm({ ...editForm, bad_pay_notes: e.target.value })}
-                          placeholder="Bad pay notes / details..."
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white"
+                          rows={3}
+                          value={editForm.billing_postal_address || ''}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, billing_postal_address: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                         />
                       </div>
                     </div>
-                  )}
-
-                  {/* 3. Billing Section */}
-                  <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
-                    <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
-                      Billing Information
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-4">
                       <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
                           Billing Email Address
                         </label>
                         <input
                           type="email"
                           value={editForm.billing_email || ''}
                           onChange={(e) => setEditForm({ ...editForm, billing_email: e.target.value })}
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
-                          Billing Phone Number
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                          Billing Phone
                         </label>
                         <input
                           type="text"
-                          value={editForm.billing_phone || editForm.main_phone || ''}
-                          onChange={(e) =>
-                            setEditForm({
-                              ...editForm,
-                              billing_phone: e.target.value,
-                              main_phone: e.target.value,
-                            })
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                          value={editForm.billing_phone || ''}
+                          onChange={(e) => setEditForm({ ...editForm, billing_phone: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
-                          Billing Postal Address
-                        </label>
-                        <input
-                          type="text"
-                          value={editForm.billing_postal_address || ''}
-                          onChange={(e) =>
-                            setEditForm({ ...editForm, billing_postal_address: e.target.value })
-                          }
-                          placeholder="Billing mailing / postal address..."
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
                           Billing Platform
                         </label>
                         <input
                           type="text"
+                          list="billing-platform-options"
                           value={editForm.billing_platform || ''}
                           onChange={(e) =>
                             setEditForm({ ...editForm, billing_platform: e.target.value })
                           }
-                          placeholder="e.g. Textura, Procore, GCPay, Email..."
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200/80 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                         />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
-                          Bill-To Name
-                        </label>
-                        <input
-                          type="text"
-                          value={editForm.bill_to_name || ''}
-                          onChange={(e) => setEditForm({ ...editForm, bill_to_name: e.target.value })}
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
-                          General Notes
-                        </label>
-                        <input
-                          type="text"
-                          value={editForm.general_notes || ''}
-                          onChange={(e) => setEditForm({ ...editForm, general_notes: e.target.value })}
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
-                        />
+                        <datalist id="billing-platform-options">
+                          <option value="Email" />
+                          <option value="Textura" />
+                          <option value="Procore" />
+                          <option value="GCPay" />
+                          <option value="Oracle Textura" />
+                        </datalist>
                       </div>
                     </div>
                   </div>
-                </form>
+                </div>
 
-                {/* 4. Contacts Section (Table with Notes) */}
-                <div className="border-t border-slate-200 pt-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-extrabold uppercase text-slate-700 flex items-center gap-1.5">
-                      <Users className="w-4 h-4 text-blue-600" />
-                      <span>Contacts ({selectedCustomer.contacts?.length || 0})</span>
-                    </h3>
-                  </div>
+                {/* 4. General Notes */}
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                    General Notes
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={editForm.general_notes || ''}
+                    onChange={(e) => setEditForm({ ...editForm, general_notes: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </form>
 
-                  <div className="overflow-x-auto rounded-xl border border-slate-200">
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase text-slate-500">
-                          <th className="px-3 py-2">Contact</th>
-                          <th className="px-3 py-2">Email &amp; Phone</th>
-                          <th className="px-3 py-2 min-w-[200px]">Notes</th>
-                          <th className="px-3 py-2 text-right">Actions</th>
+              {/* 5. Contacts Section (Table with Notes) */}
+              <div className="border-t border-slate-200 pt-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-extrabold uppercase text-slate-700 flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-blue-600" />
+                    <span>Contacts ({selectedCustomer.contacts?.length || 0})</span>
+                  </h3>
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase text-slate-500">
+                        <th className="px-3 py-2">Contact</th>
+                        <th className="px-3 py-2">Email &amp; Phone</th>
+                        <th className="px-3 py-2 min-w-[200px]">Notes</th>
+                        <th className="px-3 py-2 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(selectedCustomer.contacts || []).length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="px-3 py-4 text-center text-slate-400">
+                            No contacts added yet.
+                          </td>
                         </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {(selectedCustomer.contacts || []).length === 0 ? (
-                          <tr>
-                            <td colSpan={4} className="px-3 py-4 text-center text-slate-400">
-                              No contacts added yet.
-                            </td>
-                          </tr>
-                        ) : (
-                          (selectedCustomer.contacts || []).map((contact) => {
-                            const draftVal =
-                              contactNotesDrafts[contact.id] ?? contact.notes ?? '';
-                            const isDirty =
-                              draftVal.trim() !== (contact.notes || '').trim();
-                            return (
-                              <tr key={contact.id} className="hover:bg-slate-50/70 align-top">
-                                <td className="px-3 py-2">
-                                  <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
-                                    <span>{contact.full_name || 'Unnamed Contact'}</span>
-                                    {contact.is_primary && (
-                                      <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[9px] font-bold uppercase">
-                                        Primary
-                                      </span>
-                                    )}
+                      ) : (
+                        (selectedCustomer.contacts || []).map((contact) => {
+                          const draftVal =
+                            contactNotesDrafts[contact.id] ?? contact.notes ?? '';
+                          const isDirty =
+                            draftVal.trim() !== (contact.notes || '').trim();
+                          return (
+                            <tr key={contact.id} className="hover:bg-slate-50/70 align-top">
+                              <td className="px-3 py-2">
+                                <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                                  <span>{contact.full_name || 'Unnamed Contact'}</span>
+                                  {contact.is_primary && (
+                                    <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[9px] font-bold uppercase">
+                                      Primary
+                                    </span>
+                                  )}
+                                </div>
+                                {contact.role && (
+                                  <div className="text-[11px] text-slate-500">{contact.role}</div>
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-[11px] text-slate-600 space-y-0.5">
+                                {contact.email && (
+                                  <div className="flex items-center gap-1">
+                                    <Mail className="w-3 h-3 shrink-0" />
+                                    <span className="truncate">{contact.email}</span>
                                   </div>
-                                  {contact.role && (
-                                    <div className="text-[11px] text-slate-500">{contact.role}</div>
-                                  )}
-                                </td>
-                                <td className="px-3 py-2 text-[11px] text-slate-600 space-y-0.5">
-                                  {contact.email && (
-                                    <div className="flex items-center gap-1">
-                                      <Mail className="w-3 h-3 shrink-0" />
-                                      <span className="truncate">{contact.email}</span>
-                                    </div>
-                                  )}
-                                  {contact.phone && (
-                                    <div className="flex items-center gap-1">
-                                      <Phone className="w-3 h-3 shrink-0" />
-                                      <span>{contact.phone}</span>
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="px-3 py-2">
-                                  <div className="flex items-center gap-1.5">
-                                    <input
-                                      type="text"
-                                      value={draftVal}
-                                      onChange={(e) =>
-                                        setContactNotesDrafts((prev) => ({
-                                          ...prev,
-                                          [contact.id]: e.target.value,
-                                        }))
+                                )}
+                                {contact.phone && (
+                                  <div className="flex items-center gap-1">
+                                    <Phone className="w-3 h-3 shrink-0" />
+                                    <span>{contact.phone}</span>
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-3 py-2">
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={draftVal}
+                                    onChange={(e) =>
+                                      setContactNotesDrafts((prev) => ({
+                                        ...prev,
+                                        [contact.id]: e.target.value,
+                                      }))
+                                    }
+                                    onBlur={() => handleSaveContactNotes(contact)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleSaveContactNotes(contact);
                                       }
-                                      onBlur={() => handleSaveContactNotes(contact)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                          e.preventDefault();
-                                          handleSaveContactNotes(contact);
-                                        }
-                                      }}
-                                      placeholder="e.g. Billing, primary for Job X..."
-                                      className="w-full px-2 py-1 rounded-md border border-slate-300 bg-white text-[11px] focus:outline-none focus:ring-1 focus:ring-blue-500"
-                                    />
-                                    {isDirty && (
-                                      <button
-                                        type="button"
-                                        disabled={savingContactId === contact.id}
-                                        onClick={() => handleSaveContactNotes(contact)}
-                                        className="px-2 py-1 rounded-md bg-blue-600 text-white text-[10px] font-bold shrink-0"
-                                      >
-                                        {savingContactId === contact.id ? '...' : 'Save'}
-                                      </button>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="px-3 py-2 text-right">
-                                  <div className="inline-flex items-center gap-1">
-                                    {!contact.is_primary && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleSetPrimaryContact(contact.id)}
-                                        className="px-2 py-1 rounded-lg bg-white border border-slate-300 hover:bg-blue-50 text-[10px] font-bold inline-flex items-center gap-1"
-                                        title="Set as Primary POC"
-                                      >
-                                        <Star className="w-3 h-3 text-amber-500" />
-                                        <span>Primary</span>
-                                      </button>
-                                    )}
+                                    }}
+                                    placeholder="e.g. Billing, primary for Job X..."
+                                    className="w-full px-2 py-1 rounded-md border border-slate-300 bg-white text-[11px] focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                  />
+                                  {isDirty && (
                                     <button
                                       type="button"
-                                      onClick={() => handleDeleteContact(contact.id)}
-                                      className="p-1 text-slate-400 hover:text-rose-600"
-                                      title="Delete contact"
+                                      disabled={savingContactId === contact.id}
+                                      onClick={() => handleSaveContactNotes(contact)}
+                                      className="px-2 py-1 rounded-md bg-blue-600 text-white text-[10px] font-bold shrink-0"
                                     >
-                                      <Trash2 className="w-3.5 h-3.5" />
+                                      {savingContactId === contact.id ? '...' : 'Save'}
                                     </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2 text-right">
+                                <div className="inline-flex items-center gap-1">
+                                  {!contact.is_primary && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSetPrimaryContact(contact.id)}
+                                      className="px-2 py-1 rounded-lg bg-white border border-slate-300 hover:bg-blue-50 text-[10px] font-bold inline-flex items-center gap-1"
+                                      title="Set as Primary POC"
+                                    >
+                                      <Star className="w-3 h-3 text-amber-500" />
+                                      <span>Primary</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteContact(contact.id)}
+                                    className="p-1 text-slate-400 hover:text-rose-600"
+                                    title="Delete contact"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Inline Add POC Form */}
+                <form
+                  onSubmit={handleAddContact}
+                  className="p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 space-y-2 text-xs"
+                >
+                  <div className="text-[10px] font-bold uppercase text-slate-500">
+                    + Add New Point of Contact to {selectedCustomer.name}
                   </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                    <input
+                      type="text"
+                      value={newContactName}
+                      onChange={(e) => setNewContactName(e.target.value)}
+                      placeholder="Name / Department"
+                      className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="email"
+                      value={newContactEmail}
+                      onChange={(e) => setNewContactEmail(e.target.value)}
+                      placeholder="Email"
+                      className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newContactPhone}
+                      onChange={(e) => setNewContactPhone(e.target.value)}
+                      placeholder="Phone"
+                      className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newContactNotes}
+                      onChange={(e) => setNewContactNotes(e.target.value)}
+                      placeholder="Notes (e.g. Billing, Job X)"
+                      className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <button
+                      type="submit"
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold"
+                    >
+                      Add POC
+                    </button>
+                  </div>
+                </form>
+              </div>
 
-                  {/* Inline Add POC Form */}
-                  <form
-                    onSubmit={handleAddContact}
-                    className="p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 space-y-2 text-xs"
-                  >
-                    <div className="text-[10px] font-bold uppercase text-slate-500">
-                      + Add New Point of Contact to {selectedCustomer.name}
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-                      <input
-                        type="text"
-                        value={newContactName}
-                        onChange={(e) => setNewContactName(e.target.value)}
-                        placeholder="Name / Department"
-                        className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
-                      />
-                      <input
-                        type="email"
-                        value={newContactEmail}
-                        onChange={(e) => setNewContactEmail(e.target.value)}
-                        placeholder="Email"
-                        className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
-                      />
-                      <input
-                        type="text"
-                        value={newContactPhone}
-                        onChange={(e) => setNewContactPhone(e.target.value)}
-                        placeholder="Phone"
-                        className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
-                      />
-                      <input
-                        type="text"
-                        value={newContactNotes}
-                        onChange={(e) => setNewContactNotes(e.target.value)}
-                        placeholder="Notes (e.g. Billing, Job X)"
-                        className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
-                      />
-                      <button
-                        type="submit"
-                        className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold"
+              {/* 6. Linked Jobs */}
+              <div className="border-t border-slate-200 pt-5 space-y-2">
+                <h3 className="text-xs font-extrabold uppercase text-slate-700 flex items-center gap-1.5">
+                  <Briefcase className="w-4 h-4 text-emerald-600" />
+                  <span>Linked Jobs ({selectedCustomer.jobs?.length || 0})</span>
+                </h3>
+                {(selectedCustomer.jobs || []).length === 0 ? (
+                  <div className="text-xs text-slate-400">No jobs linked to this customer yet.</div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(selectedCustomer.jobs || []).map((j) => (
+                      <Link
+                        key={j.id}
+                        href={`/jobs/${j.id}`}
+                        className="p-2.5 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 transition text-xs"
                       >
-                        Add POC
-                      </button>
-                    </div>
-                  </form>
-                </div>
-
-                {/* Linked Jobs */}
-                <div className="border-t border-slate-200 pt-4 space-y-2">
-                  <h3 className="text-xs font-extrabold uppercase text-slate-700 flex items-center gap-1.5">
-                    <Briefcase className="w-4 h-4 text-emerald-600" />
-                    <span>Linked Jobs ({selectedCustomer.jobs?.length || 0})</span>
-                  </h3>
-                  {(selectedCustomer.jobs || []).length === 0 ? (
-                    <div className="text-xs text-slate-400">No jobs linked to this customer yet.</div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {(selectedCustomer.jobs || []).map((j) => (
-                        <Link
-                          key={j.id}
-                          href={`/jobs/${j.id}`}
-                          className="p-2.5 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 transition text-xs"
-                        >
-                          <div className="font-bold text-slate-900 truncate">
-                            {j.job_number ? `[${j.job_number}] ` : ''}
-                            {j.project_name || 'Untitled Job'}
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            {j.status || 'Active'}
-                            {j.quote_amount != null
-                              ? ` • $${Number(j.quote_amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
-                              : ''}
-                          </div>
-                        </Link>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
+                        <div className="font-bold text-slate-900 truncate">
+                          {j.job_number ? `[${j.job_number}] ` : ''}
+                          {j.project_name || 'Untitled Job'}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {j.status || 'Active'}
+                          {j.quote_amount != null
+                            ? ` • $${Number(j.quote_amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                            : ''}
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      </main>
+        )}
+      </div>
 
       {/* New Customer Modal */}
       {showNewModal && (
