@@ -71,15 +71,35 @@ export async function GET(
     if (jobRow.customer_id) {
       const { data: custRow } = await supabase
         .from('customers')
-        .select('id, name, bill_to_name, billing_email, billing_phone, billing_platform, billing_postal_address, address_street, address_city, address_state, address_zip')
+        .select('id, name, customer_type, standing, bill_to_name, billing_email, billing_phone, billing_platform, billing_postal_address, address_street, address_city, address_state, address_zip')
         .eq('id', jobRow.customer_id)
         .maybeSingle();
       customer = custRow || null;
     }
 
+    let estimatorContact: { email?: string | null; phone?: string | null } | null = null;
+    if (jobRow.estimator_name) {
+      const { data: empRow } = await supabase
+        .from('employees')
+        .select('email, phone')
+        .ilike('full_name', String(jobRow.estimator_name).trim())
+        .maybeSingle();
+      if (empRow) {
+        estimatorContact = { email: empRow.email || null, phone: empRow.phone || null };
+      } else {
+        const { data: upRow } = await supabase
+          .from('user_profiles')
+          .select('email')
+          .ilike('full_name', String(jobRow.estimator_name).trim())
+          .maybeSingle();
+        if (upRow) estimatorContact = { email: upRow.email || null, phone: null };
+      }
+    }
+
     return NextResponse.json({
       job: jobRes.data,
       customer,
+      estimatorContact,
       purchaseOrders: poRes.data || [],
       changeOrders: coRes.data || [],
       payApplications: payAppsRes.data || [],
@@ -149,6 +169,25 @@ export async function PATCH(
       isCertified: 'is_certified',
       cpStatus: 'cp_status',
       determinationNotes: 'determination_notes',
+      jobNameOverride: 'job_name_override',
+      jobDetailSheetUrl: 'job_detail_sheet_url',
+      jobDetailSheetFilename: 'job_detail_sheet_filename',
+      estimatorNotes: 'estimator_notes',
+      dateCreatedOverride: 'date_created_override',
+      pocFirstName: 'poc_first_name',
+      pocLastName: 'poc_last_name',
+      pocTitle: 'poc_title',
+      pocMailingAddress: 'poc_mailing_address',
+      lineItemsComplete: 'line_items_complete',
+      isBond: 'is_bond',
+      isUnion: 'is_union',
+      ccipOcip: 'ccip_ocip',
+      billToName: 'bill_to_name',
+      taxStatus: 'tax_status',
+      billingSystem: 'billing_system',
+      carpenterHourlyRate: 'carpenter_hourly_rate',
+      laborHourlyRate: 'labor_hourly_rate',
+      customerJobNumber: 'customer_job_number',
     };
 
     const updates: Record<string, any> = {
@@ -158,6 +197,8 @@ export async function PATCH(
     for (const [camel, snake] of Object.entries(allowedFields)) {
       if (body[camel] !== undefined) {
         updates[snake] = body[camel];
+      } else if (body[snake] !== undefined) {
+        updates[snake] = body[snake];
       }
     }
 

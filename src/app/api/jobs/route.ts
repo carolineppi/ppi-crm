@@ -62,7 +62,7 @@ export async function GET(request: NextRequest) {
     let jobsQuery = supabase
       .from('jobs')
       .select(
-        'id, bid_request_id, job_number, project_name, client_name, client_company, client_phone, client_email, address_street, address_city, address_county, address_state, address_zip, scope_of_work, estimator_name, project_manager, pm_assigned_at, quote_amount, status, notes, won_confirmed_by, won_confirmed_at, scope_pdf_filename, scope_pdf_url, material_eta, site_available_range, requested_install_date, install_request_status, line_items, submittals, is_certified, cp_status, is_historical_import, created_at',
+        'id, bid_request_id, job_number, project_name, job_name_override, client_name, client_company, client_phone, client_email, address_street, address_city, address_county, address_state, address_zip, scope_of_work, estimator_name, project_manager, pm_assigned_at, quote_amount, status, contract_status, job_detail_sheet_url, job_detail_sheet_filename, notes, won_confirmed_by, won_confirmed_at, scope_pdf_filename, scope_pdf_url, material_eta, site_available_range, requested_install_date, install_request_status, line_items, submittals, is_certified, cp_status, is_historical_import, created_at',
         { count: 'exact' }
       )
       .order('is_historical_import', { ascending: true })

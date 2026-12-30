@@ -431,6 +431,13 @@ export default function EstimatorWorkspacePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/estimator/interface"
+            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm"
+          >
+            <Briefcase className="w-3.5 h-3.5" />
+            <span>Estimating Interface</span>
+          </Link>
           <button
             onClick={fetchBids}
             disabled={isLoading}

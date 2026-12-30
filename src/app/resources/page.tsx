@@ -30,7 +30,7 @@ const COLUMNS: ResourceColumn[] = [
         { label: 'Add Customer', href: '/customers' },
         { label: 'Edit Customer', href: '/customers' },
         { label: 'Estimating Overview', href: '/estimator' },
-        { label: 'Estimating Interface', href: '/estimator' },
+        { label: 'Estimating Interface', href: '/estimator/interface' },
       ],
       [
         { label: "Jaci's View", href: '/hr' },
