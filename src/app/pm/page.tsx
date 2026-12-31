@@ -668,9 +668,18 @@ export default function ProjectManagerDashboardPage() {
                   <Link
                     href={`/jobs/${job.id}/change-orders`}
                     className="px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 font-bold flex items-center justify-center gap-1.5"
+                    title="Modern Change Orders"
                   >
                     <FileDiff className="w-3.5 h-3.5" />
                     <span>COs ({job.co_summary?.total || 0})</span>
+                  </Link>
+                  <Link
+                    href={`/pm/change-orders/legacy?jobId=${job.id}`}
+                    className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold flex items-center justify-center gap-1.5"
+                    title="Legacy Log Change Order Form"
+                  >
+                    <FileDiff className="w-3.5 h-3.5" />
+                    <span>Legacy CO</span>
                   </Link>
                 </div>
               </div>

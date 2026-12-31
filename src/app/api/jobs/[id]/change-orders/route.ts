@@ -57,15 +57,29 @@ export async function POST(
             )
           );
 
+    let coNumberVal = body.coNumber ? String(body.coNumber).trim() : '';
+    if (!coNumberVal) {
+      const [{ data: jobRow }, { data: existingCos }] = await Promise.all([
+        supabase.from('jobs').select('job_number').eq('id', id).maybeSingle(),
+        supabase.from('job_change_orders').select('id').eq('job_id', id),
+      ]);
+      const prefix = jobRow?.job_number || 'JOB';
+      const nextNum = (existingCos?.length || 0) + 1;
+      coNumberVal = `${prefix}-CO-${String(nextNum).padStart(2, '0')}`;
+    }
+
     const status = body.status || 'pending';
     const payload: Record<string, any> = {
       job_id: id,
-      co_number: String(body.coNumber || `CO-${Date.now().toString().slice(-4)}`).trim(),
+      co_number: coNumberVal,
       title: String(body.title || 'Scope Change Order').trim(),
       type: body.type === 'deduction' ? 'deduction' : 'addition',
       amount: Math.round(computedAmount * 100) / 100,
       status,
       reason: body.reason ? String(body.reason).trim() : null,
+      poc_info: body.pocInfo ? String(body.pocInfo).trim() : null,
+      attachments: Array.isArray(body.attachments) ? body.attachments : [],
+      submission_source: body.submissionSource === 'legacy_form' ? 'legacy_form' : 'crm',
       items,
       requested_by: body.requestedBy || null,
       approved_by: status === 'approved' || status === 'billed' ? body.approvedBy || body.requestedBy || 'PM' : null,
@@ -109,6 +123,8 @@ export async function PATCH(
     if (body.title !== undefined) updates.title = String(body.title).trim();
     if (body.type !== undefined) updates.type = body.type === 'deduction' ? 'deduction' : 'addition';
     if (body.reason !== undefined) updates.reason = body.reason ? String(body.reason).trim() : null;
+    if (body.pocInfo !== undefined) updates.poc_info = body.pocInfo ? String(body.pocInfo).trim() : null;
+    if (Array.isArray(body.attachments)) updates.attachments = body.attachments;
     if (body.status !== undefined) {
       updates.status = body.status;
       if (body.status === 'approved' || body.status === 'billed') {

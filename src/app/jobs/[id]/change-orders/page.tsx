@@ -164,12 +164,20 @@ export default function JobChangeOrdersPage() {
           </h1>
         </div>
 
-        <Link
-          href={`/jobs/${jobId}/purchase-orders`}
-          className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
-        >
-          Go to Purchase Orders →
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/pm/change-orders/legacy?jobId=${jobId}`}
+            className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+          >
+            + Legacy CO Form
+          </Link>
+          <Link
+            href={`/jobs/${jobId}/purchase-orders`}
+            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
+          >
+            Go to Purchase Orders →
+          </Link>
+        </div>
       </div>
 
       {/* Contract Impact Summary */}
@@ -350,8 +358,34 @@ export default function JobChangeOrdersPage() {
                     {co.type === 'deduction' ? '-' : '+'}$
                     {Number(co.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                   </span>
+                  {co.submission_source === 'legacy_form' && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                      Legacy Form
+                    </span>
+                  )}
                 </div>
                 {co.reason && <p className="text-slate-600">{co.reason}</p>}
+                {co.poc_info && (
+                  <p className="text-[11px] text-slate-500 whitespace-pre-wrap">
+                    <span className="font-semibold text-slate-600">POC Info:</span> {co.poc_info}
+                  </p>
+                )}
+                {Array.isArray(co.attachments) && co.attachments.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] pt-0.5">
+                    <span className="font-semibold text-slate-500">Documents:</span>
+                    {co.attachments.map((att: any, idx: number) => (
+                      <a
+                        key={`${att.url || idx}-${idx}`}
+                        href={att.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-blue-600 hover:underline font-medium"
+                      >
+                        {att.filename || att.name || `File ${idx + 1}`}
+                      </a>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
