@@ -51,7 +51,8 @@ export default function AssignPmDashboardPage() {
     try {
       const params = new URLSearchParams({
         pm: 'unassigned',
-        pageSize: '200',
+        pageSize: '100',
+        lite: '1',
       });
       if (q.trim()) params.set('search', q.trim());
       const res = await fetch(`/api/jobs?${params.toString()}`);
@@ -92,17 +93,32 @@ export default function AssignPmDashboardPage() {
       setCustomerContacts([]);
       return;
     }
-    setIsLoadingDetail(true);
+    // Render immediately from the list row so switching jobs is instant
+    const listRow = jobs.find((j) => j.id === selectedJobId) || null;
+    if (listRow) {
+      setSelectedJobDetail(listRow);
+      setIsLoadingDetail(false);
+    } else {
+      setIsLoadingDetail(true);
+    }
+
+    let cancelled = false;
     fetch(`/api/jobs/${selectedJobId}`)
       .then((r) => r.json())
       .then((d) => {
+        if (cancelled) return;
         if (d?.job) {
           setSelectedJobDetail(d.job);
           setCustomerContacts(Array.isArray(d.customerContacts) ? d.customerContacts : []);
         }
       })
-      .finally(() => setIsLoadingDetail(false));
-  }, [selectedJobId]);
+      .finally(() => {
+        if (!cancelled) setIsLoadingDetail(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedJobId, jobs]);
 
   const handleAssignPm = async (employeeName: string) => {
     if (!selectedJobId) return;

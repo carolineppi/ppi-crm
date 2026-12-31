@@ -38,6 +38,7 @@ export async function GET(request: NextRequest) {
     const statusFilter = (request.nextUrl.searchParams.get('status') || '').trim();
     const page = Math.max(1, parseInt(request.nextUrl.searchParams.get('page') || '1', 10) || 1);
     const pageSize = Math.min(200, Math.max(1, parseInt(request.nextUrl.searchParams.get('pageSize') || '60', 10) || 60));
+    const isLite = request.nextUrl.searchParams.get('lite') === '1';
 
     if (bidId) {
       const { data, error } = await supabase
@@ -100,6 +101,21 @@ export async function GET(request: NextRequest) {
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
     jobsQuery = jobsQuery.range(from, to);
+
+    if (isLite) {
+      const { data, count, error } = await jobsQuery;
+      if (error) {
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      const total = count ?? (data || []).length;
+      return NextResponse.json({
+        jobs: data || [],
+        total,
+        page,
+        pageSize,
+        totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      });
+    }
 
     // Fetch global summary across ALL jobs in the current RBAC/scope/search
     // (paginated past PostgREST's 1,000-row cap) so KPI cards & filter pill counts
