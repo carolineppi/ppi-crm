@@ -2,6 +2,7 @@
 
 import React, { useEffect } from 'react';
 import { Printer, X } from 'lucide-react';
+import { parseWarehouseMetaFromRow } from '@/lib/warehouse/poLifecycle';
 
 interface PurchaseOrderPrintModalProps {
   isOpen: boolean;
@@ -90,6 +91,21 @@ export default function PurchaseOrderPrintModal({
       : 'Warehouse Manager, 410-879-6200';
 
   const rowCount = Math.max(12, items.length);
+
+  const { plainNotes } = parseWarehouseMetaFromRow(po);
+  const cleanNotes = (() => {
+    const trimmed = String(plainNotes || '').trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object') return '';
+      } catch {
+        // Not raw JSON; keep plain text
+      }
+    }
+    return trimmed;
+  })();
 
   return (
     <div
@@ -345,7 +361,7 @@ export default function PurchaseOrderPrintModal({
                 Other Comments or Special Instructions
               </div>
               <div className="border-2 border-[#000080] border-t-0 p-2.5 min-h-[126px] whitespace-pre-wrap text-[11.5px]">
-                {po.notes || ''}
+                {cleanNotes}
               </div>
             </div>
 
