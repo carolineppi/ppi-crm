@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Printer, X } from 'lucide-react';
 
 interface ChangeOrderPrintModalProps {
@@ -8,6 +8,7 @@ interface ChangeOrderPrintModalProps {
   onClose: () => void;
   job: any;
   co: any;
+  pmContact?: { fullName?: string | null; email?: string | null } | null;
 }
 
 function fmt(n: number | null | undefined) {
@@ -17,29 +18,62 @@ function fmt(n: number | null | undefined) {
   })}`;
 }
 
+function formatLongDate(raw: string | null | undefined): string {
+  const d = raw ? new Date(raw) : new Date();
+  if (Number.isNaN(d.getTime())) return String(raw || '');
+  return d.toLocaleDateString('en-US', {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
 export default function ChangeOrderPrintModal({
   isOpen,
   onClose,
   job,
   co,
+  pmContact,
 }: ChangeOrderPrintModalProps) {
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen || !job || !co) return null;
 
-  const baseContract = Number(job.quote_amount) || 0;
   const coAmt = Math.abs(Number(co.amount) || 0);
   const isDeduction = co.type === 'deduction';
-  const signedCo = isDeduction ? -coAmt : coAmt;
 
-  const address = [
-    job.address_street,
-    [job.address_city, job.address_state].filter(Boolean).join(', '),
-    job.address_zip,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const pmName = pmContact?.fullName || job.project_manager || 'Project Manager';
+  const pmEmail = pmContact?.email || '';
+  const displayDate = formatLongDate(co.created_at);
+
+  const refText = [job.project_name || job.job_number, co.title].filter(Boolean).join(' - ');
+  const toText = [job.client_name, job.client_company].filter(Boolean).join(', ') || 'Customer';
+
+  const coItems: Array<{ description: string; quantity?: number | string }> =
+    Array.isArray(co.items) && co.items.length > 0
+      ? co.items.map((it: any) => ({
+          description: String(it?.description || co.title || '').trim(),
+          quantity: it?.quantity ?? 1,
+        }))
+      : [{ description: co.title || 'Change Order Scope', quantity: 1 }];
 
   return (
-    <div className="fixed inset-0 z-[70] overflow-y-auto bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4 print:p-0 print:bg-white print:static">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 !m-0 z-[70] overflow-y-auto overscroll-contain bg-slate-900/75 backdrop-blur-xs flex items-start justify-center p-4 print:p-0 print:bg-white print:static"
+    >
       <style jsx global>{`
         @media print {
           body * {
@@ -56,11 +90,16 @@ export default function ChangeOrderPrintModal({
             width: 100%;
             box-shadow: none !important;
             border: none !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
           }
         }
       `}</style>
 
-      <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-6 print:my-0 print:shadow-none print:border-0">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[820px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-6 print:my-0 print:shadow-none print:border-0"
+      >
         {/* Non-print Action Bar */}
         <div className="px-5 py-3 bg-slate-900 text-white flex items-center justify-between print:hidden">
           <div className="text-xs font-bold">
@@ -78,139 +117,141 @@ export default function ChangeOrderPrintModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-white/15"
+              className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Printable Document */}
-        <div id="printable-co-sheet" className="p-8 bg-white text-slate-900 space-y-6 text-xs">
-          {/* Header */}
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-900 pb-4">
+        {/* Printable Document matching PartitionPlus Change Order template */}
+        <div
+          id="printable-co-sheet"
+          className="px-12 py-10 bg-white text-black font-sans text-[13px] leading-relaxed"
+          style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+        >
+          {/* Centered Logo */}
+          <div className="flex flex-col items-center justify-center mb-8 select-none">
+            <div className="inline-flex flex-col items-stretch">
+              <div className="text-[36px] font-black tracking-tight leading-none">
+                <span className="text-[#1a2b6d]">Partition</span>
+                <span className="text-[#b91c1c]">Plus</span>
+              </div>
+              <div className="flex items-center gap-1.5 mt-1">
+                <div
+                  className="h-2.5 flex-1"
+                  style={{
+                    background: 'linear-gradient(90deg, #1a2b6d 0%, #c7d2fe 100%)',
+                  }}
+                />
+                <span className="text-[12px] font-black tracking-wider text-[#1a2b6d] leading-none">
+                  INC.
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Date (Right-aligned) */}
+          <div className="text-right text-[13px] mb-5">{displayDate}</div>
+
+          {/* REF / FROM / TO / CO# */}
+          <div className="grid grid-cols-[110px_1fr] gap-y-1 text-[13px] mb-6">
+            <div className="uppercase">REF:</div>
+            <div>{refText}</div>
+
+            <div className="uppercase">FROM:</div>
             <div>
-              <div className="text-xl font-black tracking-tight text-slate-900">
-                PARTITION PLUS, INC.
-              </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
-                Commercial Toilet Partitions, Accessories &amp; Specialties
-              </div>
+              {pmName}, Partition Plus, Inc.{pmEmail ? ` (${pmEmail})` : ''}
             </div>
-            <div className="text-right">
-              <div className="text-lg font-black uppercase tracking-wider text-purple-800">
-                Change Order
-              </div>
-              <div className="font-mono text-sm font-extrabold text-slate-900 mt-0.5">
-                {co.co_number}
-              </div>
-              <div className="text-[11px] text-slate-500 uppercase font-bold mt-0.5">
-                Status: {co.status}
-              </div>
-            </div>
+
+            <div className="uppercase">TO:</div>
+            <div>{toText}</div>
+
+            <div className="uppercase">CO#:</div>
+            <div>{co.co_number}</div>
           </div>
 
-          {/* Customer & Project Details */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-1">
-              <div className="text-[10px] font-bold uppercase text-slate-500">To (Customer / GC)</div>
-              <div className="text-sm font-black text-slate-900">
-                {job.client_company || job.client_name || 'Customer'}
-              </div>
-              {job.client_name && <div className="text-slate-700">Attn: {job.client_name}</div>}
-              {job.client_phone && <div className="text-slate-600">Phone: {job.client_phone}</div>}
-              {job.client_email && <div className="text-slate-600">Email: {job.client_email}</div>}
-            </div>
-
-            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-1">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Project Information</div>
-              <div className="text-sm font-black text-slate-900">
-                {job.job_number ? `${job.job_number} — ` : ''}
-                {job.project_name}
-              </div>
-              {address && <div className="text-slate-600">Site: {address}</div>}
-              <div className="pt-1 text-[11px] text-slate-700">
-                Date:{' '}
-                <strong>
-                  {co.created_at
-                    ? new Date(co.created_at).toLocaleDateString()
-                    : new Date().toLocaleDateString()}
-                </strong>
-                {' • '}PM: <strong>{job.project_manager || '—'}</strong>
-              </div>
-            </div>
+          {/* Title & Intro */}
+          <div className="font-bold underline uppercase text-[14px] tracking-wide mb-4">
+            CHANGE ORDER
           </div>
 
-          {/* Scope / Description */}
-          <div className="rounded-xl border border-slate-300 p-4 space-y-2">
-            <div className="text-[10px] font-bold uppercase text-slate-500">
-              Change Order Description ({isDeduction ? 'Deductive Credit' : 'Addition / Extra Work'})
+          <p className="mb-4">We are pleased to enter our price on the following:</p>
+
+          {/* Description / Quantity Box */}
+          <div className="border border-black px-3.5 py-3 mb-6">
+            <div className="grid grid-cols-[1fr_140px] mb-3">
+              <div className="underline">Description</div>
+              <div className="underline">Quantity</div>
             </div>
-            <div className="text-sm font-black text-slate-900">{co.title}</div>
+
+            <div className="space-y-0.5 min-h-[72px]">
+              {coItems.map((it, idx) => {
+                const qtyNum = Number(it.quantity);
+                const qtyFormatted =
+                  !Number.isNaN(qtyNum) && qtyNum > 0
+                    ? String(qtyNum).padStart(2, '0')
+                    : String(it.quantity || '01');
+                return (
+                  <div key={idx} className="grid grid-cols-[1fr_140px]">
+                    <div className="pr-4">{it.description}</div>
+                    <div>{qtyFormatted}</div>
+                  </div>
+                );
+              })}
+            </div>
+
             {co.reason && (
-              <div className="text-slate-700 whitespace-pre-wrap pt-1 border-t border-slate-200">
-                {co.reason}
+              <div className="mt-4 whitespace-pre-wrap">
+                <span className="font-bold">Note:</span> {co.reason}
               </div>
             )}
-          </div>
 
-          {/* Financial Summary */}
-          <div className="rounded-xl border border-slate-300 overflow-hidden">
-            <table className="w-full text-left border-collapse">
-              <tbody className="divide-y divide-slate-200">
-                <tr>
-                  <td className="py-2.5 px-4 font-semibold text-slate-600">
-                    Original Base Contract Amount
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono font-bold">
-                    {fmt(baseContract)}
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 font-bold text-slate-900">
-                    {isDeduction
-                      ? `This Change Order Deduction (${co.co_number})`
-                      : `This Change Order Addition (${co.co_number})`}
-                  </td>
-                  <td
-                    className={`py-2.5 px-4 text-right font-mono font-black text-base ${
-                      isDeduction ? 'text-rose-700' : 'text-emerald-700'
-                    }`}
-                  >
-                    {signedCo >= 0 ? '+' : '-'}
-                    {fmt(coAmt)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          {/* Acceptance Signatures */}
-          <div className="grid grid-cols-2 gap-8 pt-6 border-t border-slate-200 text-[11px] text-slate-600">
-            <div className="space-y-4">
-              <div>
-                <div className="border-b border-slate-400 h-7 mb-1" />
-                <div>
-                  Partition Plus, Inc. ({job.project_manager || 'Project Manager'})
-                </div>
-              </div>
-              <div>
-                <div className="border-b border-slate-400 h-7 mb-1" />
-                <div>Date</div>
+            <div className="grid grid-cols-[1fr_140px] mt-4">
+              <div />
+              <div className="font-medium">
+                {isDeduction ? `-${fmt(coAmt)}` : fmt(coAmt)}
               </div>
             </div>
-            <div className="space-y-4">
-              <div>
-                <div className="border-b border-slate-400 h-7 mb-1" />
-                <div>
-                  Accepted By ({job.client_company || 'Customer / GC'})
-                </div>
-              </div>
-              <div>
-                <div className="border-b border-slate-400 h-7 mb-1" />
-                <div>Date</div>
-              </div>
+          </div>
+
+          {/* Terms of Offer */}
+          <div className="mb-8">
+            <div className="underline mb-1">Terms of Offer</div>
+            <p className="text-[12.5px] leading-relaxed">
+              This offer is good for ten days, after the above date. Terms are Net 30 after written
+              credit approval from this office. We&apos;ve specifically excluded any BIM requirements,
+              delegated design, in-wall cutouts, and in-wall blocking, unless specifically noted as
+              included. Invoice upon delivery or installation. Please indicate acceptance with
+              contract, purchase order, or by signing this agreement. The above prices are based
+              upon a complete package. If individual sections are awarded, prices are subject to
+              change.
+            </p>
+          </div>
+
+          {/* Respectfully Submitted */}
+          <div className="flex justify-end mb-10">
+            <div className="w-[260px] text-left">
+              <div>Respectfully Submitted,</div>
+              <div>Partition Plus, Inc.</div>
             </div>
+          </div>
+
+          {/* Acceptance & Date */}
+          <div className="grid grid-cols-[1fr_240px] gap-6 items-end mb-14 text-[13px]">
+            <div className="flex items-end gap-2">
+              <span className="shrink-0">Acceptance:</span>
+              <div className="border-b border-black flex-1 h-4" />
+            </div>
+            <div className="flex items-end gap-2">
+              <span className="shrink-0">Date:</span>
+              <div className="border-b border-black flex-1 h-4" />
+            </div>
+          </div>
+
+          {/* Footer */}
+          <div className="text-center font-bold text-[11.5px] pt-2">
+            Partition Plus, Inc. | P.O. Box 8, Fallston, MD 21047 | 410-879-6200
           </div>
         </div>
       </div>

@@ -33,6 +33,7 @@ export default function JobChangeOrdersPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingCoId, setEditingCoId] = useState<string | null>(null);
   const [printingCo, setPrintingCo] = useState<any | null>(null);
+  const [pmContact, setPmContact] = useState<{ fullName?: string | null; email?: string | null } | null>(null);
 
   const loadData = async () => {
     if (!jobId) return;
@@ -42,6 +43,7 @@ export default function JobChangeOrdersPage() {
       const data = await res.json();
       if (res.ok && data.job) {
         setJob(data.job);
+        setPmContact(data.pmContact || null);
         const cos = data.changeOrders || [];
         setChangeOrders(cos);
         const prefix = data.job.job_number || 'JOB';
@@ -398,6 +400,7 @@ export default function JobChangeOrdersPage() {
         onClose={() => setPrintingCo(null)}
         job={job}
         co={printingCo}
+        pmContact={pmContact}
       />
     </div>
   );
