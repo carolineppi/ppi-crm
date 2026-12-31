@@ -55,6 +55,13 @@ export default function JobPurchaseOrdersPage() {
   const [editingPoId, setEditingPoId] = useState<string | null>(null);
   const [poNumberManuallyEdited, setPoNumberManuallyEdited] = useState(false);
   const [printingPo, setPrintingPo] = useState<any | null>(null);
+  const [orderType, setOrderType] = useState('');
+  const [shippingDestination, setShippingDestination] = useState('PPI Warehouse');
+  const [shippingAddress, setShippingAddress] = useState('');
+  const [callAheadContact, setCallAheadContact] = useState('');
+  const [taxAmount, setTaxAmount] = useState('');
+  const [freightAmount, setFreightAmount] = useState('');
+  const [otherAdjustmentAmount, setOtherAdjustmentAmount] = useState('');
 
   const loadData = async () => {
     if (!jobId) return;
@@ -235,6 +242,13 @@ export default function JobPurchaseOrdersPage() {
     setTrackingNumber('');
     setNotes('');
     setItems([]);
+    setOrderType('');
+    setShippingDestination('PPI Warehouse');
+    setShippingAddress('');
+    setCallAheadContact('');
+    setTaxAmount('');
+    setFreightAmount('');
+    setOtherAdjustmentAmount('');
   };
 
   const startEditingPo = (po: any) => {
@@ -248,6 +262,13 @@ export default function JobPurchaseOrdersPage() {
     setExpectedDeliveryDate(po.expected_delivery_date || '');
     setTrackingNumber(po.tracking_number || '');
     setNotes(po.notes || '');
+    setOrderType(po.order_type || '');
+    setShippingDestination(po.shipping_destination || 'PPI Warehouse');
+    setShippingAddress(po.shipping_address || '');
+    setCallAheadContact(po.call_ahead_contact || '');
+    setTaxAmount(po.tax_amount ? String(po.tax_amount) : '');
+    setFreightAmount(po.freight_amount ? String(po.freight_amount) : '');
+    setOtherAdjustmentAmount(po.other_adjustment_amount ? String(po.other_adjustment_amount) : '');
     setItems(
       Array.isArray(po.items)
         ? po.items.map((it: any) => ({
@@ -288,6 +309,13 @@ export default function JobPurchaseOrdersPage() {
           expectedDeliveryDate: expectedDeliveryDate || null,
           trackingNumber: trackingNumber || null,
           notes: notes || null,
+          orderType: orderType || null,
+          shippingDestination: shippingDestination || null,
+          shippingAddress: shippingAddress || null,
+          callAheadContact: callAheadContact || null,
+          taxAmount: Number(taxAmount) || 0,
+          freightAmount: Number(freightAmount) || 0,
+          otherAdjustmentAmount: Number(otherAdjustmentAmount) || 0,
           items,
           ...(isEditing ? {} : { createdBy: job?.project_manager || 'PM' }),
         }),
@@ -696,6 +724,47 @@ export default function JobPurchaseOrdersPage() {
           />
         </div>
 
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5">
+          <input
+            type="number"
+            step="0.01"
+            placeholder="Tax ($)"
+            value={taxAmount}
+            onChange={(e) => setTaxAmount(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300"
+          />
+          <input
+            type="number"
+            step="0.01"
+            placeholder="Freight ($)"
+            value={freightAmount}
+            onChange={(e) => setFreightAmount(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300"
+          />
+          <input
+            type="number"
+            step="0.01"
+            placeholder="Other Adj ($)"
+            value={otherAdjustmentAmount}
+            onChange={(e) => setOtherAdjustmentAmount(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300"
+          />
+          <input
+            type="text"
+            placeholder="Ship To (e.g. PPI Warehouse)"
+            value={shippingAddress}
+            onChange={(e) => setShippingAddress(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300"
+          />
+          <input
+            type="text"
+            placeholder="Call Ahead Contact"
+            value={callAheadContact}
+            onChange={(e) => setCallAheadContact(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300"
+          />
+        </div>
+
         <div className="flex justify-end gap-2">
           {editingPoId && (
             <button
@@ -747,6 +816,16 @@ export default function JobPurchaseOrdersPage() {
                       <span className="font-bold text-slate-700">
                         • ${Number(po.total_cost || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                       </span>
+                      {po.submission_source === 'legacy_form' && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                          Legacy Form
+                        </span>
+                      )}
+                      {po.order_type && (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                          {po.order_type}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap gap-3">
                       {po.order_date && <span>Ordered: {po.order_date}</span>}
@@ -761,6 +840,14 @@ export default function JobPurchaseOrdersPage() {
                         </span>
                       )}
                       {po.tracking_number && <span>Tracking: {po.tracking_number}</span>}
+                      {(po.shipping_address || po.shipping_destination) && (
+                        <span>
+                          Ship To: {po.shipping_address || po.shipping_destination}
+                        </span>
+                      )}
+                      {po.call_ahead_contact && (
+                        <span>Call Ahead: {po.call_ahead_contact}</span>
+                      )}
                     </div>
                   </div>
 
@@ -837,6 +924,45 @@ export default function JobPurchaseOrdersPage() {
                         </div>
                       ))}
                     </div>
+                  </div>
+                )}
+
+                {(Number(po.tax_amount) > 0 ||
+                  Number(po.freight_amount) > 0 ||
+                  Number(po.other_adjustment_amount) !== 0) && (
+                  <div className="text-[11px] text-slate-600 flex flex-wrap gap-4">
+                    {Number(po.tax_amount) > 0 && (
+                      <span>Tax: ${Number(po.tax_amount).toFixed(2)}</span>
+                    )}
+                    {Number(po.freight_amount) > 0 && (
+                      <span>Freight: ${Number(po.freight_amount).toFixed(2)}</span>
+                    )}
+                    {Number(po.other_adjustment_amount) !== 0 && (
+                      <span>Other Adj: ${Number(po.other_adjustment_amount).toFixed(2)}</span>
+                    )}
+                  </div>
+                )}
+
+                {po.job_location_details && (
+                  <div className="text-[11px] text-slate-600">
+                    Location Details: {po.job_location_details}
+                  </div>
+                )}
+
+                {Array.isArray(po.attachments) && po.attachments.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="text-slate-500 font-semibold">Attachments:</span>
+                    {po.attachments.map((att: any, idx: number) => (
+                      <a
+                        key={`${att.url || idx}-${idx}`}
+                        href={att.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-blue-600 hover:underline font-medium"
+                      >
+                        {att.filename || att.name || `File ${idx + 1}`}
+                      </a>
+                    ))}
                   </div>
                 )}
 

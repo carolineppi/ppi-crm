@@ -11,7 +11,7 @@ export async function GET() {
   try {
     const supabase = createServerSupabaseClient();
 
-    const [jobsRes, ticketsRes, installersRes, employeesRes, coRes] = await Promise.all([
+    const [jobsRes, ticketsRes, installersRes, employeesRes, coRes, suppliersRes] = await Promise.all([
       fetchAllRows((from, to) =>
         supabase
           .from('jobs')
@@ -44,6 +44,10 @@ export async function GET() {
         .select('id, job_id, co_number, title, job:jobs(job_number, project_name)')
         .order('created_at', { ascending: false })
         .limit(400),
+      supabase
+        .from('suppliers')
+        .select('id, name')
+        .order('name', { ascending: true }),
     ]);
 
     const jobs = (jobsRes.data || []).map((j: any) => ({
@@ -90,7 +94,12 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ jobs, tickets, people, purchasers, changeOrders });
+    const suppliers = (suppliersRes.data || []).map((s: any) => ({
+      id: s.id,
+      name: s.name,
+    }));
+
+    return NextResponse.json({ jobs, tickets, people, purchasers, changeOrders, suppliers });
   } catch (err: any) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to load form options' },
