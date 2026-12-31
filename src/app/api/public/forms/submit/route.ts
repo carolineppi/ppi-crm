@@ -187,66 +187,173 @@ export async function POST(request: NextRequest) {
         photos,
       };
     } else if (formType === 'cc_purchase') {
-      submitterName = String(body?.employee || '').trim();
+      const isPmVariant = body?.variant === 'pm';
+      submitterName = String(body?.purchaser || body?.employee || '').trim();
       submissionDate = String(body?.dateOfPurchase || '').trim() || null;
       const receiptTotal = Number(body?.receiptTotal);
       const category = String(body?.category || '').trim();
-      const isVehicle = category === 'Vehicle Related';
-      const vehicle = String(body?.vehicle || '').trim();
-      const odometer = String(body?.odometer || '').trim();
       const receiptPhotos = cleanAttachments(body?.receiptPhotos);
-      const description = String(body?.description || '').trim();
 
-      if (!submitterName) {
-        return NextResponse.json({ error: 'Employee is required.' }, { status: 400 });
-      }
-      if (!submissionDate) {
-        return NextResponse.json({ error: 'Date of Purchase is required.' }, { status: 400 });
-      }
-      if (!Number.isFinite(receiptTotal) || receiptTotal <= 0) {
-        return NextResponse.json(
-          { error: 'Please enter a valid Receipt Total greater than $0.' },
-          { status: 400 }
-        );
-      }
-      if (!category) {
-        return NextResponse.json({ error: 'Category is required.' }, { status: 400 });
-      }
-      if (isVehicle && !vehicle) {
-        return NextResponse.json(
-          { error: 'Vehicle is required for Vehicle Related purchases.' },
-          { status: 400 }
-        );
-      }
-      if (isVehicle && !odometer) {
-        return NextResponse.json(
-          { error: 'Odometer reading is required for Vehicle Related purchases.' },
-          { status: 400 }
-        );
-      }
-      if (receiptPhotos.length === 0) {
-        return NextResponse.json(
-          { error: 'Please upload a photo or PDF of the receipt.' },
-          { status: 400 }
-        );
-      }
-      if (!description) {
-        return NextResponse.json(
-          { error: 'Please describe the purchase.' },
-          { status: 400 }
-        );
-      }
+      if (isPmVariant) {
+        const merchant = String(body?.merchant || '').trim();
+        const comments = String(body?.comments || '').trim();
+        const jobSubcategory = String(body?.jobSubcategory || '').trim();
+        const shippingToWarehouse = String(body?.shippingToWarehouse || '').trim();
+        const associatedWithCo = String(body?.associatedWithCo || '').trim();
+        const changeOrderId = String(body?.changeOrderId || '').trim() || null;
+        const changeOrderLabel = String(body?.changeOrderLabel || '').trim() || null;
 
-      data = {
-        employee: submitterName,
-        dateOfPurchase: submissionDate,
-        receiptTotal: Math.round(receiptTotal * 100) / 100,
-        category,
-        vehicle: isVehicle ? vehicle : null,
-        odometer: isVehicle ? odometer : null,
-        receiptPhotos,
-        description,
-      };
+        if (!submitterName) {
+          return NextResponse.json({ error: 'Purchaser is required.' }, { status: 400 });
+        }
+        if (!merchant) {
+          return NextResponse.json({ error: 'Merchant is required.' }, { status: 400 });
+        }
+        if (!submissionDate) {
+          return NextResponse.json({ error: 'Date is required.' }, { status: 400 });
+        }
+        if (!Number.isFinite(receiptTotal) || receiptTotal <= 0) {
+          return NextResponse.json(
+            { error: 'Please enter a valid Receipt Total greater than $0.' },
+            { status: 400 }
+          );
+        }
+        if (!['Job', 'Vehicle', 'Office'].includes(category)) {
+          return NextResponse.json({ error: 'Category is required.' }, { status: 400 });
+        }
+        if ((category === 'Vehicle' || category === 'Office') && !comments) {
+          return NextResponse.json({ error: 'Comments are required.' }, { status: 400 });
+        }
+        if (category === 'Job') {
+          if (!jobSubcategory) {
+            return NextResponse.json(
+              { error: 'Job Expense Subcategory is required.' },
+              { status: 400 }
+            );
+          }
+          if (!jobId) {
+            return NextResponse.json({ error: 'Job is required.' }, { status: 400 });
+          }
+          if (jobSubcategory === 'Item(s) to Resell') {
+            if (!shippingToWarehouse) {
+              return NextResponse.json(
+                { error: 'Shipping to PPI Warehouse? is required.' },
+                { status: 400 }
+              );
+            }
+            if (!associatedWithCo) {
+              return NextResponse.json(
+                { error: 'Associated with Change Order? is required.' },
+                { status: 400 }
+              );
+            }
+            if (associatedWithCo === 'Yes' && !changeOrderId) {
+              return NextResponse.json(
+                { error: 'Change Order is required.' },
+                { status: 400 }
+              );
+            }
+          }
+        }
+        if (receiptPhotos.length === 0) {
+          return NextResponse.json(
+            { error: 'Please upload a receipt photo or PDF.' },
+            { status: 400 }
+          );
+        }
+
+        data = {
+          variant: 'pm',
+          employee: submitterName,
+          purchaser: submitterName,
+          merchant,
+          dateOfPurchase: submissionDate,
+          receiptTotal: Math.round(receiptTotal * 100) / 100,
+          category,
+          comments: comments || null,
+          jobSubcategory: category === 'Job' ? jobSubcategory : null,
+          shippingToWarehouse:
+            category === 'Job' && jobSubcategory === 'Item(s) to Resell'
+              ? shippingToWarehouse
+              : null,
+          associatedWithCo:
+            category === 'Job' && jobSubcategory === 'Item(s) to Resell'
+              ? associatedWithCo
+              : null,
+          changeOrderId:
+            category === 'Job' &&
+            jobSubcategory === 'Item(s) to Resell' &&
+            associatedWithCo === 'Yes'
+              ? changeOrderId
+              : null,
+          changeOrderLabel:
+            category === 'Job' &&
+            jobSubcategory === 'Item(s) to Resell' &&
+            associatedWithCo === 'Yes'
+              ? changeOrderLabel
+              : null,
+          receiptPhotos,
+          description:
+            comments ||
+            `${merchant} — ${category}${jobSubcategory ? ` (${jobSubcategory})` : ''}`,
+        };
+      } else {
+        const isVehicle = category === 'Vehicle Related';
+        const vehicle = String(body?.vehicle || '').trim();
+        const odometer = String(body?.odometer || '').trim();
+        const description = String(body?.description || '').trim();
+
+        if (!submitterName) {
+          return NextResponse.json({ error: 'Employee is required.' }, { status: 400 });
+        }
+        if (!submissionDate) {
+          return NextResponse.json({ error: 'Date of Purchase is required.' }, { status: 400 });
+        }
+        if (!Number.isFinite(receiptTotal) || receiptTotal <= 0) {
+          return NextResponse.json(
+            { error: 'Please enter a valid Receipt Total greater than $0.' },
+            { status: 400 }
+          );
+        }
+        if (!category) {
+          return NextResponse.json({ error: 'Category is required.' }, { status: 400 });
+        }
+        if (isVehicle && !vehicle) {
+          return NextResponse.json(
+            { error: 'Vehicle is required for Vehicle Related purchases.' },
+            { status: 400 }
+          );
+        }
+        if (isVehicle && !odometer) {
+          return NextResponse.json(
+            { error: 'Odometer reading is required for Vehicle Related purchases.' },
+            { status: 400 }
+          );
+        }
+        if (receiptPhotos.length === 0) {
+          return NextResponse.json(
+            { error: 'Please upload a photo or PDF of the receipt.' },
+            { status: 400 }
+          );
+        }
+        if (!description) {
+          return NextResponse.json(
+            { error: 'Please describe the purchase.' },
+            { status: 400 }
+          );
+        }
+
+        data = {
+          employee: submitterName,
+          dateOfPurchase: submissionDate,
+          receiptTotal: Math.round(receiptTotal * 100) / 100,
+          category,
+          vehicle: isVehicle ? vehicle : null,
+          odometer: isVehicle ? odometer : null,
+          receiptPhotos,
+          description,
+        };
+      }
     }
 
     const { data: inserted, error } = await supabase

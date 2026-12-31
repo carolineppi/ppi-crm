@@ -10,10 +10,10 @@ export async function GET() {
   try {
     const supabase = createServerSupabaseClient();
 
-    const [jobsRes, ticketsRes, installersRes] = await Promise.all([
+    const [jobsRes, ticketsRes, installersRes, employeesRes, coRes] = await Promise.all([
       supabase
         .from('jobs')
-        .select('id, job_number, project_name, status')
+        .select('id, job_number, project_name, client_company, status')
         .eq('is_historical_import', false)
         .neq('status', 'cancelled')
         .order('created_at', { ascending: false })
@@ -31,12 +31,23 @@ export async function GET() {
         .select('id, name')
         .eq('is_active', true)
         .order('name', { ascending: true }),
+      supabase
+        .from('employees')
+        .select('id, full_name')
+        .eq('is_active', true)
+        .order('full_name', { ascending: true }),
+      supabase
+        .from('job_change_orders')
+        .select('id, job_id, co_number, title, job:jobs(job_number, project_name)')
+        .order('created_at', { ascending: false })
+        .limit(400),
     ]);
 
     const jobs = (jobsRes.data || []).map((j: any) => ({
       id: j.id,
       job_number: j.job_number || null,
       project_name: j.project_name || 'Untitled Job',
+      client_company: j.client_company || null,
     }));
 
     const tickets = (ticketsRes.data || []).map((t: any) => {
@@ -57,7 +68,24 @@ export async function GET() {
       name: i.name,
     }));
 
-    return NextResponse.json({ jobs, tickets, people });
+    const purchasers = (employeesRes.data || []).map((e: any) => ({
+      id: e.id,
+      name: e.full_name,
+    }));
+
+    const changeOrders = (coRes.data || []).map((co: any) => {
+      const jobObj = Array.isArray(co.job) ? co.job[0] : co.job;
+      return {
+        id: co.id,
+        job_id: co.job_id,
+        co_number: co.co_number || null,
+        title: co.title || null,
+        job_number: jobObj?.job_number || null,
+        project_name: jobObj?.project_name || null,
+      };
+    });
+
+    return NextResponse.json({ jobs, tickets, people, purchasers, changeOrders });
   } catch (err: any) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to load form options' },
