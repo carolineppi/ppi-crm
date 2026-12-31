@@ -13,6 +13,8 @@ import {
   ExternalLink,
   Layers,
   List,
+  Pencil,
+  Save,
 } from 'lucide-react';
 
 function fmtMoney(n: number | null | undefined) {
@@ -55,6 +57,12 @@ export default function CcTransactionsLogPage() {
     url: string;
     contentType?: string;
   } | null>(null);
+  const [editingRow, setEditingRow] = useState<NormalizedCcRow | null>(null);
+  const [editForm, setEditForm] = useState<Record<string, any>>({});
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [purchasers, setPurchasers] = useState<string[]>([]);
+  const [jobOptions, setJobOptions] = useState<Array<{ id: string; label: string }>>([]);
+  const [coOptions, setCoOptions] = useState<Array<{ id: string; label: string }>>([]);
 
   const fetchTransactions = useCallback(async () => {
     setIsLoading(true);
@@ -99,7 +107,111 @@ export default function CcTransactionsLogPage() {
 
   useEffect(() => {
     fetchTransactions();
+    fetch('/api/public/forms/options')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        setPurchasers(
+          (d.purchasers || [])
+            .map((p: any) => String(p?.name || '').trim())
+            .filter(Boolean)
+            .sort((a: string, b: string) => a.localeCompare(b))
+        );
+        setJobOptions(
+          (d.jobs || []).map((j: any) => ({
+            id: j.id,
+            label: [j.job_number, j.project_name, j.client_company].filter(Boolean).join(' - '),
+          }))
+        );
+        setCoOptions(
+          (d.changeOrders || []).map((co: any) => ({
+            id: co.id,
+            label: [co.job_number, co.co_number].filter(Boolean).join('-') || co.id,
+          }))
+        );
+      })
+      .catch(() => {});
   }, [fetchTransactions]);
+
+  const openEditModal = (row: NormalizedCcRow) => {
+    setEditingRow(row);
+    setEditForm({
+      date: row.date,
+      purchaser: row.purchaser,
+      merchant: row.merchant === '—' ? '' : row.merchant,
+      receiptTotal: row.receiptTotal,
+      category: row.category === '—' ? 'Job' : row.category,
+      jobSubcategory: row.jobSubcategory || '',
+      shippingToWarehouse: row.shippingToWarehouse || '',
+      jobId: row.jobId || '',
+      associatedWithCo: row.associatedWithCo || '',
+      changeOrderId: row.rawData?.changeOrderId || '',
+      changeOrderLabel: row.changeOrderLabel || '',
+      comments: row.comments || '',
+      status: row.status || 'new',
+    });
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRow) return;
+    setIsSavingEdit(true);
+    try {
+      const nextCo = coOptions.find((c) => c.id === editForm.changeOrderId);
+      const nextData = {
+        ...editingRow.rawData,
+        purchaser: editForm.purchaser,
+        employee: editForm.purchaser,
+        merchant: editForm.merchant,
+        dateOfPurchase: editForm.date,
+        date: editForm.date,
+        receiptTotal: Math.round((Number(editForm.receiptTotal) || 0) * 100) / 100,
+        category: editForm.category,
+        jobSubcategory: editForm.category === 'Job' ? editForm.jobSubcategory : null,
+        shippingToWarehouse:
+          editForm.category === 'Job' && editForm.jobSubcategory === 'Item(s) to Resell'
+            ? editForm.shippingToWarehouse
+            : null,
+        associatedWithCo:
+          editForm.category === 'Job' && editForm.jobSubcategory === 'Item(s) to Resell'
+            ? editForm.associatedWithCo
+            : null,
+        changeOrderId:
+          editForm.category === 'Job' &&
+          editForm.jobSubcategory === 'Item(s) to Resell' &&
+          editForm.associatedWithCo === 'Yes'
+            ? editForm.changeOrderId || null
+            : null,
+        changeOrderLabel:
+          editForm.category === 'Job' &&
+          editForm.jobSubcategory === 'Item(s) to Resell' &&
+          editForm.associatedWithCo === 'Yes'
+            ? nextCo?.label || editForm.changeOrderLabel || null
+            : null,
+        comments: editForm.comments || null,
+        description: editForm.comments || editingRow.rawData?.description || null,
+      };
+
+      const res = await fetch('/api/field-forms', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingRow.id,
+          status: editForm.status,
+          jobId: editForm.category === 'Job' ? editForm.jobId || null : null,
+          submitterName: editForm.purchaser,
+          submissionDate: editForm.date || null,
+          data: nextData,
+        }),
+      });
+      if (res.ok) {
+        setEditingRow(null);
+        await fetchTransactions();
+      }
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
 
   const employeeList = useMemo(() => {
     const set = new Set<string>();
@@ -233,7 +345,7 @@ export default function CcTransactionsLogPage() {
             <span className="text-slate-300">—</span>
           )}
         </td>
-        <td className="px-2 py-1.5">
+        <td className="px-2 py-1.5 border-r border-slate-100">
           <select
             value={r.status}
             onChange={(e) => handleStatusChange(r.id, e.target.value)}
@@ -243,6 +355,17 @@ export default function CcTransactionsLogPage() {
             <option value="reviewed">Reviewed</option>
             <option value="resolved">Resolved</option>
           </select>
+        </td>
+        <td className="px-2 py-1.5 text-center">
+          <button
+            type="button"
+            onClick={() => openEditModal(r)}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[10px] font-semibold text-slate-700 cursor-pointer"
+            title="Edit transaction"
+          >
+            <Pencil className="w-3 h-3" />
+            <span>Edit</span>
+          </button>
         </td>
       </tr>
     ));
@@ -262,7 +385,8 @@ export default function CcTransactionsLogPage() {
         <th className="px-2.5 py-2 border-r border-slate-200">CO</th>
         <th className="px-2.5 py-2 border-r border-slate-200">Comments</th>
         <th className="px-2.5 py-2 border-r border-slate-200">Receipt</th>
-        <th className="px-2.5 py-2">Status</th>
+        <th className="px-2.5 py-2 border-r border-slate-200">Status</th>
+        <th className="px-2.5 py-2 text-center">Edit</th>
       </tr>
     </thead>
   );
@@ -479,6 +603,244 @@ export default function CcTransactionsLogPage() {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Edit Transaction Modal */}
+      {editingRow && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveEdit}
+            className="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden text-xs"
+          >
+            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+              <h2 className="font-bold text-sm">Edit Credit Card Transaction</h2>
+              <button
+                type="button"
+                onClick={() => setEditingRow(null)}
+                className="text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 max-h-[75vh] overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Purchaser
+                  </label>
+                  <select
+                    value={editForm.purchaser || ''}
+                    onChange={(e) => setEditForm({ ...editForm, purchaser: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="">Select Purchaser...</option>
+                    {purchasers.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Date
+                  </label>
+                  <input
+                    type="date"
+                    value={editForm.date || ''}
+                    onChange={(e) => setEditForm({ ...editForm, date: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Merchant
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.merchant || ''}
+                    onChange={(e) => setEditForm({ ...editForm, merchant: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Receipt Total ($)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={editForm.receiptTotal ?? ''}
+                    onChange={(e) => setEditForm({ ...editForm, receiptTotal: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={editForm.category || 'Job'}
+                    onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="Job">Job</option>
+                    <option value="Vehicle">Vehicle</option>
+                    <option value="Office">Office</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Status
+                  </label>
+                  <select
+                    value={editForm.status || 'new'}
+                    onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="new">New</option>
+                    <option value="reviewed">Reviewed</option>
+                    <option value="resolved">Resolved</option>
+                  </select>
+                </div>
+              </div>
+
+              {editForm.category === 'Job' && (
+                <div className="space-y-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Job Expense Subcategory
+                      </label>
+                      <select
+                        value={editForm.jobSubcategory || ''}
+                        onChange={(e) =>
+                          setEditForm({ ...editForm, jobSubcategory: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                      >
+                        <option value="">Select...</option>
+                        <option value="Item(s) to Resell">Item(s) to Resell</option>
+                        <option value="Supplies">Supplies</option>
+                        <option value="Tools">Tools</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Job
+                      </label>
+                      <select
+                        value={editForm.jobId || ''}
+                        onChange={(e) => setEditForm({ ...editForm, jobId: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                      >
+                        <option value="">Select Job...</option>
+                        {jobOptions.map((j) => (
+                          <option key={j.id} value={j.id}>
+                            {j.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {editForm.jobSubcategory === 'Item(s) to Resell' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Shipping to Warehouse?
+                        </label>
+                        <select
+                          value={editForm.shippingToWarehouse || ''}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, shippingToWarehouse: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                        >
+                          <option value="">Select...</option>
+                          <option value="Yes">Yes</option>
+                          <option value="No">No</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Associated with CO?
+                        </label>
+                        <select
+                          value={editForm.associatedWithCo || ''}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, associatedWithCo: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                        >
+                          <option value="">Select...</option>
+                          <option value="Yes">Yes</option>
+                          <option value="No">No</option>
+                        </select>
+                      </div>
+                      {editForm.associatedWithCo === 'Yes' && (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Change Order
+                          </label>
+                          <select
+                            value={editForm.changeOrderId || ''}
+                            onChange={(e) =>
+                              setEditForm({ ...editForm, changeOrderId: e.target.value })
+                            }
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                          >
+                            <option value="">Select CO...</option>
+                            {coOptions.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Comments / Notes
+                </label>
+                <textarea
+                  rows={2}
+                  value={editForm.comments || ''}
+                  onChange={(e) => setEditForm({ ...editForm, comments: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                />
+              </div>
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingRow(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingEdit}
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{isSavingEdit ? 'Saving...' : 'Save Changes'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

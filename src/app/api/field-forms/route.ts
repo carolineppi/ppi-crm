@@ -62,21 +62,43 @@ export async function PATCH(request: NextRequest) {
   try {
     const body = await request.json();
     const id = String(body?.id || '').trim();
-    const status = String(body?.status || '').trim();
-    if (!id || !['new', 'reviewed', 'resolved'].includes(status)) {
-      return NextResponse.json({ error: 'Valid id and status are required.' }, { status: 400 });
+    const status = body?.status !== undefined ? String(body.status).trim() : undefined;
+    if (!id) {
+      return NextResponse.json({ error: 'Valid id is required.' }, { status: 400 });
+    }
+    if (status !== undefined && !['new', 'reviewed', 'resolved'].includes(status)) {
+      return NextResponse.json({ error: 'Invalid status.' }, { status: 400 });
+    }
+
+    const updates: Record<string, any> = {};
+    if (status !== undefined) {
+      updates.status = status;
+      updates.reviewed_by = status === 'new' ? null : ctx.profile.full_name || ctx.profile.email;
+      updates.reviewed_at = status === 'new' ? null : new Date().toISOString();
+    }
+    if (body?.jobId !== undefined) {
+      updates.job_id = body.jobId || null;
+    }
+    if (typeof body?.submitterName === 'string' && body.submitterName.trim()) {
+      updates.submitter_name = body.submitterName.trim();
+    }
+    if (body?.submissionDate !== undefined) {
+      updates.submission_date = body.submissionDate || null;
+    }
+    if (body?.data && typeof body.data === 'object') {
+      updates.data = body.data;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return NextResponse.json({ error: 'No updates provided.' }, { status: 400 });
     }
 
     const supabase = createServerSupabaseClient();
     const { data, error } = await supabase
       .from('field_form_submissions')
-      .update({
-        status,
-        reviewed_by: status === 'new' ? null : ctx.profile.full_name || ctx.profile.email,
-        reviewed_at: status === 'new' ? null : new Date().toISOString(),
-      })
+      .update(updates)
       .eq('id', id)
-      .select()
+      .select('*, job:jobs(id, job_number, project_name, project_manager)')
       .single();
 
     if (error) {
