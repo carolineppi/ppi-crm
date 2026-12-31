@@ -14,6 +14,7 @@ import {
   Image as ImageIcon,
   AlertTriangle,
 } from 'lucide-react';
+import { groupItemsBySection } from '@/lib/pricing/quote-sections';
 
 interface JobLineItem {
   id: string;
@@ -52,65 +53,108 @@ function normalizeLineItems(raw: any): JobLineItem[] {
   }));
 }
 
-function extractScopeItemsFromQuoteCart(cart: any): JobLineItem[] {
-  if (!cart) return [];
-  const sections = Array.isArray(cart.sections) ? cart.sections : [];
-  const items = Array.isArray(cart.items) ? cart.items : [];
-  const markupPct = Number(cart.markup_percent ?? 0) || 0;
+function round2(n: number): number {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
 
-  if (sections.length > 0) {
-    return sections.map((sec: any, idx: number) => {
-      const secName = String(sec.name || sec.title || sec.section || `Scope ${idx + 1}`);
-      const secItems = items.filter(
-        (it: any) =>
-          (it.sectionId && it.sectionId === sec.id) ||
-          (it.section && String(it.section).toLowerCase() === secName.toLowerCase())
-      );
-      const materialSum = secItems.reduce(
-        (s: number, it: any) => s + (Number(it.totalPrice ?? it.unitPrice ?? 0) || 0),
-        0
-      );
-      const sell =
-        Number(sec.sellPrice ?? sec.sell_price ?? 0) ||
-        Math.round(materialSum * (1 + markupPct / 100) * 100) / 100;
-      return {
-        id: `scope-${sec.id || idx}-${Date.now()}`,
-        scope_item: secName,
-        section: String(sec.category || sec.code || secName),
-        supplier: String(sec.supplier || secItems[0]?.supplier || ''),
-        material_cost: Math.round(materialSum * 100) / 100,
-        freight_cost: Number(sec.freight || 0) || 0,
-        tax_cost: Number(sec.tax || 0) || 0,
-        labor_cost: Number(sec.labor || 0) || 0,
-        sell_price: sell,
-      };
-    });
-  }
-
-  // Group cart items by section/category if no explicit sections array
-  const grouped = new Map<string, any[]>();
-  for (const it of items) {
-    const key = String(it.section || it.category || 'General Scope');
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key)!.push(it);
-  }
-  return Array.from(grouped.entries()).map(([scopeName, group], idx) => {
-    const mat = group.reduce(
-      (s: number, it: any) => s + (Number(it.totalPrice ?? it.unitPrice ?? 0) || 0),
-      0
+function extractScopeItemsFromQuoteCart(cart: any, fallbackSovItems: any[] = []): JobLineItem[] {
+  if (cart && Array.isArray(cart.items) && cart.items.length > 0) {
+    const grouped = groupItemsBySection(
+      cart.items,
+      Array.isArray(cart.sections) ? cart.sections : [],
+      Number(cart.markup_percent) || 0
     );
-    return {
-      id: `scope-grp-${idx}-${Date.now()}`,
-      scope_item: scopeName,
-      section: scopeName,
-      supplier: String(group[0]?.supplier || ''),
-      material_cost: Math.round(mat * 100) / 100,
+    const out: JobLineItem[] = [];
+    for (const g of grouped) {
+      const suppliers = Array.from(
+        new Set(
+          (g.items || [])
+            .map((it: any) => String(it?.manufacturer || '').trim())
+            .filter(Boolean)
+        )
+      ).join(', ');
+      const matCost = round2(g.totals.materialCost);
+      const freightCost = round2(g.totals.freight);
+      const taxRate = (Number(g.config.taxPercent) || 0) / 100;
+      const taxCost = round2((matCost + freightCost) * taxRate);
+      const laborCost = round2(g.config.installCost);
+
+      if (g.config.pricingMode === 'furnish_and_install') {
+        out.push({
+          id: `scope-${g.config.id}-fi-${Date.now()}-${out.length}`,
+          scope_item: `Furnish and Install — ${g.sectionName}`,
+          section: g.sectionName,
+          supplier: suppliers,
+          material_cost: matCost,
+          freight_cost: freightCost,
+          tax_cost: taxCost,
+          labor_cost: laborCost,
+          sell_price: round2(g.totals.furnishSell + g.totals.installSell),
+        });
+      } else {
+        out.push({
+          id: `scope-${g.config.id}-fo-${Date.now()}-${out.length}`,
+          scope_item: `Furnish Only — ${g.sectionName}`,
+          section: g.sectionName,
+          supplier: suppliers,
+          material_cost: matCost,
+          freight_cost: freightCost,
+          tax_cost: taxCost,
+          labor_cost: 0,
+          sell_price: round2(g.totals.furnishSell),
+        });
+        if (g.totals.installSell > 0 || laborCost > 0) {
+          out.push({
+            id: `scope-${g.config.id}-in-${Date.now()}-${out.length}`,
+            scope_item: `Installation — ${g.sectionName}`,
+            section: g.sectionName,
+            supplier: '',
+            material_cost: 0,
+            freight_cost: 0,
+            tax_cost: 0,
+            labor_cost: laborCost,
+            sell_price: round2(g.totals.installSell),
+          });
+        }
+      }
+
+      for (const addon of g.config.addons || []) {
+        const label = String(addon?.label || '').trim();
+        const amount = round2(Number(addon?.amount) || 0);
+        if (!label && amount === 0) continue;
+        out.push({
+          id: `scope-${g.config.id}-addon-${addon.id || out.length}-${Date.now()}`,
+          scope_item: `${g.sectionName} — ${label || 'Add-On'}`,
+          section: g.sectionName,
+          supplier: '',
+          material_cost: 0,
+          freight_cost: 0,
+          tax_cost: 0,
+          labor_cost: 0,
+          sell_price: amount,
+        });
+      }
+    }
+    if (out.length > 0) return out;
+  }
+
+  // Fallback to existing Billing SOV contract items if present
+  const contractSov = (fallbackSovItems || []).filter((s: any) => s.source !== 'change_order');
+  if (contractSov.length > 0) {
+    return contractSov.map((s: any, idx: number) => ({
+      id: `sov-${s.id || idx}-${Date.now()}`,
+      scope_item: String(s.description || `Scope ${idx + 1}`),
+      section: String(s.item_number || ''),
+      supplier: '',
+      material_cost: 0,
       freight_cost: 0,
       tax_cost: 0,
       labor_cost: 0,
-      sell_price: Math.round(mat * (1 + markupPct / 100) * 100) / 100,
-    };
-  });
+      sell_price: round2(Number(s.scheduled_value) || 0),
+    }));
+  }
+
+  return [];
 }
 
 function normalizeContacts(raw: any): AttachedContact[] {
@@ -147,6 +191,7 @@ export default function EstimatorInterfacePage() {
   const [selectedCustomer, setSelectedCustomer] = useState<any | null>(null);
   const [customerContacts, setCustomerContacts] = useState<any[]>([]);
   const [quoteCarts, setQuoteCarts] = useState<any[]>([]);
+  const [sovItems, setSovItems] = useState<any[]>([]);
   const [estimatorContact, setEstimatorContact] = useState<{
     email?: string | null;
     phone?: string | null;
@@ -210,6 +255,7 @@ export default function EstimatorInterfacePage() {
         setSelectedCustomer(data.customer || null);
         setCustomerContacts(Array.isArray(data.customerContacts) ? data.customerContacts : []);
         setQuoteCarts(Array.isArray(data.quoteCarts) ? data.quoteCarts : []);
+        setSovItems(Array.isArray(data.sovItems) ? data.sovItems : []);
         setEstimatorContact(data.estimatorContact || null);
         setForm({
           ...data.job,
@@ -220,10 +266,13 @@ export default function EstimatorInterfacePage() {
         const existingItems = normalizeLineItems(data.job.line_items);
         if (existingItems.length > 0) {
           setLineItems(existingItems);
-        } else if (Array.isArray(data.quoteCarts) && data.quoteCarts.length > 0) {
-          setLineItems(extractScopeItemsFromQuoteCart(data.quoteCarts[0]));
         } else {
-          setLineItems([]);
+          setLineItems(
+            extractScopeItemsFromQuoteCart(
+              Array.isArray(data.quoteCarts) ? data.quoteCarts[0] : null,
+              Array.isArray(data.sovItems) ? data.sovItems : []
+            )
+          );
         }
         setAttachedContacts(normalizeContacts(data.job.contacts));
       }
@@ -339,10 +388,9 @@ export default function EstimatorInterfacePage() {
   };
 
   const handleImportQuoteScope = () => {
-    if (quoteCarts.length === 0) return;
-    const extracted = extractScopeItemsFromQuoteCart(quoteCarts[0]);
+    const extracted = extractScopeItemsFromQuoteCart(quoteCarts[0] || null, sovItems);
     if (extracted.length > 0) {
-      setLineItems((prev) => [...prev, ...extracted]);
+      setLineItems(extracted);
     }
   };
 
@@ -1001,13 +1049,13 @@ export default function EstimatorInterfacePage() {
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add Scope Item</span>
                       </button>
-                      {quoteCarts.length > 0 && (
+                      {(quoteCarts.length > 0 || sovItems.length > 0) && (
                         <button
                           type="button"
                           onClick={handleImportQuoteScope}
                           className="px-3.5 py-2.5 rounded-lg bg-white hover:bg-slate-50 text-[#1b73e8] border border-blue-200 text-xs font-bold cursor-pointer"
                         >
-                          Import Scope from Quote
+                          Pull Scope from Quote / SOV
                         </button>
                       )}
                     </div>
@@ -1046,7 +1094,7 @@ export default function EstimatorInterfacePage() {
                         <th className="px-2 py-2 w-24">Tax $</th>
                         <th className="px-2 py-2 w-24">Labor $</th>
                         <th className="px-2 py-2 w-24 text-right">Total Costs</th>
-                        <th className="px-2 py-2 w-24">Sell Price $</th>
+                        <th className="px-2 py-2 w-28">Scheduled Value $</th>
                         <th className="px-2 py-2 w-24 text-right">Profit $</th>
                         <th className="px-2 py-2 w-10 text-center"></th>
                       </tr>

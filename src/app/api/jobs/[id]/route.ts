@@ -29,7 +29,7 @@ export async function GET(
     const { id } = await params;
     const supabase = createServerSupabaseClient();
 
-    const [jobRes, poRes, coRes, payAppsRes] = await Promise.all([
+    const [jobRes, poRes, coRes, payAppsRes, sovRes] = await Promise.all([
       supabase.from('jobs').select('*').eq('id', id).single(),
       supabase
         .from('job_purchase_orders')
@@ -46,6 +46,12 @@ export async function GET(
         .select('id, application_number, status, current_payment_due, total_completed_and_stored, retainage_amount, total_earned_less_retainage, submitted_at, paid_at')
         .eq('job_id', id)
         .order('application_number', { ascending: false }),
+      supabase
+        .from('job_sov_items')
+        .select('id, item_number, description, scheduled_value, source, sort_order')
+        .eq('job_id', id)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: true }),
     ]);
 
     if (jobRes.error || !jobRes.data) {
@@ -113,6 +119,7 @@ export async function GET(
       purchaseOrders: poRes.data || [],
       changeOrders: coRes.data || [],
       payApplications: payAppsRes.data || [],
+      sovItems: sovRes.data || [],
       quoteCarts,
     });
   } catch (err: any) {
