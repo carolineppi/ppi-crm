@@ -35,8 +35,8 @@ export async function GET() {
         .eq('is_active', true)
         .order('name', { ascending: true }),
       supabase
-        .from('employees')
-        .select('id, full_name')
+        .from('user_profiles')
+        .select('id, full_name, email')
         .eq('is_active', true)
         .order('full_name', { ascending: true }),
       supabase
@@ -71,10 +71,12 @@ export async function GET() {
       name: i.name,
     }));
 
-    const purchasers = (employeesRes.data || []).map((e: any) => ({
-      id: e.id,
-      name: e.full_name,
-    }));
+    const purchasers = (employeesRes.data || [])
+      .map((e: any) => ({
+        id: e.id,
+        name: String(e.full_name || e.email || '').trim(),
+      }))
+      .filter((e: any) => Boolean(e.name));
 
     const changeOrders = (coRes.data || []).map((co: any) => {
       const jobObj = Array.isArray(co.job) ? co.job[0] : co.job;
