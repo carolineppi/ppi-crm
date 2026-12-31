@@ -175,6 +175,7 @@ export async function PATCH(
       contractUrl: 'contract_url',
       contractStatus: 'contract_status',
       lineItems: 'line_items',
+      scopeItems: 'scope_items',
       projectManager: 'project_manager',
       materialEta: 'material_eta',
       siteAvailableRange: 'site_available_range',

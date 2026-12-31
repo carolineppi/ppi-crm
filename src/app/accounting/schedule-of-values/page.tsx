@@ -124,9 +124,15 @@ function buildEstimateRows(job: any, quoteCarts: any[], sovItems: any[]): Estima
     if (out.length > 0) return out;
   }
 
-  // Next, use job.line_items saved from Estimator Interface
-  if (Array.isArray(job?.line_items) && job.line_items.length > 0) {
-    return job.line_items.map((li: any, idx: number) => {
+  // Next, use job.scope_items saved from Estimator Interface / Jaci's View
+  const savedScope =
+    Array.isArray(job?.scope_items) && job.scope_items.length > 0
+      ? job.scope_items
+      : Array.isArray(job?.line_items) && job.line_items.length > 0
+        ? job.line_items
+        : [];
+  if (savedScope.length > 0) {
+    return savedScope.map((li: any, idx: number) => {
       const desc = String(li.scope_item ?? li.description ?? li.name ?? `Scope ${idx + 1}`);
       const lower = desc.toLowerCase();
       const scopeType = lower.includes('furnish and install')

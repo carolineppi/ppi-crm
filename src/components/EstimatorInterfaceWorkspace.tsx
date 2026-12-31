@@ -267,7 +267,7 @@ export default function EstimatorInterfaceWorkspace({
             ? String(data.job.date_created_override).slice(0, 10)
             : '',
         });
-        const existingItems = normalizeLineItems(data.job.line_items);
+        const existingItems = normalizeLineItems(data.job.scope_items);
         if (existingItems.length > 0) {
           setLineItems(existingItems);
         } else {
@@ -311,7 +311,7 @@ export default function EstimatorInterfaceWorkspace({
         dateCreatedOverride: form.date_created_override || null,
         contacts: attachedContacts,
         lineItemsComplete: Boolean(form.line_items_complete),
-        lineItems,
+        scopeItems: lineItems,
         quoteAmount: lineItems.length > 0 ? totalsSell : form.quote_amount ?? null,
         isBond: Boolean(form.is_bond),
         isCertified: Boolean(form.is_certified),
@@ -360,7 +360,7 @@ export default function EstimatorInterfaceWorkspace({
             ? String(data.job.date_created_override).slice(0, 10)
             : '',
         });
-        setLineItems(normalizeLineItems(data.job.line_items));
+        setLineItems(normalizeLineItems(data.job.scope_items));
         setAttachedContacts(normalizeContacts(data.job.contacts));
         setSaveNotice('Saved job contract details.');
         setTimeout(() => setSaveNotice(null), 4000);
