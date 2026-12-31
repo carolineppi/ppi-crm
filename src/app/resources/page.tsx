@@ -34,7 +34,7 @@ const COLUMNS: ResourceColumn[] = [
       ],
       [
         { label: "Jaci's View", href: '/estimator/jacis-view' },
-        { label: 'Schedule of Values', href: '/accounting' },
+        { label: 'Schedule of Values', href: '/accounting/schedule-of-values' },
       ],
     ],
   },
@@ -113,7 +113,7 @@ const COLUMNS: ResourceColumn[] = [
     title: 'Accounting',
     groups: [
       [
-        { label: 'Schedule of Values', href: '/accounting' },
+        { label: 'Schedule of Values', href: '/accounting/schedule-of-values' },
         { label: 'Create a Bill (Account)', href: '/accounting' },
         { label: 'Bill Retainage', href: '/accounting' },
         {
