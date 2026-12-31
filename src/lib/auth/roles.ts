@@ -52,14 +52,14 @@ export const ROLE_DEFINITIONS: Record<UserRole, RoleMeta> = {
     label: 'Accounting / Billing',
     scope: 'full',
     description: 'SOV, AIA G702/G703 pay apps, billing queue, and read-only job reference.',
-    allowedRoutes: ['/dashboard', '/accounting', '/settings', '/pm/cc-purchases'],
+    allowedRoutes: ['/dashboard', '/accounting', '/estimator/jacis-view', '/settings', '/pm/cc-purchases'],
   },
   hr: {
     key: 'hr',
     label: 'HR / Certified Payroll',
     scope: 'full',
     description: 'Payroll personnel, TSheets sync, subcontractor invoice matching, prevailing wage schedules, and WH-347 certified payroll.',
-    allowedRoutes: ['/dashboard', '/hr', '/jobs', '/installers', '/settings', '/pm/cc-purchases'],
+    allowedRoutes: ['/dashboard', '/hr', '/jobs', '/installers', '/estimator/jacis-view', '/settings', '/pm/cc-purchases'],
   },
   warehouse: {
     key: 'warehouse',

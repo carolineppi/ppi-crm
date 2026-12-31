@@ -33,7 +33,7 @@ const COLUMNS: ResourceColumn[] = [
         { label: 'Estimating Interface', href: '/estimator/interface' },
       ],
       [
-        { label: "Jaci's View", href: '/hr' },
+        { label: "Jaci's View", href: '/estimator/jacis-view' },
         { label: 'Schedule of Values', href: '/accounting' },
       ],
     ],

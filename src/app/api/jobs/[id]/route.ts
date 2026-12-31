@@ -139,6 +139,7 @@ export async function PATCH(
     'calendar_manager',
     'estimator',
     'pm',
+    'accounting',
     'warehouse',
     'install_coordinator',
     'hr',
@@ -205,6 +206,15 @@ export async function PATCH(
       carpenterHourlyRate: 'carpenter_hourly_rate',
       laborHourlyRate: 'labor_hourly_rate',
       customerJobNumber: 'customer_job_number',
+      completedRetainagePercent: 'completed_retainage_percent',
+      depositRequired: 'deposit_required',
+      holdTerms: 'hold_terms',
+      jaciContractAmount: 'jaci_contract_amount',
+      billingAddress: 'billing_address',
+      billingCity: 'billing_city',
+      billingState: 'billing_state',
+      billingZip: 'billing_zip',
+      billingEmail: 'billing_email',
     };
 
     const updates: Record<string, any> = {
