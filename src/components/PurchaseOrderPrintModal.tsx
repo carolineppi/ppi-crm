@@ -9,6 +9,7 @@ interface PurchaseOrderPrintModalProps {
   job: any;
   po: any;
   supplier?: any;
+  pmContact?: { fullName?: string | null; email?: string | null } | null;
 }
 
 function fmt(n: number | null | undefined) {
@@ -18,21 +19,46 @@ function fmt(n: number | null | undefined) {
   })}`;
 }
 
+function formatShortDate(raw: string | null | undefined): string {
+  if (!raw) return new Date().toLocaleDateString('en-US');
+  const d = new Date(raw.includes('T') ? raw : `${raw}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return String(raw);
+  return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
+}
+
 export default function PurchaseOrderPrintModal({
   isOpen,
   onClose,
   job,
   po,
   supplier,
+  pmContact,
 }: PurchaseOrderPrintModalProps) {
   if (!isOpen || !job || !po) return null;
 
   const items: any[] = Array.isArray(po.items) ? po.items : [];
-  const totalCost =
-    Number(po.total_cost) ||
-    items.reduce((s, it) => s + (Number(it.unitCost) || 0) * (Number(it.quantity) || 1), 0);
+  const itemsSubtotal = items.reduce(
+    (s, it) => s + (Number(it.unitCost) || 0) * (Number(it.quantity) || 0),
+    0
+  );
+  const taxAmount = Number(po.tax_amount) || 0;
+  const freightAmount = Number(po.freight_amount) || 0;
+  const otherAdjustment = Number(po.other_adjustment_amount) || 0;
+  const computedGrandTotal = itemsSubtotal + taxAmount + freightAmount + otherAdjustment;
+  const grandTotal =
+    po.total_cost !== undefined && po.total_cost !== null
+      ? Number(po.total_cost) || computedGrandTotal
+      : computedGrandTotal;
 
-  const address = [
+  const pmName =
+    pmContact?.fullName ||
+    job.project_manager ||
+    po.created_by ||
+    'Project Manager';
+  const pmEmail = pmContact?.email || '';
+  const displayDate = formatShortDate(po.order_date || po.created_at);
+
+  const jobAddress = [
     job.address_street,
     [job.address_city, job.address_state].filter(Boolean).join(', '),
     job.address_zip,
@@ -40,8 +66,19 @@ export default function PurchaseOrderPrintModal({
     .filter(Boolean)
     .join(' ');
 
+  const isCustomShipTo =
+    po.shipping_destination === 'Other Address' ||
+    (po.shipping_address && po.shipping_address !== 'PPI Warehouse');
+
+  const callAheadDisplay =
+    po.call_ahead_contact && po.call_ahead_contact !== 'PPI Warehouse'
+      ? po.call_ahead_contact
+      : 'Warehouse Manager, 410-879-6200';
+
+  const rowCount = Math.max(12, items.length);
+
   return (
-    <div className="fixed inset-0 z-[70] overflow-y-auto bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4 print:p-0 print:bg-white print:static">
+    <div className="fixed inset-0 z-[70] overflow-y-auto bg-slate-900/75 backdrop-blur-xs flex items-start justify-center p-4 print:p-0 print:bg-white print:static">
       <style jsx global>{`
         @media print {
           body * {
@@ -58,11 +95,13 @@ export default function PurchaseOrderPrintModal({
             width: 100%;
             box-shadow: none !important;
             border: none !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
           }
         }
       `}</style>
 
-      <div className="w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-6 print:my-0 print:shadow-none print:border-0">
+      <div className="w-full max-w-[840px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-6 print:my-0 print:shadow-none print:border-0">
         {/* Non-print Action Bar */}
         <div className="px-5 py-3 bg-slate-900 text-white flex items-center justify-between print:hidden">
           <div className="text-xs font-bold">
@@ -80,158 +119,286 @@ export default function PurchaseOrderPrintModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-white/15"
+              className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Printable Document */}
-        <div id="printable-po-sheet" className="p-8 bg-white text-slate-900 space-y-6 text-xs">
-          {/* Header */}
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-900 pb-4">
+        {/* Printable Document matching legacy PartitionPlus PO layout */}
+        <div
+          id="printable-po-sheet"
+          className="p-8 sm:p-10 bg-white text-black font-sans text-[12px] leading-snug"
+          style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+        >
+          {/* Top Header */}
+          <div className="flex items-start justify-between gap-6">
+            {/* Company Logo & Address */}
             <div>
-              <div className="text-xl font-black tracking-tight text-slate-900">
-                PARTITION PLUS, INC.
+              <div className="inline-flex flex-col leading-none select-none">
+                <span className="text-[28px] font-black tracking-tight text-[#0d3b86]">
+                  PartitionPlus
+                </span>
+                <span className="text-[12px] font-black tracking-wider text-[#b91c1c] self-end -mt-0.5">
+                  INC.
+                </span>
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
-                Commercial Toilet Partitions, Accessories &amp; Specialties
+              <div className="mt-3 text-[13px] leading-relaxed text-black">
+                <div>Partition Plus, Inc.</div>
+                <div>PO Box 8</div>
+                <div>Fallston, MD 21047</div>
+                <div>410-879-6200</div>
               </div>
             </div>
-            <div className="text-right">
-              <div className="text-lg font-black uppercase tracking-wider text-blue-800">
+
+            {/* Right: Purchase Order Title + Metadata Boxes */}
+            <div className="w-[330px] shrink-0">
+              <div className="text-[28px] font-bold text-[#000080] text-right leading-none mb-3">
                 Purchase Order
               </div>
-              <div className="font-mono text-sm font-extrabold text-slate-900 mt-0.5">
-                {po.po_number}
-              </div>
-              <div className="text-[11px] text-slate-500 uppercase font-bold mt-0.5">
-                Status: {po.status}
-              </div>
-            </div>
-          </div>
-
-          {/* Vendor + Ship To / Job Info */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-1">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Vendor / Supplier</div>
-              <div className="text-sm font-black text-slate-900">{po.vendor}</div>
-              {supplier?.representative && (
-                <div className="text-slate-700">Attn: {supplier.representative}</div>
-              )}
-              {supplier?.representative_phone && (
-                <div className="text-slate-600">Phone: {supplier.representative_phone}</div>
-              )}
-              {supplier?.representative_email && (
-                <div className="text-slate-600">Email: {supplier.representative_email}</div>
-              )}
-            </div>
-
-            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-1">
-              <div className="text-[10px] font-bold uppercase text-slate-500">
-                Job Reference &amp; Delivery Details
-              </div>
-              <div className="text-sm font-black text-slate-900">
-                {job.job_number ? `${job.job_number} — ` : ''}
-                {job.project_name}
-              </div>
-              {job.client_company && (
-                <div className="text-slate-700">Customer: {job.client_company}</div>
-              )}
-              {address && <div className="text-slate-600">Site: {address}</div>}
-              <div className="pt-1 flex flex-wrap gap-4 text-[11px] text-slate-700">
-                <span>
-                  Order Date: <strong>{po.order_date || '—'}</strong>
-                </span>
-                <span>
-                  Expected Delivery: <strong>{po.expected_delivery_date || 'TBD'}</strong>
-                </span>
-              </div>
-              {po.tracking_number && (
-                <div className="text-[11px] text-slate-700">
-                  Tracking #: <strong className="font-mono">{po.tracking_number}</strong>
+              <div className="space-y-2 text-[11px]">
+                <div className="grid grid-cols-[105px_1fr] items-stretch">
+                  <div className="bg-[#000080] text-white font-semibold px-2.5 py-1.5 flex items-center justify-end">
+                    PO Number
+                  </div>
+                  <div className="border-2 border-[#000080] px-2.5 py-1.5 font-semibold text-black flex items-center">
+                    {po.po_number}
+                  </div>
                 </div>
-              )}
+                <div className="grid grid-cols-[105px_1fr] items-stretch">
+                  <div className="bg-[#000080] text-white font-semibold px-2.5 py-1.5 flex items-center justify-end">
+                    Date
+                  </div>
+                  <div className="border-2 border-[#000080] px-2.5 py-1.5 text-black flex items-center">
+                    {displayDate}
+                  </div>
+                </div>
+                <div className="grid grid-cols-[105px_1fr] items-stretch">
+                  <div className="bg-[#000080] text-white font-semibold px-2.5 py-2 flex items-center justify-end">
+                    Authorized By
+                  </div>
+                  <div className="border-2 border-[#000080] px-2.5 py-1.5 text-black leading-tight">
+                    <div>{pmName}</div>
+                    {pmEmail && <div className="text-[11px]">{pmEmail}</div>}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Line Items Table */}
-          <div className="rounded-xl border border-slate-300 overflow-hidden">
-            <table className="w-full text-left border-collapse">
-              <thead className="bg-slate-900 text-white text-[10px] uppercase">
-                <tr>
-                  <th className="py-2.5 px-3 w-10">#</th>
-                  <th className="py-2.5 px-3 w-16 text-center">Qty</th>
-                  <th className="py-2.5 px-3 w-40">Manufacturer / SKU</th>
-                  <th className="py-2.5 px-3">Description</th>
-                  <th className="py-2.5 px-3 w-28 text-right">Unit Cost</th>
-                  <th className="py-2.5 px-3 w-28 text-right">Line Total</th>
+          {/* Vendor & Ship To Boxes */}
+          <div className="grid grid-cols-2 gap-6 mt-5">
+            <div>
+              <div className="bg-[#000080] text-white font-semibold px-2.5 py-1 text-[12px]">
+                Vendor
+              </div>
+              <div className="border-2 border-[#000080] border-t-0 p-2.5 min-h-[96px] text-[11.5px] leading-relaxed">
+                <div className="font-medium">{po.vendor}</div>
+                {supplier?.address && (
+                  <div className="whitespace-pre-line">{supplier.address}</div>
+                )}
+                {supplier?.representative && <div>Attn: {supplier.representative}</div>}
+                {supplier?.representative_phone && <div>{supplier.representative_phone}</div>}
+                {supplier?.representative_email && <div>{supplier.representative_email}</div>}
+              </div>
+            </div>
+
+            <div>
+              <div className="bg-[#000080] text-white font-semibold px-2.5 py-1 text-[12px]">
+                Ship To
+              </div>
+              <div className="border-2 border-[#000080] border-t-0 p-2.5 min-h-[96px] text-[11.5px] leading-relaxed">
+                {isCustomShipTo ? (
+                  <div className="whitespace-pre-line">{po.shipping_address}</div>
+                ) : (
+                  <>
+                    <div>Partition Plus, Inc.</div>
+                    <div>341 Granary Rd.</div>
+                    <div>Suite B</div>
+                    <div>Forest Hill, MD</div>
+                    <div>21050</div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Mark As / Call Ahead / Job Location Details */}
+          <div className="mt-4 space-y-2 text-[11px]">
+            <div className="grid grid-cols-2 gap-6">
+              <div className="grid grid-cols-[140px_1fr] items-stretch">
+                <div className="bg-[#000080] text-white font-semibold px-2.5 py-1.5 flex items-center">
+                  Mark As (Job Name)
+                </div>
+                <div className="border-2 border-[#000080] px-2.5 py-1.5 flex items-center font-medium">
+                  {job.project_name || job.job_number || ''}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-[130px_1fr] items-stretch">
+                <div className="bg-[#000080] text-white font-semibold px-2 py-1 text-center leading-tight flex items-center justify-center">
+                  Call Ahead / Delivery Contact
+                </div>
+                <div className="border-2 border-[#000080] px-2.5 py-1.5 flex items-center justify-center text-center">
+                  {callAheadDisplay}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-[140px_1fr] items-stretch">
+              <div className="bg-[#000080] text-white font-semibold px-2.5 py-1.5 flex items-center">
+                Job Location Details
+              </div>
+              <div className="border-2 border-[#000080] px-2.5 py-1.5 flex items-center min-h-[28px]">
+                {po.job_location_details || jobAddress || ''}
+              </div>
+            </div>
+          </div>
+
+          {/* 12-Row Line Items Table */}
+          <div className="mt-4">
+            <table className="w-full border-collapse border-2 border-[#000080] text-[11.5px]">
+              <thead>
+                <tr className="bg-[#000080] text-white">
+                  <th className="py-1.5 px-2 text-center font-semibold w-12 border-r border-[#000080]">
+                    Item #
+                  </th>
+                  <th className="py-1.5 px-2 text-left font-semibold border-r border-[#000080]">
+                    Description
+                  </th>
+                  <th className="py-1.5 px-2 text-center font-semibold w-16 border-r border-[#000080]">
+                    Qty
+                  </th>
+                  <th className="py-1.5 px-2 text-right font-semibold w-24 border-r border-[#000080]">
+                    Unit Price
+                  </th>
+                  <th className="py-1.5 px-2 text-right font-semibold w-24">
+                    Line Total
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
-                {items.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="p-6 text-center text-slate-400">
-                      No line items listed on this purchase order.
-                    </td>
-                  </tr>
-                ) : (
-                  items.map((it, idx) => {
-                    const qty = Math.max(1, Number(it.quantity) || 1);
-                    const unit = Number(it.unitCost) || 0;
-                    const lineTot = qty * unit;
-                    return (
-                      <tr key={idx}>
-                        <td className="py-2 px-3 font-mono text-slate-500">{idx + 1}</td>
-                        <td className="py-2 px-3 text-center font-bold">{qty}</td>
-                        <td className="py-2 px-3 font-mono text-[11px]">
-                          {[it.manufacturer, it.sku].filter(Boolean).join(' • ') || '—'}
-                        </td>
-                        <td className="py-2 px-3">{it.description}</td>
-                        <td className="py-2 px-3 text-right font-mono">{fmt(unit)}</td>
-                        <td className="py-2 px-3 text-right font-mono font-bold">
-                          {fmt(lineTot)}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
+              <tbody>
+                {Array.from({ length: rowCount }, (_, idx) => {
+                  const it = items[idx];
+                  const qty = it ? Number(it.quantity) || 0 : 0;
+                  const unit = it ? Number(it.unitCost) || 0 : 0;
+                  const lineTot = qty * unit;
+                  const desc = it
+                    ? [
+                        it.manufacturer,
+                        it.sku ? `[${it.sku}]` : '',
+                        it.description,
+                      ]
+                        .filter(Boolean)
+                        .join(' ')
+                    : '';
+
+                  return (
+                    <tr key={idx} className="border-t-2 border-[#000080] h-7">
+                      <td className="py-1 px-2 text-center border-r-2 border-[#000080]">
+                        {idx + 1}
+                      </td>
+                      <td className="py-1 px-2 border-r-2 border-[#000080]">
+                        {desc}
+                      </td>
+                      <td className="py-1 px-2 text-center border-r-2 border-[#000080]">
+                        {it ? qty : ''}
+                      </td>
+                      <td className="py-1 px-2 text-right border-r-2 border-[#000080]">
+                        {it ? fmt(unit) : ''}
+                      </td>
+                      <td className="py-1 px-2 text-right">
+                        {fmt(it ? lineTot : 0)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
-              <tfoot>
-                <tr className="bg-slate-100 border-t-2 border-slate-300">
-                  <td colSpan={5} className="py-3 px-3 text-right font-black uppercase text-slate-700">
-                    Purchase Order Total
-                  </td>
-                  <td className="py-3 px-3 text-right font-mono text-base font-black text-slate-900">
-                    {fmt(totalCost)}
-                  </td>
-                </tr>
-              </tfoot>
             </table>
           </div>
 
-          {po.notes && (
-            <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50">
-              <div className="text-[10px] font-bold uppercase text-slate-500 mb-1">
-                Shipping &amp; Order Notes
+          {/* Bottom Comments + Totals */}
+          <div className="grid grid-cols-[1fr_220px] gap-6 mt-5 items-start">
+            <div>
+              <div className="bg-[#000080] text-white font-semibold px-2.5 py-1 text-[11.5px]">
+                Other Comments or Special Instructions
               </div>
-              <div className="text-slate-800 whitespace-pre-wrap">{po.notes}</div>
+              <div className="border-2 border-[#000080] border-t-0 p-2.5 min-h-[126px] whitespace-pre-wrap text-[11.5px]">
+                {po.notes || ''}
+              </div>
             </div>
-          )}
 
-          {/* Signatures */}
-          <div className="grid grid-cols-2 gap-8 pt-6 border-t border-slate-200 text-[11px] text-slate-600">
+            <div className="space-y-2 text-[11.5px]">
+              <div className="grid grid-cols-[95px_1fr] items-stretch">
+                <div className="bg-[#000080] text-white font-semibold px-2.5 py-1 flex items-center justify-end">
+                  Subtotal
+                </div>
+                <div className="border-2 border-[#000080] px-2.5 py-1 text-right">
+                  {fmt(itemsSubtotal)}
+                </div>
+              </div>
+              <div className="grid grid-cols-[95px_1fr] items-stretch">
+                <div className="bg-[#000080] text-white font-semibold px-2.5 py-1 flex items-center justify-end">
+                  Tax Amount
+                </div>
+                <div className="border-2 border-[#000080] px-2.5 py-1 text-right">
+                  {fmt(taxAmount)}
+                </div>
+              </div>
+              <div className="grid grid-cols-[95px_1fr] items-stretch">
+                <div className="bg-[#000080] text-white font-semibold px-2.5 py-1 flex items-center justify-end">
+                  Shipping
+                </div>
+                <div className="border-2 border-[#000080] px-2.5 py-1 text-right">
+                  {fmt(freightAmount)}
+                </div>
+              </div>
+              <div className="grid grid-cols-[95px_1fr] items-stretch">
+                <div className="bg-[#000080] text-white font-semibold px-2.5 py-1 flex items-center justify-end">
+                  Other
+                </div>
+                <div className="border-2 border-[#000080] px-2.5 py-1 text-right">
+                  {fmt(otherAdjustment)}
+                </div>
+              </div>
+              <div className="grid grid-cols-[95px_1fr] items-stretch">
+                <div className="bg-[#000080] text-white font-semibold px-2.5 py-1 flex items-center justify-end">
+                  Grand Total
+                </div>
+                <div className="border-2 border-[#000080] px-2.5 py-1 text-right font-bold">
+                  {fmt(grandTotal)}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Signature & Date */}
+          <div className="mt-8 grid grid-cols-[1fr_160px] gap-6 items-end">
             <div>
-              <div className="border-b border-slate-400 h-7 mb-1" />
-              <div>
-                Authorized By: <strong>{po.created_by || job.project_manager || 'Project Manager'}</strong>
+              <div
+                className="text-[24px] text-black px-8 pb-0.5 leading-none"
+                style={{ fontFamily: "'Brush Script MT', 'Segoe Script', cursive" }}
+              >
+                {pmName}
+              </div>
+              <div className="border-t-2 border-[#000080] pt-1 text-[11.5px]">
+                Authorized By
               </div>
             </div>
             <div>
-              <div className="border-b border-slate-400 h-7 mb-1" />
-              <div>Date</div>
+              <div className="text-[16px] font-bold text-center pb-0.5 leading-none">
+                {displayDate}
+              </div>
+              <div className="border-t-2 border-[#000080] pt-1 text-[11.5px]">
+                Date
+              </div>
             </div>
+          </div>
+
+          {/* Footer Note */}
+          <div className="mt-4 text-center text-[11px] text-black">
+            If you have any questions about this purchase order, please contact Partition Plus, Inc. at 410-879-6200.
           </div>
         </div>
       </div>

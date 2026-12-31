@@ -55,6 +55,7 @@ export default function JobPurchaseOrdersPage() {
   const [editingPoId, setEditingPoId] = useState<string | null>(null);
   const [poNumberManuallyEdited, setPoNumberManuallyEdited] = useState(false);
   const [printingPo, setPrintingPo] = useState<any | null>(null);
+  const [pmContact, setPmContact] = useState<{ fullName?: string | null; email?: string | null } | null>(null);
   const [orderType, setOrderType] = useState('');
   const [shippingDestination, setShippingDestination] = useState('PPI Warehouse');
   const [shippingAddress, setShippingAddress] = useState('');
@@ -71,6 +72,7 @@ export default function JobPurchaseOrdersPage() {
       const data = await res.json();
       if (res.ok && data.job) {
         setJob(data.job);
+        setPmContact(data.pmContact || null);
         const pos = data.purchaseOrders || [];
         setPurchaseOrders(pos);
         setChangeOrders(data.changeOrders || []);
@@ -379,12 +381,20 @@ export default function JobPurchaseOrdersPage() {
           </h1>
         </div>
 
-        <Link
-          href={`/jobs/${jobId}/change-orders`}
-          className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold"
-        >
-          Go to Change Orders →
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/pm/purchase-orders/legacy?jobId=${jobId}`}
+            className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+          >
+            + Legacy PO Form
+          </Link>
+          <Link
+            href={`/jobs/${jobId}/change-orders`}
+            className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold"
+          >
+            Go to Change Orders →
+          </Link>
+        </div>
       </div>
 
       {/* Submittal Gate Notice */}
@@ -978,6 +988,7 @@ export default function JobPurchaseOrdersPage() {
         onClose={() => setPrintingPo(null)}
         job={job}
         po={printingPo}
+        pmContact={pmContact}
         supplier={suppliersList.find(
           (s) =>
             (printingPo?.supplier_id && s.id === printingPo.supplier_id) ||

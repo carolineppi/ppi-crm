@@ -111,11 +111,27 @@ export async function GET(
       }
     }
 
+    let pmContact: { fullName?: string | null; email?: string | null } | null = null;
+    if (jobRow.project_manager) {
+      const pmName = String(jobRow.project_manager).trim();
+      const { data: pmRow } = await supabase
+        .from('user_profiles')
+        .select('full_name, email')
+        .ilike('full_name', pmName)
+        .maybeSingle();
+      if (pmRow) {
+        pmContact = { fullName: pmRow.full_name || pmName, email: pmRow.email || null };
+      } else {
+        pmContact = { fullName: pmName, email: null };
+      }
+    }
+
     return NextResponse.json({
       job: jobRes.data,
       customer,
       customerContacts,
       estimatorContact,
+      pmContact,
       purchaseOrders: poRes.data || [],
       changeOrders: coRes.data || [],
       payApplications: payAppsRes.data || [],

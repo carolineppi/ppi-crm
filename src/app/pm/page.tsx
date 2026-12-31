@@ -652,9 +652,18 @@ export default function ProjectManagerDashboardPage() {
                   <Link
                     href={`/jobs/${job.id}/purchase-orders`}
                     className="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold flex items-center justify-center gap-1.5"
+                    title="Modern PO Builder & PO List"
                   >
                     <PackageCheck className="w-3.5 h-3.5" />
                     <span>POs ({job.po_summary?.total || 0})</span>
+                  </Link>
+                  <Link
+                    href={`/pm/purchase-orders/legacy?jobId=${job.id}`}
+                    className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold flex items-center justify-center gap-1.5"
+                    title="Legacy Airtable-Style PO Form"
+                  >
+                    <FileDiff className="w-3.5 h-3.5" />
+                    <span>Legacy PO</span>
                   </Link>
                   <Link
                     href={`/jobs/${job.id}/change-orders`}
