@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Printer, X } from 'lucide-react';
 
 interface PurchaseOrderPrintModalProps {
@@ -34,6 +34,20 @@ export default function PurchaseOrderPrintModal({
   supplier,
   pmContact,
 }: PurchaseOrderPrintModalProps) {
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen || !job || !po) return null;
 
   const items: any[] = Array.isArray(po.items) ? po.items : [];
@@ -78,7 +92,10 @@ export default function PurchaseOrderPrintModal({
   const rowCount = Math.max(12, items.length);
 
   return (
-    <div className="fixed inset-0 z-[70] overflow-y-auto bg-slate-900/75 backdrop-blur-xs flex items-start justify-center p-4 print:p-0 print:bg-white print:static">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 !m-0 z-[70] overflow-y-auto overscroll-contain bg-slate-900/75 backdrop-blur-xs flex items-start justify-center p-4 print:p-0 print:bg-white print:static"
+    >
       <style jsx global>{`
         @media print {
           body * {
@@ -101,7 +118,10 @@ export default function PurchaseOrderPrintModal({
         }
       `}</style>
 
-      <div className="w-full max-w-[840px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-6 print:my-0 print:shadow-none print:border-0">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[840px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-6 print:my-0 print:shadow-none print:border-0"
+      >
         {/* Non-print Action Bar */}
         <div className="px-5 py-3 bg-slate-900 text-white flex items-center justify-between print:hidden">
           <div className="text-xs font-bold">
