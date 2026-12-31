@@ -57,7 +57,7 @@ const COLUMNS: ResourceColumn[] = [
         { label: 'Update CO', href: '/pm' },
       ],
       [
-        { label: 'Assign Job', href: '/pm' },
+        { label: 'Assign Job', href: '/pm/assign' },
         { label: 'Master Shared Drive', href: '/jobs' },
       ],
       [
