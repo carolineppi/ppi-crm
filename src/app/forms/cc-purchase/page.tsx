@@ -144,16 +144,11 @@ export default function PmCcPurchaseFormPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!d) return;
-        const peopleList: PickerOption[] = [];
-        const seen = new Set<string>();
-        for (const p of [...(d.purchasers || []), ...(d.people || [])]) {
-          const name = String(p?.name || '').trim();
-          if (!name || seen.has(name.toLowerCase())) continue;
-          seen.add(name.toLowerCase());
-          peopleList.push({ id: p.id || name, label: name });
-        }
-        peopleList.sort((a, b) => a.label.localeCompare(b.label));
-        setPurchaserOptions(peopleList);
+        const empList: PickerOption[] = (d.purchasers || [])
+          .filter((p: any) => String(p?.name || '').trim())
+          .map((p: any) => ({ id: p.id || p.name, label: String(p.name).trim() }))
+          .sort((a: PickerOption, b: PickerOption) => a.label.localeCompare(b.label));
+        setPurchaserOptions(empList);
 
         setJobOptions(
           (d.jobs || []).map((j: any) => ({

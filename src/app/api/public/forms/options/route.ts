@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { fetchAllRows } from '@/lib/supabase/fetchAll';
 import { parseTicketMeta } from '@/lib/installers/ticketMeta';
 
 /**
@@ -11,13 +12,15 @@ export async function GET() {
     const supabase = createServerSupabaseClient();
 
     const [jobsRes, ticketsRes, installersRes, employeesRes, coRes] = await Promise.all([
-      supabase
-        .from('jobs')
-        .select('id, job_number, project_name, client_company, status')
-        .eq('is_historical_import', false)
-        .neq('status', 'cancelled')
-        .order('created_at', { ascending: false })
-        .limit(400),
+      fetchAllRows((from, to) =>
+        supabase
+          .from('jobs')
+          .select('id, job_number, project_name, client_company, status')
+          .neq('status', 'cancelled')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to)
+      ),
       supabase
         .from('install_tickets')
         .select(
