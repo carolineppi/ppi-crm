@@ -61,7 +61,10 @@ const COLUMNS: ResourceColumn[] = [
       ],
       [
         { label: 'Assign Job', href: '/pm/assign' },
-        { label: 'Master Shared Drive', href: '/jobs' },
+        {
+          label: 'Master Shared Drive',
+          href: 'https://drive.google.com/drive/folders/0AAb82CeRTIczUk9PVA',
+        },
       ],
       [
         { label: 'Create a Bill (PM)', href: '/pm' },
