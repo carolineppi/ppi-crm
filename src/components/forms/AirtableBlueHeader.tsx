@@ -15,6 +15,7 @@ const JOBS_INTERFACE_ITEMS: Array<{
     href: '/legacy/won-job',
     children: [{ label: 'Main', href: '/legacy/won-job' }],
   },
+  { label: 'Submit Black Box', href: '/legacy/black-box-job' },
   { label: 'New Job (Outside Salespeople)', href: '/legacy/won-job?outside=1' },
   { label: 'Assign Job', href: '/pm/assign' },
   { label: 'Edit Job', href: '/jobs' },
