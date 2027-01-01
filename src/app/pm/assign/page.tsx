@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Search, X, Plus, Paperclip, CheckCircle2, Loader2 } from 'lucide-react';
+import AirtableBlueHeader from '@/components/forms/AirtableBlueHeader';
 
 function fmtMoney(val: number | null | undefined): string {
   return `$${(Number(val) || 0).toLocaleString('en-US', {
@@ -193,6 +194,8 @@ export default function AssignPmDashboardPage() {
 
   return (
     <div className="min-h-screen bg-white text-slate-900 flex flex-col lg:flex-row">
+      <AirtableBlueHeader title="Jobs" />
+
       {/* Left Sidebar: Unassigned Jobs */}
       <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col bg-white lg:h-screen lg:sticky lg:top-0">
         <div className="p-2.5 border-b border-slate-200">
