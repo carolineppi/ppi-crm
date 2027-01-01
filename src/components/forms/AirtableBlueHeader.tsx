@@ -3,9 +3,18 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 
-const JOBS_INTERFACE_TABS = [
-  { label: 'Submit Won Job', href: '/legacy/won-job' },
+const JOBS_INTERFACE_ITEMS: Array<{
+  label: string;
+  href: string;
+  children?: Array<{ label: string; href: string }>;
+}> = [
+  {
+    label: 'Submit Won Job',
+    href: '/legacy/won-job',
+    children: [{ label: 'Main', href: '/legacy/won-job' }],
+  },
   { label: 'New Job (Outside Salespeople)', href: '/legacy/won-job?outside=1' },
   { label: 'Assign Job', href: '/pm/assign' },
   { label: 'Edit Job', href: '/jobs' },
@@ -28,52 +37,76 @@ export default function AirtableBlueHeader({
   const pathname = usePathname() || '';
 
   return (
-    <header className="bg-[#166ee1] text-white px-4 py-2 shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+    <nav
+      aria-label="Airtable Interface Navigation"
+      className="w-60 shrink-0 min-h-screen bg-[#39caff] text-slate-900 flex flex-col justify-between py-3 px-2.5 select-none border-r border-black/10"
+    >
+      <div className="space-y-2">
+        <div className="px-2.5 py-1.5 flex items-center justify-between">
           <Link
             href="/resources"
-            className="text-sm font-bold tracking-tight px-2 py-1 rounded hover:bg-white/15 transition shrink-0"
-            title="Back to Internal Resources '26"
+            className="text-[15px] font-bold tracking-tight text-slate-950 hover:opacity-80"
           >
             {title}
           </Link>
-          <span className="text-white/40 text-xs select-none">|</span>
-          <nav className="flex flex-wrap items-center gap-1 text-[12px]">
-            {JOBS_INTERFACE_TABS.map((tab) => {
-              const baseHref = tab.href.split('?')[0];
-              const isActive =
-                pathname === baseHref &&
-                tab.label !== 'New Job (Outside Salespeople)' &&
-                tab.label !== 'New Job Overview' &&
-                tab.label !== 'Create SOV PM' &&
-                tab.label !== 'Complete SOV Accounting' &&
-                tab.label !== 'Assign SOV' &&
-                tab.label !== 'Change Retainage';
-              return (
-                <Link
-                  key={tab.label}
-                  href={tab.href}
-                  className={`px-2.5 py-1 rounded transition whitespace-nowrap ${
-                    isActive
-                      ? 'bg-white/20 font-semibold text-white'
-                      : 'text-white/90 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  {tab.label}
-                </Link>
-              );
-            })}
-          </nav>
         </div>
 
+        <div className="space-y-0.5 text-[13px]">
+          {JOBS_INTERFACE_ITEMS.map((item) => {
+            const isActive =
+              pathname === item.href.split('?')[0] &&
+              item.label !== 'New Job (Outside Salespeople)' &&
+              item.label !== 'New Job Overview' &&
+              item.label !== 'Create SOV PM' &&
+              item.label !== 'Complete SOV Accounting' &&
+              item.label !== 'Assign SOV' &&
+              item.label !== 'Change Retainage';
+
+            return (
+              <div key={item.label} className="space-y-0.5">
+                <Link
+                  href={item.href}
+                  className={`flex items-center justify-between px-2.5 py-1.5 rounded-md transition ${
+                    isActive
+                      ? 'bg-black/10 font-semibold text-slate-950'
+                      : 'text-slate-900/90 hover:bg-black/5 font-medium'
+                  }`}
+                >
+                  <span className="truncate">{item.label}</span>
+                  {item.children ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-800 shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-800/40 shrink-0" />
+                  )}
+                </Link>
+
+                {item.children && isActive && (
+                  <div className="pl-5 space-y-0.5">
+                    {item.children.map((child) => (
+                      <Link
+                        key={child.label}
+                        href={child.href}
+                        className="block px-2.5 py-1 rounded-md text-[12.5px] font-semibold bg-white/45 text-slate-950"
+                      >
+                        {child.label}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="pt-4 border-t border-black/10 px-2">
         <Link
           href="/resources"
-          className="text-[11px] font-semibold px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 transition shrink-0"
+          className="block w-full text-center px-2.5 py-1.5 rounded-md bg-black/10 hover:bg-black/15 text-[12px] font-semibold text-slate-950 transition"
         >
-          Resources
+          ← Internal Resources &apos;26
         </Link>
       </div>
-    </header>
+    </nav>
   );
 }

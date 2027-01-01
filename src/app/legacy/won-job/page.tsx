@@ -195,26 +195,28 @@ export default function LegacySubmitWonJobPage() {
 
   if (createdJob) {
     return (
-      <div className="min-h-screen bg-white">
+      <div className="min-h-screen bg-white flex">
         <AirtableBlueHeader title="Jobs" />
-        <LegacySuccessCard
-          title="Won Job Submitted"
-          message={`Created job ${createdJob.job_number} — ${createdJob.project_name}.`}
-          onReset={() => {
-            setCreatedJob(null);
-            clearForm();
-          }}
-        />
+        <div className="flex-1">
+          <LegacySuccessCard
+            title="Won Job Submitted"
+            message={`Created job ${createdJob.job_number} — ${createdJob.project_name}.`}
+            onReset={() => {
+              setCreatedJob(null);
+              clearForm();
+            }}
+          />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50/60 text-slate-900 font-sans">
+    <div className="min-h-screen bg-slate-50/60 text-slate-900 font-sans flex">
       <AirtableBlueHeader title="Jobs" />
 
-      <div className="max-w-3xl mx-auto py-8 px-4 sm:px-6">
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-6 sm:p-8 space-y-6">
+      <div className="flex-1 min-w-0 py-8 px-4 sm:px-8 overflow-y-auto">
+        <div className="max-w-3xl mx-auto bg-white rounded-xl border border-slate-200 shadow-xs p-6 sm:p-8 space-y-6">
           {/* Header & Clear form */}
           <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
             <div className="space-y-1.5">
