@@ -68,7 +68,7 @@ const COLUMNS: ResourceColumn[] = [
       ],
       [
         { label: 'Create a Bill (PM)', href: '/pm' },
-        { label: 'View Bills PM', href: '/accounting' },
+        { label: 'View Bills PM', href: '/legacy/create-sov-pm' },
       ],
       [
         { label: 'Job Overview (New)', href: '/jobs' },

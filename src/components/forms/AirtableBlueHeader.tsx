@@ -35,7 +35,11 @@ const JOBS_INTERFACE_ITEMS: Array<{
     href: '/legacy/edit-co',
     children: [{ label: 'Edit All COs', href: '/legacy/edit-co' }],
   },
-  { label: 'Create SOV PM', href: '/accounting/schedule-of-values' },
+  {
+    label: 'Create SOV PM',
+    href: '/legacy/create-sov-pm',
+    children: [{ label: 'Create SOV PM - All', href: '/legacy/create-sov-pm' }],
+  },
   { label: 'Complete SOV Accounting', href: '/accounting/schedule-of-values' },
   { label: 'Schedule of Values', href: '/accounting/schedule-of-values' },
   { label: 'Assign SOV', href: '/accounting/schedule-of-values' },
@@ -69,7 +73,6 @@ export default function AirtableBlueHeader({
             const isActive =
               pathname === item.href.split('?')[0] &&
               item.label !== 'New Job Overview' &&
-              item.label !== 'Create SOV PM' &&
               item.label !== 'Complete SOV Accounting' &&
               item.label !== 'Assign SOV' &&
               item.label !== 'Change Retainage';
