@@ -85,7 +85,7 @@ const COLUMNS: ResourceColumn[] = [
         { label: 'Label Printing', href: '/warehouse' },
       ],
       [
-        { label: 'Anticipated Deliveries', href: '/warehouse' },
+        { label: 'Anticipated Deliveries', href: '/legacy/warehouse/anticipated-deliveries' },
         { label: 'Old Material', href: '/warehouse' },
       ],
     ],
