@@ -228,7 +228,7 @@ export default function InternalResourcesPage() {
 
   return (
     <div
-      className="-mx-4 -my-8 sm:-mx-6 lg:-mx-8 bg-white min-h-[calc(100vh-56px)] text-slate-900 font-sans"
+      className="bg-white min-h-screen text-slate-900 font-sans"
       onClick={() => {
         if (openMenu) setOpenMenu(null);
       }}
