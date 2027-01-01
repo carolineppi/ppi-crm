@@ -24,7 +24,11 @@ const JOBS_INTERFACE_ITEMS: Array<{
   { label: 'Assign Job', href: '/pm/assign' },
   { label: 'Edit Job', href: '/jobs' },
   { label: 'New Job Overview', href: '/jobs' },
-  { label: 'Estimator Interface', href: '/estimator/interface' },
+  {
+    label: 'Estimator Interface',
+    href: '/estimator/interface',
+    children: [{ label: 'Estimator Interface', href: '/estimator/interface' }],
+  },
   { label: "Jaci's View", href: '/estimator/jacis-view' },
   { label: 'Edit All COs', href: '/pm/change-orders/legacy' },
   { label: 'Create SOV PM', href: '/accounting/schedule-of-values' },
