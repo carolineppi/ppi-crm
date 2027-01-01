@@ -8,8 +8,10 @@ import {
   CheckCircle2,
   Loader2,
   FileText,
+  Printer,
 } from 'lucide-react';
 import AirtablePinkSidebar from '@/components/forms/AirtablePinkSidebar';
+import WarehouseLabelPrintModal from '@/components/forms/WarehouseLabelPrintModal';
 import { LegacyFileUploadField } from '@/components/forms/LegacyFormPrimitives';
 import { FormAttachment } from '@/lib/forms/fieldForms';
 
@@ -57,6 +59,7 @@ export default function LegacyWarehouseWorkspace({
   const [isSaving, setIsSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [labelModalType, setLabelModalType] = useState<'warehouse_label' | 'dispatch_label' | null>(null);
 
   const loadItems = useCallback(
     async (q: string) => {
@@ -426,27 +429,38 @@ export default function LegacyWarehouseWorkspace({
 
             {/* Expected Material Status Switch Banner */}
             {stage === 'expected' && (
-              <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-4">
-                <div className="text-amber-950 max-w-md">
-                  <strong>Important Note:</strong> Updating the &ldquo;Material Status&rdquo;
-                  dropdown (to the right) to &ldquo;Fully Received&rdquo; will remove it from the
-                  &ldquo;Expected Material&rdquo; tab of this interface.
+              <div className="space-y-3">
+                <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-4">
+                  <div className="text-amber-950 max-w-md">
+                    <strong>Important Note:</strong> Updating the &ldquo;Material Status&rdquo;
+                    dropdown (to the right) to &ldquo;Fully Received&rdquo; will remove it from the
+                    &ldquo;Expected Material&rdquo; tab of this interface.
+                  </div>
+                  <div className="min-w-[180px]">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Material Status
+                    </label>
+                    <select
+                      value={materialStatus}
+                      onChange={(e) => setMaterialStatus(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-semibold"
+                    >
+                      <option value="Ordered">Ordered</option>
+                      <option value="Partially Received">Partially Received</option>
+                      <option value="Fully Received">Fully Received</option>
+                      <option value="Returned">Returned</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="min-w-[180px]">
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Material Status
-                  </label>
-                  <select
-                    value={materialStatus}
-                    onChange={(e) => setMaterialStatus(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-semibold"
-                  >
-                    <option value="Ordered">Ordered</option>
-                    <option value="Partially Received">Partially Received</option>
-                    <option value="Fully Received">Fully Received</option>
-                    <option value="Returned">Returned</option>
-                  </select>
-                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setLabelModalType('warehouse_label')}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Print Warehouse Label</span>
+                </button>
               </div>
             )}
 
@@ -493,9 +507,19 @@ export default function LegacyWarehouseWorkspace({
                 </div>
 
                 {stage === 'received' && (
-                  <div className="p-3 rounded-md bg-amber-50 border border-amber-200 text-amber-950">
-                    <strong>Important Note:</strong> Updating &ldquo;Material Dispatched?&rdquo; to
-                    &ldquo;Yes&rdquo; will move it to the &ldquo;Dispatched Material&rdquo; tab.
+                  <div className="space-y-3">
+                    <div className="p-3 rounded-md bg-amber-50 border border-amber-200 text-amber-950">
+                      <strong>Important Note:</strong> Updating &ldquo;Material Dispatched?&rdquo; to
+                      &ldquo;Yes&rdquo; will move it to the &ldquo;Dispatched Material&rdquo; tab.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLabelModalType('dispatch_label')}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4" />
+                      <span>Print Dispatch Label</span>
+                    </button>
                   </div>
                 )}
 
@@ -564,6 +588,25 @@ export default function LegacyWarehouseWorkspace({
           </div>
         )}
       </main>
+
+      <WarehouseLabelPrintModal
+        isOpen={Boolean(labelModalType)}
+        labelType={labelModalType || 'warehouse_label'}
+        onClose={() => setLabelModalType(null)}
+        item={
+          selected
+            ? {
+                ...selected,
+                date_received: dateReceived || selected.date_received,
+                dispatch_date: dispatchDate || selected.dispatch_date,
+                wh_meta: {
+                  ...(selected.wh_meta || {}),
+                  piecesReceived: piecesReceived || selected.wh_meta?.piecesReceived || '',
+                },
+              }
+            : null
+        }
+      />
     </div>
   );
 }
