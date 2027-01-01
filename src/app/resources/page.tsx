@@ -172,6 +172,7 @@ const COLUMNS: ResourceColumn[] = [
         { label: 'Contracts Group', href: '/bid-calendar' },
         { label: 'Edit Job', href: '/jobs' },
         { label: 'Print Job Summary', href: '/jobs' },
+        { label: 'Airtable Sync', href: '/admin/airtable-sync' },
       ],
     ],
   },

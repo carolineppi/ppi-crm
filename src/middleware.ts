@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { canAccessPath, ROLE_DEFINITIONS, UserProfile, UserRole } from '@/lib/auth/roles';
 
-const PUBLIC_PATHS = ['/login', '/auth/callback', '/api/webhooks/email', '/forms', '/api/public/forms'];
+const PUBLIC_PATHS = ['/login', '/auth/callback', '/api/webhooks/email', '/api/cron/airtable-sync', '/forms', '/api/public/forms'];
 
 function isPublicPath(pathname: string) {
   if (
