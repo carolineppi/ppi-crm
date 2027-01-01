@@ -52,9 +52,11 @@ const COLUMNS: ResourceColumn[] = [
         { label: 'Add Supplier (for PO)', href: '/legacy/add-supplier' },
       ],
       [
-        { label: 'CO Template', href: '/pm' },
+        {
+          label: 'CO Template',
+          href: 'https://docs.google.com/document/d/1O01eaXHCBKG9u-Ud_jNDST5o6o_L0YqnNqCkMt5ay50/copy',
+        },
         { label: 'Log CO', href: '/pm/change-orders/legacy' },
-        { label: 'View CO', href: '/legacy/edit-co' },
         { label: 'Update CO', href: '/legacy/edit-co' },
       ],
       [
@@ -317,6 +319,17 @@ export default function InternalResourcesPage() {
                           <span className="text-slate-400 underline decoration-slate-300">
                             {item.label}
                           </span>
+                        ) : item.href.startsWith('http') ? (
+                          <a
+                            href={item.href}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={`text-[#1155cc] underline hover:text-[#0b3d91] ${
+                              item.highlight ? 'bg-yellow-200 px-1.5 py-0.5 rounded font-semibold' : ''
+                            }`}
+                          >
+                            {item.label}
+                          </a>
                         ) : (
                           <Link
                             href={item.href}
