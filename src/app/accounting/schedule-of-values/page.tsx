@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Search, X, ExternalLink, CheckCircle2 } from 'lucide-react';
 import AIAG702PrintModal from '@/components/AIAG702PrintModal';
+import AirtableBlueHeader from '@/components/forms/AirtableBlueHeader';
 import { groupItemsBySection } from '@/lib/pricing/quote-sections';
 
 function fmt(n: number | null | undefined) {
@@ -455,9 +456,11 @@ export default function ScheduleOfValuesPage() {
   };
 
   return (
-    <div className="-mx-4 -my-8 sm:-mx-6 lg:-mx-8 bg-white min-h-[calc(100vh-56px)] text-slate-900 flex flex-col lg:flex-row">
+    <div className="bg-white min-h-screen text-slate-900 flex flex-col lg:flex-row">
+      <AirtableBlueHeader title="Jobs" />
+
       {/* Left Jobs Sidebar */}
-      <aside className="w-full lg:w-72 xl:w-80 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col bg-white shrink-0 lg:max-h-[calc(100vh-56px)]">
+      <aside className="w-full lg:w-72 xl:w-80 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col bg-white shrink-0 lg:max-h-screen">
         <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between">
           <h1 className="text-sm font-bold text-slate-900">Jobs</h1>
           <Link
@@ -553,7 +556,7 @@ export default function ScheduleOfValuesPage() {
       </aside>
 
       {/* Right AIA Billing - Schedule of Values Workspace */}
-      <div className="flex-1 bg-white overflow-y-auto lg:max-h-[calc(100vh-56px)]">
+      <div className="flex-1 bg-white overflow-y-auto lg:max-h-screen">
         {!selectedJob || isLoadingDetail ? (
           <div className="p-16 text-center text-xs text-slate-400">
             {isLoadingDetail ? 'Loading Schedule of Values...' : 'Select a job on the left.'}
