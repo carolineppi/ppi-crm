@@ -54,8 +54,8 @@ const COLUMNS: ResourceColumn[] = [
       [
         { label: 'CO Template', href: '/pm' },
         { label: 'Log CO', href: '/pm/change-orders/legacy' },
-        { label: 'View CO', href: '/pm' },
-        { label: 'Update CO', href: '/pm' },
+        { label: 'View CO', href: '/legacy/edit-co' },
+        { label: 'Update CO', href: '/legacy/edit-co' },
       ],
       [
         { label: 'Assign Job', href: '/pm/assign' },

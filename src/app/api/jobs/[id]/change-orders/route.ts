@@ -124,6 +124,13 @@ export async function PATCH(
     if (body.type !== undefined) updates.type = body.type === 'deduction' ? 'deduction' : 'addition';
     if (body.reason !== undefined) updates.reason = body.reason ? String(body.reason).trim() : null;
     if (body.pocInfo !== undefined) updates.poc_info = body.pocInfo ? String(body.pocInfo).trim() : null;
+    if (body.coPocName !== undefined) updates.co_poc_name = body.coPocName ? String(body.coPocName).trim() : null;
+    if (body.coPocPhone !== undefined) updates.co_poc_phone = body.coPocPhone ? String(body.coPocPhone).trim() : null;
+    if (body.coPocEmail !== undefined) updates.co_poc_email = body.coPocEmail ? String(body.coPocEmail).trim() : null;
+    if (body.materialOrdered !== undefined) updates.material_ordered = body.materialOrdered ? String(body.materialOrdered).trim() : null;
+    if (body.materialPoNumbers !== undefined) updates.material_po_numbers = body.materialPoNumbers ? String(body.materialPoNumbers).trim() : null;
+    if (body.customerPrompt !== undefined) updates.customer_prompt = body.customerPrompt ? String(body.customerPrompt).trim() : null;
+    if (body.ppiPricing !== undefined) updates.ppi_pricing = body.ppiPricing ? String(body.ppiPricing).trim() : null;
     if (Array.isArray(body.attachments)) updates.attachments = body.attachments;
     if (body.status !== undefined) {
       updates.status = body.status;

@@ -30,7 +30,11 @@ const JOBS_INTERFACE_ITEMS: Array<{
     children: [{ label: 'Estimator Interface', href: '/estimator/interface' }],
   },
   { label: "Jaci's View", href: '/estimator/jacis-view' },
-  { label: 'Edit All COs', href: '/pm/change-orders/legacy' },
+  {
+    label: 'Edit All COs',
+    href: '/legacy/edit-co',
+    children: [{ label: 'Edit All COs', href: '/legacy/edit-co' }],
+  },
   { label: 'Create SOV PM', href: '/accounting/schedule-of-values' },
   { label: 'Complete SOV Accounting', href: '/accounting/schedule-of-values' },
   { label: 'Schedule of Values', href: '/accounting/schedule-of-values' },
