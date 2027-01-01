@@ -8,6 +8,7 @@ interface ResourceLink {
   label: string;
   href: string;
   disabled?: boolean;
+  highlight?: boolean;
   children?: Array<{ label: string; href: string }>;
 }
 
@@ -29,7 +30,7 @@ const COLUMNS: ResourceColumn[] = [
       [
         { label: 'Add Customer', href: '/legacy/add-customer' },
         { label: 'Edit Customer', href: '/customers' },
-        { label: 'Estimating Overview', href: '/estimator/interface' },
+        { label: 'Estimating Overview', href: '/estimator/interface', highlight: true },
         { label: 'Estimating Interface', href: '/estimator/interface' },
       ],
       [
@@ -319,7 +320,9 @@ export default function InternalResourcesPage() {
                         ) : (
                           <Link
                             href={item.href}
-                            className="text-[#1155cc] underline hover:text-[#0b3d91]"
+                            className={`text-[#1155cc] underline hover:text-[#0b3d91] ${
+                              item.highlight ? 'bg-yellow-200 px-1.5 py-0.5 rounded font-semibold' : ''
+                            }`}
                           >
                             {item.label}
                           </Link>
