@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { LogOut, LayoutDashboard, Shield, Eye, Flag } from 'lucide-react';
 import { createBrowserSupabaseClient } from '@/lib/supabase/client';
-import { ROLE_DEFINITIONS, UserRole } from '@/lib/auth/roles';
+import { isLegacyRoute, ROLE_DEFINITIONS, UserRole } from '@/lib/auth/roles';
 import { applyTheme } from '@/lib/theme/themes';
 import { initDiagnosticsCapture } from '@/lib/feedback/diagnostics';
 import FlagIssueModal from '@/components/FlagIssueModal';
@@ -75,6 +75,8 @@ export default function AppNavBar() {
     return null;
   }
 
+  const hideMainHeader = isLegacyRoute(pathname || '');
+
   const handleViewAsChange = async (role: string, name?: string) => {
     await fetch('/api/me/view-as', {
       method: 'POST',
@@ -93,7 +95,7 @@ export default function AppNavBar() {
 
   return (
     <div className="print:hidden">
-      {isViewingAs && (
+      {!hideMainHeader && isViewingAs && (
         <div className="bg-amber-500 text-slate-950 px-4 py-1.5 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Eye className="w-4 h-4" />
@@ -112,6 +114,7 @@ export default function AppNavBar() {
         </div>
       )}
 
+      {!hideMainHeader && (
       <nav className="bg-slate-950 text-slate-200 border-b border-slate-800 px-4 py-2 text-xs">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -214,6 +217,8 @@ export default function AppNavBar() {
           </div>
         </div>
       </nav>
+      )}
+      {!hideMainHeader && (
       <FlagIssueModal
         isOpen={showFlagModal}
         onClose={() => setShowFlagModal(false)}
@@ -221,6 +226,7 @@ export default function AppNavBar() {
           if (isRealAdmin) loadOpenFlagsCount();
         }}
       />
+      )}
       <TeamChatWidget />
     </div>
   );

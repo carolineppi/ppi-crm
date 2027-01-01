@@ -5,8 +5,8 @@ import { ensureUserProfile } from '@/lib/auth/rbac';
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get('code');
-  const next = searchParams.get('next') || '/dashboard';
-  const safeNext = next.startsWith('/') ? next : '/dashboard';
+  const next = searchParams.get('next') || '/resources';
+  const safeNext = next.startsWith('/') ? next : '/resources';
 
   if (code) {
     const cookiesToApply: Array<{ name: string; value: string; options?: any }> = [];

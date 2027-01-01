@@ -21,15 +21,15 @@ const COLUMNS: ResourceColumn[] = [
     title: 'Estimating',
     groups: [
       [
-        { label: 'Submit Won Job', href: '/estimator' },
-        { label: 'Submit Black Box Job', href: '/estimator' },
-        { label: 'New Job (Outside)', href: '/estimator' },
-        { label: 'Add Line Items', href: '/pricing' },
+        { label: 'Submit Won Job', href: '/legacy/won-job' },
+        { label: 'Submit Black Box Job', href: '/legacy/black-box-job' },
+        { label: 'New Job (Outside)', href: '/legacy/won-job' },
+        { label: 'Add Line Items', href: '/legacy/add-line-items' },
       ],
       [
-        { label: 'Add Customer', href: '/customers' },
+        { label: 'Add Customer', href: '/legacy/add-customer' },
         { label: 'Edit Customer', href: '/customers' },
-        { label: 'Estimating Overview', href: '/estimator' },
+        { label: 'Estimating Overview', href: '/estimator/interface' },
         { label: 'Estimating Interface', href: '/estimator/interface' },
       ],
       [
@@ -48,7 +48,7 @@ const COLUMNS: ResourceColumn[] = [
         { label: 'Create PO', href: '/pm/purchase-orders/legacy' },
         { label: 'View & Edit PO', href: '/pm' },
         { label: 'Print PO', href: '/pm' },
-        { label: 'Add Supplier (for PO)', href: '/suppliers' },
+        { label: 'Add Supplier (for PO)', href: '/legacy/add-supplier' },
       ],
       [
         { label: 'CO Template', href: '/pm' },
@@ -91,15 +91,15 @@ const COLUMNS: ResourceColumn[] = [
       [
         { label: 'WO Template', href: '/install' },
         { label: 'Delivery Slip Template', href: '/install' },
-        { label: 'Create Ticket', href: '/install' },
+        { label: 'Create Ticket', href: '/legacy/create-ticket' },
         { label: 'Edit Ticket', href: '/install' },
         { label: 'Install Calendar', href: '/install' },
       ],
       [
-        { label: 'Field Rep.', href: '/forms/field-report' },
-        { label: 'Delivery Rep.', href: '/forms/delivery-report' },
-        { label: 'Field Measure', href: '/forms/field-measurement' },
-        { label: 'CC Purchase', href: '/forms/install-cc-purchases' },
+        { label: 'Field Rep.', href: '/legacy/field-report' },
+        { label: 'Delivery Rep.', href: '/legacy/delivery-report' },
+        { label: 'Field Measure', href: '/legacy/field-measurement' },
+        { label: 'CC Purchase', href: '/legacy/installer-cc-purchase' },
       ],
       [
         { label: 'Install Open Dates', href: '/install' },

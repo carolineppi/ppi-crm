@@ -8,7 +8,7 @@ import { createBrowserSupabaseClient } from '@/lib/supabase/client';
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get('next') || '/dashboard';
+  const nextPath = searchParams.get('next') || '/resources';
   const urlError = searchParams.get('error');
 
   const [email, setEmail] = useState('');

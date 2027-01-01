@@ -226,9 +226,33 @@ export function getDefaultWidgetsForRoles(roles: string[]): DashboardWidgetConfi
   return widgets;
 }
 
+export const LEGACY_ROUTES = [
+  '/resources',
+  '/legacy',
+  '/estimator/interface',
+  '/estimator/jacis-view',
+  '/accounting/schedule-of-values',
+  '/pm/cc-purchases',
+  '/pm/cc-purchases/log',
+  '/pm/purchase-orders/legacy',
+  '/pm/change-orders/legacy',
+  '/pm/assign',
+  '/customers',
+] as const;
+
+export function isLegacyRoute(pathname: string): boolean {
+  return LEGACY_ROUTES.some(
+    (route) => pathname === route || pathname.startsWith(`${route}/`)
+  );
+}
+
 export function canAccessPath(profile: UserProfile | null, pathname: string): boolean {
   if (!profile || !profile.is_active) return false;
   if (profile.roles.includes('admin')) return true;
+
+  if (isLegacyRoute(pathname)) {
+    return true;
+  }
 
   if (
     pathname === '/dashboard' ||

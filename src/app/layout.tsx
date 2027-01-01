@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import AppNavBar from '@/components/AppNavBar';
+import MainContentShell from '@/components/MainContentShell';
 
 export const metadata: Metadata = {
   title: 'Job Tracker CRM - Dispatch & Estimating',
@@ -23,9 +24,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-screen bg-slate-50 antialiased">
         <AppNavBar />
-        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          {children}
-        </main>
+        <MainContentShell>{children}</MainContentShell>
       </body>
     </html>
   );
