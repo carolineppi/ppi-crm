@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import AirtableOrangeSidebar from '@/components/forms/AirtableOrangeSidebar';
 import {
   Building2,
   Search,
@@ -395,9 +396,11 @@ export default function CustomersPage() {
   });
 
   return (
-    <div className="-mx-4 -my-8 sm:-mx-6 lg:-mx-8 bg-white min-h-[calc(100vh-56px)] text-slate-900 flex flex-col lg:flex-row">
+    <div className="bg-white min-h-screen text-slate-900 flex flex-col lg:flex-row">
+      <AirtableOrangeSidebar />
+
       {/* Left Sidebar: Customers List */}
-      <aside className="w-full lg:w-72 xl:w-80 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col bg-white shrink-0 lg:max-h-[calc(100vh-56px)]">
+      <aside className="w-full lg:w-72 xl:w-80 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col bg-white shrink-0 lg:max-h-screen">
         <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
           <h1 className="text-sm font-bold text-slate-900">Customers</h1>
           <div className="flex items-center gap-1.5 text-[11px]">
