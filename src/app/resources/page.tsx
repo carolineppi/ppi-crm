@@ -80,7 +80,7 @@ const COLUMNS: ResourceColumn[] = [
     groups: [
       [
         { label: 'Warehouse Interface', href: '/legacy/warehouse/expected' },
-        { label: 'Warehouse Gallery', href: '/warehouse' },
+        { label: 'Warehouse Gallery', href: '/warehouse', highlight: true },
         { label: 'Take Photo', href: '/warehouse' },
         { label: 'Label Printing', href: '/warehouse' },
       ],
