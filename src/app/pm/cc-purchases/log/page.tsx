@@ -392,7 +392,7 @@ export default function CcTransactionsLogPage() {
   );
 
   return (
-    <div className="-mx-4 -my-8 sm:-mx-6 lg:-mx-8 bg-white min-h-[calc(100vh-56px)] text-slate-900 flex flex-col">
+    <div className="bg-white min-h-screen text-slate-900 flex flex-col">
       {/* Top Toolbar */}
       <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
         <div>
