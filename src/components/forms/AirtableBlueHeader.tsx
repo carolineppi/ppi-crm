@@ -16,7 +16,11 @@ const JOBS_INTERFACE_ITEMS: Array<{
     children: [{ label: 'Main', href: '/legacy/won-job' }],
   },
   { label: 'Submit Black Box', href: '/legacy/black-box-job' },
-  { label: 'New Job (Outside Salespeople)', href: '/legacy/won-job?outside=1' },
+  {
+    label: 'New Job (Outside Salespeople)',
+    href: '/legacy/new-job-outside',
+    children: [{ label: 'Main', href: '/legacy/new-job-outside' }],
+  },
   { label: 'Assign Job', href: '/pm/assign' },
   { label: 'Edit Job', href: '/jobs' },
   { label: 'New Job Overview', href: '/jobs' },
@@ -56,7 +60,6 @@ export default function AirtableBlueHeader({
           {JOBS_INTERFACE_ITEMS.map((item) => {
             const isActive =
               pathname === item.href.split('?')[0] &&
-              item.label !== 'New Job (Outside Salespeople)' &&
               item.label !== 'New Job Overview' &&
               item.label !== 'Create SOV PM' &&
               item.label !== 'Complete SOV Accounting' &&

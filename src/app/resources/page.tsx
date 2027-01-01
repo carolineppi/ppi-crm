@@ -23,7 +23,7 @@ const COLUMNS: ResourceColumn[] = [
       [
         { label: 'Submit Won Job', href: '/legacy/won-job' },
         { label: 'Submit Black Box Job', href: '/legacy/black-box-job' },
-        { label: 'New Job (Outside)', href: '/legacy/won-job' },
+        { label: 'New Job (Outside)', href: '/legacy/new-job-outside' },
         { label: 'Add Line Items', href: '/legacy/add-line-items' },
       ],
       [

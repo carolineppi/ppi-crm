@@ -76,6 +76,8 @@ export async function POST(request: NextRequest) {
         contract_filename: body.contractFilename || null,
         job_detail_sheet_url: body.detailSheetUrl || null,
         job_detail_sheet_filename: body.detailSheetFilename || null,
+        miscellaneous_attachments: Array.isArray(body.attachments) ? body.attachments : [],
+        historical_estimated_cost: body.costs ? Number(body.costs) : null,
         contract_status: isBlackBox ? 'Black Box' : (body.contractStatus ? String(body.contractStatus).trim() : 'Contract Received'),
         status: 'active',
         is_black_box: isBlackBox,
