@@ -23,7 +23,11 @@ const JOBS_INTERFACE_ITEMS: Array<{
   },
   { label: 'Assign Job', href: '/pm/assign' },
   { label: 'Edit Job', href: '/jobs' },
-  { label: 'New Job Overview', href: '/jobs' },
+  {
+    label: 'New Job Overview',
+    href: '/legacy/job-overview',
+    children: [{ label: 'New Job Overview', href: '/legacy/job-overview' }],
+  },
   {
     label: 'Estimator Interface',
     href: '/estimator/interface',
@@ -72,7 +76,6 @@ export default function AirtableBlueHeader({
           {JOBS_INTERFACE_ITEMS.map((item) => {
             const isActive =
               pathname === item.href.split('?')[0] &&
-              item.label !== 'New Job Overview' &&
               item.label !== 'Complete SOV Accounting' &&
               item.label !== 'Assign SOV' &&
               item.label !== 'Change Retainage';

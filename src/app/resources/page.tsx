@@ -71,8 +71,7 @@ const COLUMNS: ResourceColumn[] = [
         { label: 'View Bills PM', href: '/legacy/create-sov-pm' },
       ],
       [
-        { label: 'Job Overview (New)', href: '/jobs' },
-        { label: 'Old Job Overview', href: '/jobs', disabled: true },
+        { label: 'Job Overview (New)', href: '/legacy/job-overview' },
       ],
     ],
   },
