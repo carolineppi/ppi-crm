@@ -47,8 +47,8 @@ const COLUMNS: ResourceColumn[] = [
         { label: 'View CC Log', href: '/pm/cc-purchases/log' },
         { label: 'Edit CC Purchase', href: '/pm/cc-purchases/log' },
         { label: 'Create PO', href: '/pm/purchase-orders/legacy' },
-        { label: 'View & Edit PO', href: '/pm' },
-        { label: 'Print PO', href: '/pm' },
+        { label: 'View & Edit PO', href: '/legacy/edit-po' },
+        { label: 'Print PO', href: '/legacy/edit-po' },
         { label: 'Add Supplier (for PO)', href: '/legacy/add-supplier' },
       ],
       [
